@@ -12,6 +12,13 @@
 //! d'abord, dans un budget fixe (60 ko/s par client, H-05). Toutes les 2 s,
 //! la densité des zombies par case de 50 m autour de la vue
 //! ([`ServerMessage::Densites`]) : la foule au-delà des zombies individuels.
+//!
+//! Au-delà, la population de **chaque tile** de la France : le client la
+//! calcule au départ depuis l'index national de la publication (habitants ×
+//! densité du [`Depart`], donné au `Welcome`), et le serveur ne lui envoie que
+//! les niveaux qui ont changé depuis ce qu'il croit
+//! ([`ServerMessage::Comptes`], P-26). Comme un `rsync` : l'état de départ est
+//! connu des deux côtés, seules les différences voyagent.
 
 use crate::codec::{Invalid, Reader, Result, Writer};
 use crate::geo::{Pos, TileId};
@@ -35,6 +42,33 @@ pub const CASE_DENSITE: f32 = 50.0;
 pub const CASES_DENSITE: usize = 20;
 /// Octets au plus d'un message [`ServerMessage::Densites`] (12 ko toutes les 2 s : 6 ko/s).
 pub const BUDGET_DENSITES: usize = 12_000;
+
+/// Octets au plus d'un message [`ServerMessage::Comptes`] (4 ko toutes les 2 s : 2 ko/s).
+pub const BUDGET_COMPTES: usize = 4000;
+
+/// Population de départ des tiles, que le client calcule lui-même depuis
+/// l'index national (A-10 : zombies dans les zones peuplées seulement).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Depart {
+    /// Publication de tiles du serveur (identifiant hexadécimal, 64 caractères
+    /// au plus) : le client doit lire son index.
+    pub publication: String,
+    /// Zombies par habitant, positif ou nul.
+    pub densite: f32,
+    /// Zones peuplées : bit `z` pour la zone `z` de [`ZONES`](crate::geo::ZONES).
+    pub zones: u8,
+}
+
+impl Depart {
+    /// Zombies au départ d'une tile de la zone `zone` qui a `habitants` habitants ;
+    /// le serveur et le client font le même calcul.
+    pub fn zombies(&self, zone: u8, habitants: u32) -> u32 {
+        if zone >= 8 || self.zones & (1 << zone) == 0 {
+            return 0;
+        }
+        (habitants as f32 * self.densite).round() as u32
+    }
+}
 
 /// Niveau de densité d'un compte : 8 niveaux par doublement, 0 pour aucun (P-26).
 pub fn niveau(n: u32) -> u8 {
@@ -243,6 +277,8 @@ pub enum ServerMessage {
         tick: u64,
         /// Où placer la caméra au départ.
         camera: Pos,
+        /// Population de départ des tiles.
+        depart: Depart,
     },
     /// Handshake rejeté ; le serveur ferme la connexion.
     Rejected {
@@ -277,6 +313,14 @@ pub enum ServerMessage {
         /// Tiles ; une tile absente n'a pas été envoyée (hors portée ou hors budget).
         tiles: Vec<DensiteTile>,
     },
+    /// Population des tiles : le niveau ([`niveau`]) de celles qui ne sont plus
+    /// à ce que le client croit (départ, ou dernier compte reçu).
+    Comptes {
+        /// Tick de ces comptes.
+        tick: u64,
+        /// (tile, niveau), tiles strictement croissantes.
+        tiles: Vec<(TileId, u8)>,
+    },
 }
 
 const C_HELLO: u8 = 1;
@@ -286,6 +330,9 @@ const S_REJECTED: u8 = 2;
 const S_STATE: u8 = 3;
 const S_ZOMBIES: u8 = 4;
 const S_DENSITES: u8 = 5;
+const S_COMPTES: u8 = 6;
+/// Zones de projection valides (bits de [`Depart::zones`]).
+const ZONES_VALIDES: u8 = (1 << crate::geo::ZONES.len()) - 1;
 
 impl ClientMessage {
     /// Vue de rayon ramené dans [0, [`RAYON_MAX`]] (un rayon hors bornes est refusé au décodage).
@@ -339,10 +386,13 @@ impl ServerMessage {
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Writer::default();
         match self {
-            ServerMessage::Welcome { tick, camera } => {
+            ServerMessage::Welcome { tick, camera, depart } => {
                 w.u8(S_WELCOME);
                 w.u64(*tick);
                 w.pos(*camera);
+                w.string(&depart.publication);
+                w.f32(depart.densite);
+                w.u8(depart.zones);
             }
             ServerMessage::Rejected { reason } => {
                 w.u8(S_REJECTED);
@@ -397,6 +447,30 @@ impl ServerMessage {
                     }
                 }
             }
+            ServerMessage::Comptes { tick, tiles } => {
+                w.u8(S_COMPTES);
+                w.u64(*tick);
+                w.varint(tiles.len() as u64);
+                let mut prec: Option<TileId> = None;
+                for &(t, v) in tiles {
+                    // Première tile entière ; puis l'écart de colonne, et dans la même
+                    // colonne l'écart de ligne moins un, sinon la ligne : une seule écriture.
+                    match prec {
+                        None => w.tile(t),
+                        Some(p) => {
+                            let dx = i64::from(t.ix) - i64::from(p.ix);
+                            w.varint(dx as u64);
+                            if dx == 0 {
+                                w.varint((i64::from(t.iy) - i64::from(p.iy) - 1) as u64);
+                            } else {
+                                w.svarint(t.iy.into());
+                            }
+                        }
+                    }
+                    w.u8(v);
+                    prec = Some(t);
+                }
+            }
         }
         w.buf
     }
@@ -404,7 +478,23 @@ impl ServerMessage {
     pub fn decode(b: &[u8]) -> Result<ServerMessage> {
         let mut r = Reader::new(b);
         let m = match r.u8()? {
-            S_WELCOME => ServerMessage::Welcome { tick: r.u64()?, camera: r.pos()? },
+            S_WELCOME => {
+                let (tick, camera) = (r.u64()?, r.pos()?);
+                let publication = r.string()?;
+                let densite = r.f32()?;
+                let zones = r.u8()?;
+                let hex = |c: u8| c.is_ascii_digit() || (b'a'..=b'f').contains(&c);
+                if publication.is_empty()
+                    || publication.len() > 64
+                    || !publication.bytes().all(hex)
+                    || densite < 0.0
+                    || densite.to_bits() == (-0.0f32).to_bits()
+                    || zones & !ZONES_VALIDES != 0
+                {
+                    return Err(Invalid);
+                }
+                ServerMessage::Welcome { tick, camera, depart: Depart { publication, densite, zones } }
+            }
             S_REJECTED => ServerMessage::Rejected { reason: RejectReason::from_u8(r.u8()?)? },
             S_STATE => ServerMessage::State { tick: r.u64()? },
             S_ZOMBIES => {
@@ -453,6 +543,30 @@ impl ServerMessage {
                 }
                 ServerMessage::Densites { tick, tiles }
             }
+            S_COMPTES => {
+                let tick = r.u64()?;
+                // Une entrée tient au moins en trois octets (écart de colonne, de ligne, niveau).
+                let n = r.count()?;
+                let mut tiles: Vec<(TileId, u8)> = Vec::with_capacity(n / 3);
+                for _ in 0..n {
+                    let t = match tiles.last() {
+                        None => r.tile()?,
+                        Some(&(p, _)) => {
+                            let dx = i64::try_from(r.varint()?).map_err(|_| Invalid)?;
+                            let ix = i32::try_from(i64::from(p.ix) + dx).map_err(|_| Invalid)?;
+                            let iy = if dx == 0 {
+                                let dy = i64::try_from(r.varint()?).map_err(|_| Invalid)?;
+                                i32::try_from(i64::from(p.iy) + dy + 1).map_err(|_| Invalid)?
+                            } else {
+                                i32::try_from(r.svarint()?).map_err(|_| Invalid)?
+                            };
+                            TileId { ix, iy }
+                        }
+                    };
+                    tiles.push((t, r.u8()?));
+                }
+                ServerMessage::Comptes { tick, tiles }
+            }
             _ => return Err(Invalid),
         };
         r.finish()?;
@@ -490,11 +604,12 @@ fn lire_numeros<T>(r: &mut Reader<'_>, mut charge: impl FnMut(&mut Reader<'_>, u
     Ok(v)
 }
 
-/// Réponse du serveur au premier message d'un client ; `camera` : où le placer au départ.
-pub fn handshake(first: &[u8], tick: u64, camera: Pos) -> ServerMessage {
+/// Réponse du serveur au premier message d'un client ; `camera` : où le placer
+/// au départ ; `depart` : population de départ des tiles.
+pub fn handshake(first: &[u8], tick: u64, camera: Pos, depart: &Depart) -> ServerMessage {
     match ClientMessage::decode(first) {
         Ok(ClientMessage::Hello { fingerprint }) if fingerprint == FINGERPRINT => {
-            ServerMessage::Welcome { tick, camera }
+            ServerMessage::Welcome { tick, camera, depart: depart.clone() }
         }
         Ok(ClientMessage::Hello { .. }) => ServerMessage::Rejected { reason: RejectReason::Version },
         Ok(_) | Err(_) => ServerMessage::Rejected { reason: RejectReason::Invalid },
