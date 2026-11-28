@@ -3,12 +3,20 @@
 use beta1_common::codec::{Reader, Writer};
 use beta1_common::geo::{Pos, TileId};
 use beta1_common::protocol::{
-    ClientMessage, Correction, Estime, FINGERPRINT, Pose, RAYON_MAX, RejectReason, ServerMessage, cap_octet, handshake,
-    vitesse_etat,
+    ClientMessage, Correction, Depart, Estime, FINGERPRINT, Pose, RAYON_MAX, RejectReason, ServerMessage, cap_octet,
+    handshake, vitesse_etat,
 };
 
 /// Brest, position exacte au 1/64 m.
 const BREST: Pos = Pos { tile: TileId { ix: 146, iy: 6839 }, local: [12.5, -250.25] };
+
+fn depart() -> Depart {
+    Depart { publication: "6a68e7e871939982".into(), densite: 0.75, zones: 1 }
+}
+
+fn welcome(tick: u64) -> ServerMessage {
+    ServerMessage::Welcome { tick, camera: BREST, depart: depart() }
+}
 
 fn zombies(n: usize) -> ServerMessage {
     let n16 = |k: usize| (k * 3) as u16;
@@ -30,7 +38,7 @@ fn aller_retour_des_messages() {
         assert_eq!(ClientMessage::decode(&c.encode()), Ok(c));
     }
     for s in [
-        ServerMessage::Welcome { tick: 42, camera: BREST },
+        welcome(42),
         ServerMessage::Rejected { reason: RejectReason::Version },
         ServerMessage::State { tick: u64::MAX },
         zombies(0),
@@ -123,20 +131,20 @@ fn estime_et_pose() {
 #[test]
 fn handshake_selon_le_fingerprint() {
     let bon = ClientMessage::Hello { fingerprint: FINGERPRINT }.encode();
-    assert_eq!(handshake(&bon, 7, BREST), ServerMessage::Welcome { tick: 7, camera: BREST });
+    assert_eq!(handshake(&bon, 7, BREST, &depart()), welcome(7));
     let mut autre = FINGERPRINT;
     autre[0] ^= 1;
     let mauvais = ClientMessage::Hello { fingerprint: autre }.encode();
-    assert_eq!(handshake(&mauvais, 7, BREST), ServerMessage::Rejected { reason: RejectReason::Version });
-    assert_eq!(handshake(&[0xFF], 7, BREST), ServerMessage::Rejected { reason: RejectReason::Invalid });
+    assert_eq!(handshake(&mauvais, 7, BREST, &depart()), ServerMessage::Rejected { reason: RejectReason::Version });
+    assert_eq!(handshake(&[0xFF], 7, BREST, &depart()), ServerMessage::Rejected { reason: RejectReason::Invalid });
     // Une vue avant le Hello : refusée.
     let vue = ClientMessage::Vue { centre: BREST, rayon: 1.0 }.encode();
-    assert_eq!(handshake(&vue, 7, BREST), ServerMessage::Rejected { reason: RejectReason::Invalid });
+    assert_eq!(handshake(&vue, 7, BREST, &depart()), ServerMessage::Rejected { reason: RejectReason::Invalid });
 }
 
 #[test]
 fn toute_troncature_est_refusee_sans_paniquer() {
-    for b in [ServerMessage::Welcome { tick: 1 << 40, camera: BREST }.encode(), zombies(3).encode()] {
+    for b in [welcome(1 << 40).encode(), zombies(3).encode()] {
         for n in 0..b.len() {
             assert!(ServerMessage::decode(&b[..n]).is_err());
         }
@@ -152,7 +160,7 @@ fn toute_troncature_est_refusee_sans_paniquer() {
 
 #[test]
 fn troncature_du_welcome() {
-    let b = ServerMessage::Welcome { tick: 1 << 40, camera: BREST }.encode();
+    let b = welcome(1 << 40).encode();
     for n in 0..b.len() {
         assert!(ServerMessage::decode(&b[..n]).is_err());
     }
@@ -281,4 +289,87 @@ fn densites_mode_non_canonique_refuse() {
     w.tile(BREST.tile);
     w.u8(2);
     assert!(ServerMessage::decode(&w.buf).is_err());
+}
+
+fn comptes() -> ServerMessage {
+    let t = |ix, iy| TileId { ix, iy };
+    ServerMessage::Comptes {
+        tick: 77,
+        tiles: vec![
+            (t(-5, i32::MIN), 0),
+            (t(-5, -4), 3),
+            (t(-5, -3), 255),
+            (t(146, 6839), 120),
+            (t(146, 7000), 1),
+            (t(2 * 2048 + 600, 1800), 9),
+            (t(i32::MAX, i32::MAX), 4),
+        ],
+    }
+}
+
+#[test]
+fn comptes_aller_retour() {
+    let c = comptes();
+    let b = c.encode();
+    assert_eq!(ServerMessage::decode(&b), Ok(c));
+    for n in 0..b.len() {
+        assert!(ServerMessage::decode(&b[..n]).is_err());
+    }
+    let vide = ServerMessage::Comptes { tick: 0, tiles: vec![] };
+    assert_eq!(ServerMessage::decode(&vide.encode()), Ok(vide));
+}
+
+#[test]
+fn comptes_non_canoniques_refuses() {
+    // Deux fois la même tile : l'écart de ligne moins un ne peut pas l'écrire, et
+    // une colonne qui recule déborde des varints non signés.
+    let mut w = Writer::default();
+    w.u8(6);
+    w.u64(1);
+    w.varint(2);
+    w.tile(TileId { ix: 10, iy: 10 });
+    w.u8(1);
+    w.varint(0);
+    w.varint(u64::MAX);
+    w.u8(1);
+    assert!(ServerMessage::decode(&w.buf).is_err());
+    // Débordement de i32 par l'écart de colonne.
+    let mut w = Writer::default();
+    w.u8(6);
+    w.u64(1);
+    w.varint(2);
+    w.tile(TileId { ix: i32::MAX, iy: 0 });
+    w.u8(1);
+    w.varint(1);
+    w.svarint(0);
+    w.u8(1);
+    assert!(ServerMessage::decode(&w.buf).is_err());
+}
+
+#[test]
+fn welcome_strict() {
+    let avec = |d: Depart| ServerMessage::Welcome { tick: 1, camera: BREST, depart: d }.encode();
+    for d in [
+        Depart { publication: String::new(), ..depart() },
+        Depart { publication: "6A68".into(), ..depart() },
+        Depart { publication: "../x".into(), ..depart() },
+        Depart { publication: "a".repeat(65), ..depart() },
+        Depart { densite: -1.0, ..depart() },
+        Depart { densite: -0.0, ..depart() },
+        Depart { zones: 1 << 6, ..depart() },
+    ] {
+        assert!(ServerMessage::decode(&avec(d.clone())).is_err(), "{d:?}");
+    }
+    let tout = Depart { publication: "a".repeat(64), densite: 10.0, zones: 0b11_1111 };
+    assert!(ServerMessage::decode(&avec(tout)).is_ok());
+}
+
+#[test]
+fn zombies_au_depart() {
+    let d = depart();
+    assert_eq!(d.zombies(0, 0), 0);
+    assert_eq!(d.zombies(0, 4), 3);
+    assert_eq!(d.zombies(0, 1_000_000), 750_000);
+    assert_eq!(d.zombies(1, 1000), 0, "outre-mer : zone non peuplée");
+    assert_eq!(d.zombies(200, 1000), 0);
 }
