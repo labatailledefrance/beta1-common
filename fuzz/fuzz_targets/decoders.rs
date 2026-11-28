@@ -3,6 +3,7 @@
 //! sections viennent aussi d'Internet (client) : mêmes exigences, sans panique.
 #![no_main]
 
+use beta1_common::carte::Tuile;
 use beta1_common::graph::RoadGraph;
 use beta1_common::index::NationalIndex;
 use beta1_common::protocol::{ClientMessage, ServerMessage};
@@ -24,6 +25,11 @@ fuzz_target!(|b: &[u8]| {
     }
     let _ = tile::decode_pack_index(b);
     let _ = tile::decode_header(b);
+    // Tuile de la carte : une seule écriture.
+    if let Ok(t) = Tuile::decode_body(b) {
+        assert_eq!(t.encode_body(), b);
+    }
+    let _ = Tuile::decode(b);
     // Index national : une seule écriture.
     if let Ok(x) = NationalIndex::decode_body(b) {
         assert_eq!(x.encode_body(), b);

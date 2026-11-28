@@ -1,6 +1,7 @@
 //! La Bataille de France, beta 1 : code partagé par le serveur, le client et la
 //! chaîne de données.
 //!
+//! - [`carte`] : carte de fond, pyramide de tuiles de 250 × 250 pixels (chaîne → client) ;
 //! - [`geo`] : positions (tile de 1 km + position locale f32 centrée, C-01) ;
 //! - [`codec`] : `Reader` et `Writer` binaires, bornés : une entrée hostile ne
 //!   fait jamais paniquer le décodeur, elle rend une erreur ;
@@ -10,6 +11,7 @@
 //! - [`graph`] : graphe routier national, ordre CCH compris (chaîne → serveur) ;
 //! - [`index`] : index national des tiles (habitants, drapeaux), chaîne → serveur et client.
 
+pub mod carte;
 pub mod codec;
 pub mod geo;
 pub mod graph;
