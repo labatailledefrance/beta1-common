@@ -7,6 +7,7 @@ use beta1_common::carte::Tuile;
 use beta1_common::catalogue::Catalogue;
 use beta1_common::graph::RoadGraph;
 use beta1_common::index::NationalIndex;
+use beta1_common::lieux::Lieux;
 use beta1_common::monde::Monde;
 use beta1_common::paquets::Paquets;
 use beta1_common::protocol::{ClientMessage, ServerMessage};
@@ -44,6 +45,9 @@ fuzz_target!(|b: &[u8]| {
     // Masque du monde et liste des paquets : une seule écriture.
     if let Ok(m) = Monde::decode_body(b) {
         assert_eq!(m.encode_body(), b);
+    }
+    if let Ok(l) = Lieux::decode_body(b) {
+        assert_eq!(l.encode_body(), b);
     }
     if let Ok(p) = Paquets::decode_body(b) {
         assert_eq!(p.encode_body(), b);
