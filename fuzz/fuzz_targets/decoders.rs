@@ -7,6 +7,8 @@ use beta1_common::carte::Tuile;
 use beta1_common::catalogue::Catalogue;
 use beta1_common::graph::RoadGraph;
 use beta1_common::index::NationalIndex;
+use beta1_common::monde::Monde;
+use beta1_common::paquets::Paquets;
 use beta1_common::protocol::{ClientMessage, ServerMessage};
 use beta1_common::tile::{self, SectionId, relief, sections};
 use libfuzzer_sys::fuzz_target;
@@ -38,6 +40,13 @@ fuzz_target!(|b: &[u8]| {
     // Index national : une seule écriture.
     if let Ok(x) = NationalIndex::decode_body(b) {
         assert_eq!(x.encode_body(), b);
+    }
+    // Masque du monde et liste des paquets : une seule écriture.
+    if let Ok(m) = Monde::decode_body(b) {
+        assert_eq!(m.encode_body(), b);
+    }
+    if let Ok(p) = Paquets::decode_body(b) {
+        assert_eq!(p.encode_body(), b);
     }
     // Sections décompressées : chaque décodeur sur les mêmes octets.
     let _ = sections::buildings(b);
