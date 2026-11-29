@@ -1,7 +1,10 @@
 //! Catalogue compilé : aller-retour, hash, refus du décodage strict.
 
-use beta1_common::catalogue::{Catalogue, ClasseItineraire, Contenu, IdZombie, Scenario, Textes, TypeZombie};
-use beta1_common::geo::TileId;
+use beta1_common::catalogue::{
+    Catalogue, ClasseItineraire, Contenu, GroupeInitial, IdItineraire, IdUnite, IdZombie, Scenario, Textes, TypeUnite,
+    TypeZombie,
+};
+use beta1_common::geo::{Pos, TileId};
 
 fn zombie(id: &str) -> TypeZombie {
     TypeZombie {
@@ -36,6 +39,10 @@ fn contenu() -> Contenu {
             type_zombie: IdZombie(1),
             zones_peuplees: vec![0],
             tiles_actives: vec![TileId { ix: 146, iy: 6839 }, TileId { ix: 146, iy: 6840 }],
+            groupes: vec![GroupeInitial {
+                position: Pos { tile: TileId { ix: 146, iy: 6839 }, local: [12.5, -3.25] },
+                membres: vec![IdUnite(0), IdUnite(1), IdUnite(1)],
+            }],
         }],
         itineraires: vec![ClasseItineraire {
             id: "camion".into(),
@@ -45,6 +52,15 @@ fn contenu() -> Contenu {
             chenille: false,
             vmax: [90, 80, 70, 50, 30, 30, 0],
         }],
+        unites: vec![
+            TypeUnite {
+                id: "chef-de-groupe".into(),
+                itineraire: IdItineraire(0),
+                vitesse_marche: 1.4,
+                vitesse_course: 3.5,
+            },
+            TypeUnite { id: "fusilier".into(), itineraire: IdItineraire(0), vitesse_marche: 1.4, vitesse_course: 3.5 },
+        ],
         textes: vec![Textes { module: "base".into(), chemin: "locales/fr/base.ftl".into(), source: "a = b\n".into() }],
     }
 }
@@ -60,6 +76,9 @@ fn aller_retour() {
     assert!(d.zombie(IdZombie(2)).is_none());
     assert!(d.scenario("officiel").is_some());
     assert!(d.id_itineraire("char").is_none());
+    assert_eq!(d.id_unite("fusilier"), Some(IdUnite(1)));
+    assert_eq!(d.unite(IdUnite(0)).map(|u| u.id.as_str()), Some("chef-de-groupe"));
+    assert_eq!(d.scenario("officiel").map(|s| s.groupes[0].membres.len()), Some(3));
 }
 
 #[test]
@@ -72,7 +91,12 @@ fn hash_change_avec_le_contenu() {
 
 #[test]
 fn refus() {
-    let cas: [fn(&mut Contenu); 9] = [
+    let cas: [fn(&mut Contenu); 14] = [
+        |c| c.unites.swap(0, 1),
+        |c| c.unites[0].itineraire = IdItineraire(1),
+        |c| c.unites[0].vitesse_course = 1.0,
+        |c| c.scenarios[0].groupes[0].membres = vec![IdUnite(2)],
+        |c| c.scenarios[0].groupes[0].membres.clear(),
         |c| c.zombies.swap(0, 1),
         |c| c.zombies[1].id = "coureur".into(),
         |c| c.zombies[0].id = "Coureur".into(),
@@ -93,7 +117,7 @@ fn refus() {
     b.push(0);
     assert!(Catalogue::decode(&b).is_err(), "octet en trop");
     b.pop();
-    b[4] = 2;
+    b[4] = beta1_common::catalogue::FORMAT + 1;
     assert!(Catalogue::decode(&b).is_err(), "format inconnu");
     for n in 0..bon.octets().len() {
         assert!(Catalogue::decode(&bon.octets()[..n]).is_err(), "tronqué à {n}");
