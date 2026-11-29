@@ -1,0 +1,165 @@
+//! Lieux d'intérêt de la carte (`lieux.bin`), produits par `beta1-datachain`
+//! (classes de la BD TOPO et listes écrites à la main), lus par le client qui
+//! les affiche par catégorie sur la carte et le globe (C-02, C-03).
+//!
+//! Corps : nombre de lieux (varint), puis par lieu : catégorie (u8), position
+//! ([`Writer::pos`]), nom (chaîne, 200 octets au plus). Lieux triés par
+//! (catégorie, tile, nom), sans doublon : une seule écriture. Enveloppe :
+//! [`crate::fichier`], signature `B1LX`.
+
+use crate::codec::{Invalid, Reader, Result, Writer};
+use crate::fichier;
+use crate::geo::Pos;
+
+/// Signature du fichier.
+pub const MAGIC: &[u8; 4] = b"B1LX";
+/// Version du format.
+pub const VERSION: u8 = 1;
+/// Lieux au plus : borne contre un fichier hostile.
+pub const MAX_LIEUX: usize = 1 << 18;
+/// Longueur maximale d'un nom (octets).
+pub const MAX_NOM: usize = 200;
+
+/// Catégories, une par fiche de lieux ([LOCATIONS](https://github.com/labatailledefrance/documentation/blob/main/game-elements/locations/LOCATIONS.md)).
+pub const CATEGORIES: [&str; 14] = [
+    "ctm",
+    "fob",
+    "cnpe",
+    "barrages",
+    "aerien",
+    "gares",
+    "ports",
+    "mairies",
+    "survivants",
+    "militaire",
+    "raffineries",
+    "armement",
+    "hopitaux",
+    "eau",
+];
+
+/// Un lieu.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Lieu {
+    /// Indice dans [`CATEGORIES`].
+    pub categorie: u8,
+    /// Position.
+    pub pos: Pos,
+    /// Nom affiché (peut être vide).
+    pub nom: String,
+}
+
+fn cle(l: &Lieu) -> (u8, crate::geo::TileId, &str) {
+    (l.categorie, l.pos.tile, l.nom.as_str())
+}
+
+/// Lieux de la publication.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Lieux {
+    lieux: Vec<Lieu>,
+}
+
+impl Lieux {
+    /// Trie et dédoublonne (même catégorie, tile et nom) ; refuse une catégorie inconnue, un nom trop long.
+    pub fn new(mut lieux: Vec<Lieu>) -> Result<Lieux> {
+        if lieux.iter().any(|l| usize::from(l.categorie) >= CATEGORIES.len() || l.nom.len() > MAX_NOM) {
+            return Err(Invalid);
+        }
+        // Position au 1/64 m : celle qui sera relue.
+        let mut w = Writer::default();
+        for l in &mut lieux {
+            w.buf.clear();
+            w.pos(l.pos);
+            l.pos = Reader::new(&w.buf).pos()?;
+        }
+        lieux.sort_by(|a, b| cle(a).cmp(&cle(b)));
+        lieux.dedup_by(|a, b| cle(a) == cle(b));
+        if lieux.len() > MAX_LIEUX {
+            return Err(Invalid);
+        }
+        Ok(Lieux { lieux })
+    }
+
+    /// Lieux, dans l'ordre.
+    pub fn lieux(&self) -> &[Lieu] {
+        &self.lieux
+    }
+
+    /// Corps non compressé.
+    pub fn encode_body(&self) -> Vec<u8> {
+        let mut w = Writer::default();
+        w.varint(self.lieux.len() as u64);
+        for l in &self.lieux {
+            w.u8(l.categorie);
+            w.pos(l.pos);
+            w.string(&l.nom);
+        }
+        w.buf
+    }
+
+    /// Lit un corps ; refuse tout ce que [`encode_body`](Self::encode_body) n'écrirait pas.
+    pub fn decode_body(b: &[u8]) -> Result<Lieux> {
+        let mut r = Reader::new(b);
+        let n = r.count()?;
+        if n > MAX_LIEUX {
+            return Err(Invalid);
+        }
+        let mut lieux: Vec<Lieu> = Vec::with_capacity(n.min(4096));
+        for _ in 0..n {
+            let categorie = r.u8()?;
+            let pos = r.pos()?;
+            let nom = r.string()?;
+            let l = Lieu { categorie, pos, nom };
+            if usize::from(categorie) >= CATEGORIES.len()
+                || l.nom.len() > MAX_NOM
+                || lieux.last().is_some_and(|p| cle(p) >= cle(&l))
+            {
+                return Err(Invalid);
+            }
+            lieux.push(l);
+        }
+        r.finish()?;
+        Ok(Lieux { lieux })
+    }
+
+    /// Fichier complet ; `compress` est le compresseur zstd de l'appelant.
+    pub fn encode(&self, compress: impl FnOnce(&[u8]) -> Vec<u8>) -> Vec<u8> {
+        fichier::envelopper(MAGIC, VERSION, &self.encode_body(), compress)
+    }
+
+    /// Lit un fichier complet : signature, version, empreinte, corps.
+    pub fn decode(b: &[u8]) -> Result<Lieux> {
+        Lieux::decode_body(&fichier::ouvrir(MAGIC, VERSION, b)?)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::geo::TileId;
+
+    fn lieu(c: u8, ix: i32, nom: &str) -> Lieu {
+        Lieu { categorie: c, pos: Pos { tile: TileId { ix, iy: 6848 }, local: [10.3, -2.0] }, nom: nom.into() }
+    }
+
+    #[test]
+    fn aller_retour_et_une_seule_ecriture() {
+        let x =
+            Lieux::new(vec![lieu(1, 102, "FOB Ouessant"), lieu(0, 400, "CTM de Rosnay"), lieu(1, 102, "FOB Ouessant")])
+                .unwrap();
+        assert_eq!(x.lieux().len(), 2);
+        assert_eq!(x.lieux()[0].nom, "CTM de Rosnay");
+        assert_eq!(Lieux::decode_body(&x.encode_body()), Ok(x.clone()));
+        assert_eq!(Lieux::decode(&x.encode(fichier::brut)), Ok(x.clone()));
+        // Dans le désordre : refusé.
+        let mut w = Writer::default();
+        w.varint(2);
+        for l in [lieu(1, 102, "b"), lieu(0, 400, "a")] {
+            w.u8(l.categorie);
+            w.pos(l.pos);
+            w.string(&l.nom);
+        }
+        assert_eq!(Lieux::decode_body(&w.buf), Err(Invalid));
+        assert_eq!(Lieux::new(vec![lieu(14, 0, "")]), Err(Invalid));
+    }
+}

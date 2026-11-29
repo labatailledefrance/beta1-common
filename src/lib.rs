@@ -12,6 +12,7 @@
 //! - [`graph`] : graphe routier national, ordre CCH compris (chaîne → serveur) ;
 //! - [`index`] : index national des tiles (habitants, drapeaux), chaîne → serveur et client ;
 //! - [`geodesie`] : GRS80, ECEF, projections des territoires (globe, passage d'une zone à l'autre) ;
+//! - [`lieux`] : lieux d'intérêt de la carte, par catégorie (chaîne → client) ;
 //! - [`monde`] : masque des terres du monde, pour le globe (chaîne → client) ;
 //! - [`paquets`] : liste des paquets de tiles de chaque département (chaîne → client).
 
@@ -23,6 +24,7 @@ pub mod geo;
 pub mod geodesie;
 pub mod graph;
 pub mod index;
+pub mod lieux;
 pub mod monde;
 pub mod paquets;
 pub mod protocol;

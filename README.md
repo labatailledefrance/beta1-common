@@ -15,6 +15,7 @@ Code partagé de la beta 1 de **La Bataille de France** : le serveur ([beta1-ser
 | `carte` | Carte de fond (`carte/` de la publication) : pyramide de tuiles de 250 × 250 pixels, 11 niveaux de 1 à 1 024 km ; classe, commune et altitudes de chaque tuile, réduction par quatre, ombrage ; lue par le client |
 | `geodesie` | GRS80, ECEF, Lambert-93 et UTM (série de Krüger) des six territoires, nord de la grille et facteur d'échelle : passage d'une zone à l'autre, carte posée sur le globe (C-01, C-03). Portée de P-26, valeurs de PROJ |
 | `monde` | Masque des terres du monde (`monde.bin`, Natural Earth, 1 bit par pixel en équirectangulaire) : le globe du client, terres étrangères en gris |
+| `lieux` | Lieux d'intérêt de la carte (`lieux.bin`) : catégorie, position, nom ; affichés par le client sur la carte et le globe, un bouton par catégorie |
 | `paquets` | Liste des paquets de tiles de chaque département (`paquets.bin`) : le client y trouve où lire une tile par plages HTTP |
 
 ## Fingerprint du protocole
