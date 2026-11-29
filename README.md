@@ -5,6 +5,7 @@ Code partagé de la beta 1 de **La Bataille de France** : le serveur ([beta1-ser
 | Module | Contenu |
 |---|---|
 | `geo` | Positions : tile de 1 km (zone de projection, ix, iy) + position locale f32 centrée |
+| `catalogue` | Catalogue compilé par le serveur depuis les mods (types de zombies, classes d'itinéraire, scénarios, textes Fluent), envoyé tel quel au client dans le `Welcome` ; hash BLAKE3 de l'encodage (graine du hash d'état). Décodage strict (identifiants valides et triés, indices dans les bornes, réels finis), fuzzé |
 | `codec` | `Reader` et `Writer` binaires ; le `Reader` ne panique jamais |
 | `protocol` | Messages client ↔ serveur : handshake (caméra de départ), vue du client, état, zombies proches par navigation à l'estime (retraits, poses au 1/10 m, corrections des estimes trop fausses ; 6 ko par état, 60 ko/s à 10 Hz), densité par case de 50 m autour de la vue (12 ko toutes les 2 s ; par tile, encodage plein en ville ou creux ailleurs, le plus court). Population de **toutes les tiles** : le client la calcule au départ depuis l'index national (`Depart` du `Welcome` : publication, densité, zones peuplées ; même fonction `Depart::zombies` que le serveur), puis ne reçoit que les niveaux qui ont changé (`Comptes`, 4 ko toutes les 2 s). Décodage strict : chaque message n'a qu'une écriture (varints minimaux, bornes) |
 | `rng` | Aléatoire déterministe, indépendant de l'ordre et des threads |
@@ -16,6 +17,10 @@ Code partagé de la beta 1 de **La Bataille de France** : le serveur ([beta1-ser
 ## Fingerprint du protocole
 
 `build.rs` calcule le hash BLAKE3 des sources du protocole (`codec.rs`, `geo.rs`, `protocol.rs`). Client et serveur le comparent au handshake : toute modification du protocole impose de les livrer ensemble, ce qui est la règle (une mise à jour du serveur remet le monde à zéro).
+
+## Catalogue
+
+Le serveur compile les fichiers TOML des mods ([beta1-server](https://github.com/labatailledefrance/beta1-server), E-02) en types indexés par entiers, définis ici pour que le client lise les mêmes. Hors du fingerprint : le format a sa propre version (`catalogue::FORMAT`) ; un catalogue différent ne refuse pas la connexion, il est simplement celui du serveur.
 
 ## Format des tiles
 

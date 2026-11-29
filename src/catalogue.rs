@@ -1,0 +1,403 @@
+//! Catalogue compilé : tout ce qui décrit le jeu, en unités de simulation (E-02).
+//!
+//! Le serveur le compile depuis les fichiers TOML des mods (beta1-server,
+//! module `catalogue`), le hache (graine du hash d'état) et l'envoie tel quel
+//! au client au handshake ([`ServerMessage::Welcome`](crate::protocol::ServerMessage::Welcome)).
+//! Le client le décode ici : mêmes types, mêmes indices, mêmes textes.
+//!
+//! Analogie : les TOML sont les manifestes, ce catalogue est l'objet compilé
+//! qu'on distribue, adressé par son hash comme une image par son digest.
+//!
+//! Hors du fingerprint du protocole : il a sa propre version ([`FORMAT`]).
+//! Décodage strict : identifiants valides et triés, indices dans les bornes,
+//! réels finis ; une seule écriture possible, fuzzée.
+
+use crate::codec::{Invalid, Reader, Result, Writer};
+use crate::geo::{TileId, ZONES};
+
+/// Version de l'encodage binaire du catalogue.
+pub const FORMAT: u8 = 1;
+const MAGIC: &[u8; 4] = b"CATA";
+
+/// Identifiant d'objet ou de mod : minuscules ASCII, chiffres, tirets, commence par une lettre.
+/// C'est aussi un identifiant Fluent valide et un nom de fichier du projet.
+pub fn identifiant_valide(id: &str) -> bool {
+    let mut o = id.bytes();
+    matches!(o.next(), Some(b'a'..=b'z'))
+        && id.bytes().all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'-'))
+        && !id.ends_with('-')
+        && !id.contains("--")
+}
+
+/// Indice d'un type de zombie dans le catalogue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct IdZombie(pub u16);
+
+/// Type de zombie compilé : unités de simulation (m, m/s, ticks).
+#[derive(Debug, Clone, PartialEq)]
+pub struct TypeZombie {
+    /// Identifiant (affichage, journaux ; jamais dans la boucle de simulation).
+    pub id: String,
+    /// m/s.
+    pub vitesse_errance: f32,
+    /// m/s.
+    pub vitesse_course: f32,
+    /// Fraction.
+    pub ecart_vitesse: f32,
+    /// Facteur.
+    pub facteur_eau: f32,
+    /// Ticks.
+    pub periode_cap: u32,
+    /// Cosinus du demi-angle du cône de vision en errance.
+    pub cos_demi_cone: f32,
+    /// m.
+    pub rayon_odorat: f32,
+    /// Ticks.
+    pub perception_errance: u32,
+    /// Ticks.
+    pub perception_chasse: u32,
+    /// Ticks.
+    pub memoire_proie: u32,
+    /// m.
+    pub rayon_relais: f32,
+    /// Ticks.
+    pub fraicheur_alerte: u32,
+    /// m.
+    pub rayon_fumee: f32,
+    /// Ticks.
+    pub duree_attirance: u32,
+    /// m.
+    pub rayon_contact: f32,
+    /// Ticks.
+    pub delai_zombification: u32,
+}
+
+/// Indice d'une classe d'itinéraire dans le catalogue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct IdItineraire(pub u8);
+
+/// Classe d'itinéraire compilée, dans les unités du graphe routier.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClasseItineraire {
+    /// Identifiant.
+    pub id: String,
+    /// Masse (t, arrondie au-dessus).
+    pub masse_t: u16,
+    /// Largeur (dm).
+    pub largeur_dm: u16,
+    /// Hauteur (dm).
+    pub hauteur_dm: u16,
+    /// Chenillé.
+    pub chenille: bool,
+    /// Vitesse maximale par nature de route 0 à 6 (km/h) ; 0 : interdite.
+    pub vmax: [u16; 7],
+}
+
+/// Scénario compilé.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Scenario {
+    /// Identifiant.
+    pub id: String,
+    /// Graine du monde.
+    pub graine: u64,
+    /// Zombies par habitant, dans les zones peuplées.
+    pub densite_zombies: f32,
+    /// Type de zombie placé au départ.
+    pub type_zombie: IdZombie,
+    /// Zones peuplées de zombies (indices de [`ZONES`]), triées, sans doublon.
+    pub zones_peuplees: Vec<u8>,
+    /// Tiles actives au démarrage, triées, sans doublon.
+    pub tiles_actives: Vec<TileId>,
+}
+
+/// Fichier de textes Fluent d'un mod, tel quel (le client le donne à un
+/// `FluentBundle`, dans l'ordre des mods).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Textes {
+    /// Mod d'origine.
+    pub module: String,
+    /// Chemin dans le mod.
+    pub chemin: String,
+    /// Source Fluent.
+    pub source: String,
+}
+
+/// Contenu d'un catalogue, avant son hash.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Contenu {
+    /// Mods chargés, dans l'ordre : (identifiant, version).
+    pub mods: Vec<(String, String)>,
+    /// Types de zombies, triés par identifiant ; l'indice est un [`IdZombie`].
+    pub zombies: Vec<TypeZombie>,
+    /// Scénarios, triés par identifiant.
+    pub scenarios: Vec<Scenario>,
+    /// Classes d'itinéraire, triées par identifiant ; l'indice est un [`IdItineraire`].
+    pub itineraires: Vec<ClasseItineraire>,
+    /// Textes, dans l'ordre des mods.
+    pub textes: Vec<Textes>,
+}
+
+/// Catalogue compilé, en lecture seule ; son hash est celui de son encodage.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Catalogue {
+    contenu: Contenu,
+    octets: Vec<u8>,
+    hash: [u8; 32],
+}
+
+impl Catalogue {
+    /// Catalogue d'un contenu ; refuse ce que [`Catalogue::decode`] refuserait
+    /// (identifiants non triés, indices hors bornes, réels non finis).
+    pub fn new(contenu: Contenu) -> Result<Catalogue> {
+        let octets = encode(&contenu);
+        Catalogue::decode(&octets)
+    }
+
+    /// Décode un catalogue reçu du serveur.
+    pub fn decode(b: &[u8]) -> Result<Catalogue> {
+        let contenu = decode(b)?;
+        Ok(Catalogue { contenu, octets: b.to_vec(), hash: *blake3::hash(b).as_bytes() })
+    }
+
+    /// Contenu.
+    pub fn contenu(&self) -> &Contenu {
+        &self.contenu
+    }
+    /// Encodage binaire, celui qu'on envoie au client.
+    pub fn octets(&self) -> &[u8] {
+        &self.octets
+    }
+    /// Hash BLAKE3 de l'encodage : il change dès qu'un mod, un objet ou un texte change.
+    pub fn hash(&self) -> [u8; 32] {
+        self.hash
+    }
+    /// Les 8 premiers octets du hash, graine du hash d'état.
+    pub fn hash_court(&self) -> u64 {
+        let mut b = [0; 8];
+        b.copy_from_slice(&self.hash[..8]);
+        u64::from_le_bytes(b)
+    }
+
+    /// Mods chargés, dans l'ordre.
+    pub fn mods(&self) -> &[(String, String)] {
+        &self.contenu.mods
+    }
+    /// Types de zombies.
+    pub fn zombies(&self) -> &[TypeZombie] {
+        &self.contenu.zombies
+    }
+    /// Scénarios.
+    pub fn scenarios(&self) -> &[Scenario] {
+        &self.contenu.scenarios
+    }
+    /// Classes d'itinéraire.
+    pub fn itineraires(&self) -> &[ClasseItineraire] {
+        &self.contenu.itineraires
+    }
+    /// Textes Fluent, dans l'ordre des mods.
+    pub fn textes(&self) -> &[Textes] {
+        &self.contenu.textes
+    }
+
+    /// Type de zombie par identifiant (chargement, pas la boucle de simulation).
+    pub fn id_zombie(&self, id: &str) -> Option<IdZombie> {
+        self.contenu.zombies.binary_search_by(|z| z.id.as_str().cmp(id)).ok().map(|i| IdZombie(i as u16))
+    }
+    /// Type de zombie ; l'indice vient du catalogue lui-même.
+    pub fn zombie(&self, id: IdZombie) -> Option<&TypeZombie> {
+        self.contenu.zombies.get(id.0 as usize)
+    }
+    /// Classe d'itinéraire par identifiant.
+    pub fn id_itineraire(&self, id: &str) -> Option<IdItineraire> {
+        self.contenu.itineraires.binary_search_by(|c| c.id.as_str().cmp(id)).ok().map(|i| IdItineraire(i as u8))
+    }
+    /// Scénario par identifiant.
+    pub fn scenario(&self, id: &str) -> Option<&Scenario> {
+        self.contenu.scenarios.binary_search_by(|s| s.id.as_str().cmp(id)).ok().map(|i| &self.contenu.scenarios[i])
+    }
+}
+
+fn encode(c: &Contenu) -> Vec<u8> {
+    let mut w = Writer::default();
+    w.bytes(MAGIC);
+    w.u8(FORMAT);
+    w.varint(c.mods.len() as u64);
+    for (id, version) in &c.mods {
+        w.string(id);
+        w.string(version);
+    }
+    w.varint(c.zombies.len() as u64);
+    for z in &c.zombies {
+        w.string(&z.id);
+        for v in [z.vitesse_errance, z.vitesse_course, z.ecart_vitesse, z.facteur_eau] {
+            w.f32(v);
+        }
+        w.u32(z.periode_cap);
+        w.f32(z.cos_demi_cone);
+        w.f32(z.rayon_odorat);
+        w.u32(z.perception_errance);
+        w.u32(z.perception_chasse);
+        w.u32(z.memoire_proie);
+        w.f32(z.rayon_relais);
+        w.u32(z.fraicheur_alerte);
+        w.f32(z.rayon_fumee);
+        w.u32(z.duree_attirance);
+        w.f32(z.rayon_contact);
+        w.u32(z.delai_zombification);
+    }
+    w.varint(c.scenarios.len() as u64);
+    for s in &c.scenarios {
+        w.string(&s.id);
+        w.u64(s.graine);
+        w.f32(s.densite_zombies);
+        w.u16(s.type_zombie.0);
+        w.u8(s.zones_peuplees.len() as u8);
+        w.bytes(&s.zones_peuplees);
+        w.varint(s.tiles_actives.len() as u64);
+        for t in &s.tiles_actives {
+            w.tile(*t);
+        }
+    }
+    w.varint(c.itineraires.len() as u64);
+    for i in &c.itineraires {
+        w.string(&i.id);
+        w.u16(i.masse_t);
+        w.u16(i.largeur_dm);
+        w.u16(i.hauteur_dm);
+        w.u8(i.chenille as u8);
+        for v in i.vmax {
+            w.u16(v);
+        }
+    }
+    w.varint(c.textes.len() as u64);
+    for t in &c.textes {
+        w.string(&t.module);
+        w.string(&t.chemin);
+        w.string(&t.source);
+    }
+    w.buf
+}
+
+/// Réel fini.
+fn fini(r: &mut Reader<'_>) -> Result<f32> {
+    let v = r.f32()?;
+    if v.is_finite() { Ok(v) } else { Err(Invalid) }
+}
+
+/// Identifiant valide, strictement après le précédent.
+fn identifiant(r: &mut Reader<'_>, precedent: Option<&str>) -> Result<String> {
+    let id = r.string()?;
+    if !identifiant_valide(&id) || precedent.is_some_and(|p| p >= id.as_str()) {
+        return Err(Invalid);
+    }
+    Ok(id)
+}
+
+fn decode(b: &[u8]) -> Result<Contenu> {
+    let mut r = Reader::new(b);
+    if &r.bytes::<4>()? != MAGIC || r.u8()? != FORMAT {
+        return Err(Invalid);
+    }
+    let mut c = Contenu::default();
+    for _ in 0..r.count()? {
+        let id = r.string()?;
+        let version = r.string()?;
+        if !identifiant_valide(&id) || c.mods.iter().any(|(m, _)| *m == id) {
+            return Err(Invalid);
+        }
+        c.mods.push((id, version));
+    }
+    let n = r.count()?;
+    if n > u16::MAX as usize {
+        return Err(Invalid);
+    }
+    for _ in 0..n {
+        let id = identifiant(&mut r, c.zombies.last().map(|z| z.id.as_str()))?;
+        c.zombies.push(TypeZombie {
+            id,
+            vitesse_errance: fini(&mut r)?,
+            vitesse_course: fini(&mut r)?,
+            ecart_vitesse: fini(&mut r)?,
+            facteur_eau: fini(&mut r)?,
+            periode_cap: r.u32()?,
+            cos_demi_cone: fini(&mut r)?,
+            rayon_odorat: fini(&mut r)?,
+            perception_errance: r.u32()?,
+            perception_chasse: r.u32()?,
+            memoire_proie: r.u32()?,
+            rayon_relais: fini(&mut r)?,
+            fraicheur_alerte: r.u32()?,
+            rayon_fumee: fini(&mut r)?,
+            duree_attirance: r.u32()?,
+            rayon_contact: fini(&mut r)?,
+            delai_zombification: r.u32()?,
+        });
+    }
+    for _ in 0..r.count()? {
+        let id = identifiant(&mut r, c.scenarios.last().map(|s| s.id.as_str()))?;
+        let graine = r.u64()?;
+        let densite_zombies = fini(&mut r)?;
+        let type_zombie = IdZombie(r.u16()?);
+        if densite_zombies < 0.0 || type_zombie.0 as usize >= c.zombies.len() {
+            return Err(Invalid);
+        }
+        let k = r.u8()? as usize;
+        let zones_peuplees = r.slice(k)?.to_vec();
+        if zones_peuplees.windows(2).any(|p| p[0] >= p[1]) || zones_peuplees.iter().any(|&z| z as usize >= ZONES.len())
+        {
+            return Err(Invalid);
+        }
+        let n = r.count()?;
+        let mut tiles_actives: Vec<TileId> = Vec::with_capacity(n / 8);
+        for _ in 0..n {
+            let t = r.tile()?;
+            if tiles_actives.last().is_some_and(|p| *p >= t) {
+                return Err(Invalid);
+            }
+            tiles_actives.push(t);
+        }
+        c.scenarios.push(Scenario { id, graine, densite_zombies, type_zombie, zones_peuplees, tiles_actives });
+    }
+    let n = r.count()?;
+    if n > u8::MAX as usize {
+        return Err(Invalid);
+    }
+    for _ in 0..n {
+        let id = identifiant(&mut r, c.itineraires.last().map(|i| i.id.as_str()))?;
+        let (masse_t, largeur_dm, hauteur_dm) = (r.u16()?, r.u16()?, r.u16()?);
+        let chenille = match r.u8()? {
+            0 => false,
+            1 => true,
+            _ => return Err(Invalid),
+        };
+        let mut vmax = [0; 7];
+        for v in &mut vmax {
+            *v = r.u16()?;
+        }
+        c.itineraires.push(ClasseItineraire { id, masse_t, largeur_dm, hauteur_dm, chenille, vmax });
+    }
+    for _ in 0..r.count()? {
+        let module = r.string()?;
+        if !c.mods.iter().any(|(m, _)| *m == module) {
+            return Err(Invalid);
+        }
+        c.textes.push(Textes { module, chemin: r.string()?, source: r.string()? });
+    }
+    r.finish()?;
+    Ok(c)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn identifiants() {
+        for ok in ["base", "ordinaire", "vab-ultima", "p4"] {
+            assert!(identifiant_valide(ok), "{ok}");
+        }
+        for ko in ["", "Base", "4x4", "a_b", "fin-", "a--b", "é"] {
+            assert!(!identifiant_valide(ko), "{ko}");
+        }
+    }
+}
