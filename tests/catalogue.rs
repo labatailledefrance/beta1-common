@@ -43,6 +43,7 @@ fn contenu() -> Contenu {
             groupes: vec![GroupeInitial {
                 position: Pos { tile: TileId { ix: 146, iy: 6839 }, local: [12.5, -3.25] },
                 membres: vec![IdUnite(0), IdUnite(1), IdUnite(1)],
+                rayon_degage: 50.0,
             }],
         }],
         itineraires: vec![ClasseItineraire {
@@ -92,12 +93,13 @@ fn hash_change_avec_le_contenu() {
 
 #[test]
 fn refus() {
-    let cas: [fn(&mut Contenu); 14] = [
+    let cas: [fn(&mut Contenu); 15] = [
         |c| c.unites.swap(0, 1),
         |c| c.unites[0].itineraire = IdItineraire(1),
         |c| c.unites[0].vitesse_course = 1.0,
         |c| c.scenarios[0].groupes[0].membres = vec![IdUnite(2)],
         |c| c.scenarios[0].groupes[0].membres.clear(),
+        |c| c.scenarios[0].groupes[0].rayon_degage = -1.0,
         |c| c.zombies.swap(0, 1),
         |c| c.zombies[1].id = "coureur".into(),
         |c| c.zombies[0].id = "Coureur".into(),
