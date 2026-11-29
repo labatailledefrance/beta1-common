@@ -9,7 +9,7 @@
 //! qu'on distribue, adressé par son hash comme une image par son digest.
 //!
 //! Hors du fingerprint du protocole : il a sa propre version ([`FORMAT`]).
-//! Ordre de l'encodage : mods, zombies, itinéraires, unités, scénarios,
+//! Ordre de l'encodage : mods, zombies, itinéraires, armes, unités, scénarios,
 //! textes ; chaque liste ne renvoie qu'à celles d'avant. Décodage strict :
 //! identifiants valides et triés, indices dans les bornes, réels finis ; une
 //! seule écriture possible, fuzzée.
@@ -18,7 +18,7 @@ use crate::codec::{Invalid, Reader, Result, Writer};
 use crate::geo::{Pos, TileId, ZONES};
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 3;
+pub const FORMAT: u8 = 4;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Identifiant d'objet ou de mod : minuscules ASCII, chiffres, tirets, commence par une lettre.
@@ -97,6 +97,51 @@ pub struct ClasseItineraire {
     pub vmax: [u16; 7],
 }
 
+/// Indice d'une arme dans le catalogue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct IdArme(pub u16);
+
+/// Arme compilée (balles) : temps en secondes, distances en mètres.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TypeArme {
+    /// Identifiant.
+    pub id: String,
+    /// Munition (nom exact de RESOURCES.md).
+    pub munition: String,
+    /// Portée de tir (m).
+    pub portee: f32,
+    /// Portée sur un zombie qui erre (m) : on ne réveille pas la horde de loin.
+    pub portee_errants: f32,
+    /// Secondes entre deux coups d'une rafale.
+    pub intervalle: f32,
+    /// Coups par rafale, [min, max].
+    pub rafale: [u16; 2],
+    /// Pause entre deux rafales (s), [min, max].
+    pub pause: [f32; 2],
+    /// Coups par chargeur.
+    pub chargeur: u16,
+    /// Rechargement (s).
+    pub rechargement: f32,
+    /// Temps de réaction au premier contact (s), [min, max].
+    pub reaction: [f32; 2],
+    /// Probabilité d'abattre au contact.
+    pub touche_pres: f32,
+    /// Distance de décroissance de la probabilité (m).
+    pub distance_touche: f32,
+    /// Probabilité plancher, au loin.
+    pub touche_plancher: f32,
+    /// Facteur de la probabilité quand le tireur se déplace.
+    pub facteur_mouvement: f32,
+}
+
+impl TypeArme {
+    /// Probabilité qu'un coup abatte un zombie à `distance` m.
+    pub fn probabilite(&self, distance: f32, en_mouvement: bool) -> f32 {
+        let p = self.touche_pres * (-distance / self.distance_touche).exp() + self.touche_plancher;
+        (if en_mouvement { p * self.facteur_mouvement } else { p }).clamp(0.0, 1.0)
+    }
+}
+
 /// Indice d'un type d'unité dans le catalogue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct IdUnite(pub u16);
@@ -112,6 +157,10 @@ pub struct TypeUnite {
     pub vitesse_marche: f32,
     /// Vitesse de course (m/s).
     pub vitesse_course: f32,
+    /// Arme principale, s'il en a une.
+    pub arme: Option<IdArme>,
+    /// Coups portés au départ (dotation).
+    pub dotation: u32,
 }
 
 /// Groupe placé au départ : une position, des membres (le premier commande, D-01).
@@ -167,6 +216,8 @@ pub struct Contenu {
     pub scenarios: Vec<Scenario>,
     /// Classes d'itinéraire, triées par identifiant ; l'indice est un [`IdItineraire`].
     pub itineraires: Vec<ClasseItineraire>,
+    /// Armes, triées par identifiant ; l'indice est un [`IdArme`].
+    pub armes: Vec<TypeArme>,
     /// Types d'unités, triés par identifiant ; l'indice est un [`IdUnite`].
     pub unites: Vec<TypeUnite>,
     /// Textes, dans l'ordre des mods.
@@ -229,6 +280,14 @@ impl Catalogue {
     /// Classes d'itinéraire.
     pub fn itineraires(&self) -> &[ClasseItineraire] {
         &self.contenu.itineraires
+    }
+    /// Armes.
+    pub fn armes(&self) -> &[TypeArme] {
+        &self.contenu.armes
+    }
+    /// Arme ; l'indice vient du catalogue lui-même.
+    pub fn arme(&self, id: IdArme) -> Option<&TypeArme> {
+        self.contenu.armes.get(id.0 as usize)
     }
     /// Types d'unités.
     pub fn unites(&self) -> &[TypeUnite] {
@@ -305,12 +364,38 @@ fn encode(c: &Contenu) -> Vec<u8> {
             w.u16(v);
         }
     }
+    w.varint(c.armes.len() as u64);
+    for a in &c.armes {
+        w.string(&a.id);
+        w.string(&a.munition);
+        for v in [a.portee, a.portee_errants, a.intervalle] {
+            w.f32(v);
+        }
+        w.u16(a.rafale[0]);
+        w.u16(a.rafale[1]);
+        w.f32(a.pause[0]);
+        w.f32(a.pause[1]);
+        w.u16(a.chargeur);
+        for v in [a.rechargement, a.reaction[0], a.reaction[1], a.touche_pres, a.distance_touche] {
+            w.f32(v);
+        }
+        w.f32(a.touche_plancher);
+        w.f32(a.facteur_mouvement);
+    }
     w.varint(c.unites.len() as u64);
     for u in &c.unites {
         w.string(&u.id);
         w.u8(u.itineraire.0);
         w.f32(u.vitesse_marche);
         w.f32(u.vitesse_course);
+        match u.arme {
+            None => w.u8(0),
+            Some(a) => {
+                w.u8(1);
+                w.u16(a.0);
+            }
+        }
+        w.u32(u.dotation);
     }
     w.varint(c.scenarios.len() as u64);
     for s in &c.scenarios {
@@ -422,6 +507,52 @@ fn decode(b: &[u8]) -> Result<Contenu> {
         return Err(Invalid);
     }
     for _ in 0..n {
+        let id = identifiant(&mut r, c.armes.last().map(|a| a.id.as_str()))?;
+        let munition = r.string()?;
+        let (portee, portee_errants, intervalle) = (fini(&mut r)?, fini(&mut r)?, fini(&mut r)?);
+        let rafale = [r.u16()?, r.u16()?];
+        let pause = [fini(&mut r)?, fini(&mut r)?];
+        let chargeur = r.u16()?;
+        let rechargement = fini(&mut r)?;
+        let reaction = [fini(&mut r)?, fini(&mut r)?];
+        let (touche_pres, distance_touche, touche_plancher) = (fini(&mut r)?, fini(&mut r)?, fini(&mut r)?);
+        let facteur_mouvement = fini(&mut r)?;
+        let valide = !munition.is_empty()
+            && portee > 0.0
+            && (0.0..=portee).contains(&portee_errants)
+            && intervalle > 0.0
+            && (1..=rafale[1]).contains(&rafale[0])
+            && (0.0..=pause[1]).contains(&pause[0])
+            && chargeur > 0
+            && rechargement >= 0.0
+            && (0.0..=reaction[1]).contains(&reaction[0])
+            && distance_touche > 0.0
+            && [touche_pres, touche_plancher, facteur_mouvement].iter().all(|p| (0.0..=1.0).contains(p));
+        if !valide {
+            return Err(Invalid);
+        }
+        c.armes.push(TypeArme {
+            id,
+            munition,
+            portee,
+            portee_errants,
+            intervalle,
+            rafale,
+            pause,
+            chargeur,
+            rechargement,
+            reaction,
+            touche_pres,
+            distance_touche,
+            touche_plancher,
+            facteur_mouvement,
+        });
+    }
+    let n = r.count()?;
+    if n > u16::MAX as usize {
+        return Err(Invalid);
+    }
+    for _ in 0..n {
         let id = identifiant(&mut r, c.unites.last().map(|u| u.id.as_str()))?;
         let itineraire = IdItineraire(r.u8()?);
         let vitesse_marche = fini(&mut r)?;
@@ -429,7 +560,16 @@ fn decode(b: &[u8]) -> Result<Contenu> {
         if itineraire.0 as usize >= c.itineraires.len() || vitesse_marche <= 0.0 || vitesse_course < vitesse_marche {
             return Err(Invalid);
         }
-        c.unites.push(TypeUnite { id, itineraire, vitesse_marche, vitesse_course });
+        let arme = match r.u8()? {
+            0 => None,
+            1 => Some(IdArme(r.u16()?)),
+            _ => return Err(Invalid),
+        };
+        if arme.is_some_and(|a| a.0 as usize >= c.armes.len()) {
+            return Err(Invalid);
+        }
+        let dotation = r.u32()?;
+        c.unites.push(TypeUnite { id, itineraire, vitesse_marche, vitesse_course, arme, dotation });
     }
     for _ in 0..r.count()? {
         let id = identifiant(&mut r, c.scenarios.last().map(|s| s.id.as_str()))?;
