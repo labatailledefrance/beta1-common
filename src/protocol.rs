@@ -14,6 +14,10 @@
 //! la densité des zombies par case de 50 m autour de la vue
 //! ([`ServerMessage::Densites`]) : la foule au-delà des zombies individuels.
 //!
+//! Avec l'état, les unités proches de la vue et les tirs récents
+//! ([`ServerMessage::Unites`]) : elles sont peu nombreuses, on les envoie
+//! entières.
+//!
 //! Au-delà, la population de **chaque tile** de la France : le client la
 //! calcule au départ depuis l'index national de la publication (habitants ×
 //! densité du [`Depart`], donné au `Welcome`), et le serveur ne lui envoie que
@@ -46,6 +50,67 @@ pub const BUDGET_DENSITES: usize = 12_000;
 
 /// Octets au plus d'un message [`ServerMessage::Comptes`] (4 ko toutes les 2 s : 2 ko/s).
 pub const BUDGET_COMPTES: usize = 4000;
+
+/// Portée de la vue des unités autour de la vue du client (m).
+pub const RAYON_UNITES: f32 = 5000.0;
+/// Unités au plus dans un [`ServerMessage::Unites`].
+pub const MAX_UNITES_VUES: usize = 1024;
+/// Tirs au plus dans un [`ServerMessage::Unites`].
+pub const MAX_TIRS_VUS: usize = 256;
+/// Portée des tirs envoyés autour de la vue du client (m).
+pub const RAYON_TIRS: f32 = 1500.0;
+
+/// Drapeau d'une [`UniteVue`] : mordue, elle deviendra zombie.
+pub const U_MORDUE: u8 = 1;
+/// Drapeau d'une [`UniteVue`] : elle se déplace.
+pub const U_EN_MARCHE: u8 = 2;
+/// Drapeau d'une [`UniteVue`] : elle a tiré depuis le dernier état.
+pub const U_TIRE: u8 = 4;
+const U_TOUS: u8 = U_MORDUE | U_EN_MARCHE | U_TIRE;
+
+/// Une unité vue par le client.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct UniteVue {
+    /// Numéro (celui des ordres).
+    pub numero: u32,
+    /// Type (indice dans le catalogue).
+    pub genre: u16,
+    /// Position.
+    pub pos: Pos,
+    /// Cap, en 1/256 de tour.
+    pub cap: u8,
+    /// Drapeaux `U_*`.
+    pub drapeaux: u8,
+    /// But de son ordre, si elle en a un.
+    pub but: Option<Pos>,
+}
+
+/// Un tir vu par le client : du tireur au point visé, au 1/10 m.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TirVue {
+    /// Tireur.
+    pub de: Pos,
+    /// Écart du point visé au tireur (dm), à 3,2 km au plus.
+    pub vers: [i16; 2],
+    /// Le coup a abattu un zombie.
+    pub abat: bool,
+}
+
+impl TirVue {
+    /// Tir de `de` vers `vers` ; `None` au-delà de 3,2 km.
+    pub fn new(de: Pos, vers: Pos, abat: bool) -> Option<TirVue> {
+        let v = de.vector_to(vers);
+        let q = |x: f32| {
+            let d = (x * 10.0).round();
+            (-32_000.0..=32_000.0).contains(&d).then_some(d as i16)
+        };
+        Some(TirVue { de, vers: [q(v[0])?, q(v[1])?], abat })
+    }
+    /// Point visé.
+    pub fn vers(&self) -> Pos {
+        self.de.offset([f32::from(self.vers[0]) / 10.0, f32::from(self.vers[1]) / 10.0])
+    }
+}
 
 /// Unités au plus dans un [`ClientMessage::Ordre`].
 pub const MAX_UNITES_ORDRE: usize = 256;
@@ -152,6 +217,11 @@ pub fn cap_octet(radians: f32) -> u8 {
     (tour * 256.0).round() as u32 as u8
 }
 
+/// État d'un zombie dans [`vitesse_etat`] : il erre.
+pub const ETAT_ERRANCE: u8 = 0;
+/// État d'un zombie dans [`vitesse_etat`] : il chasse.
+pub const ETAT_CHASSE: u8 = 1;
+
 /// Vitesse (1/10 m/s sur 6 bits, 6,3 m/s au plus) et état (2 bits) dans un octet.
 pub fn vitesse_etat(vitesse: f32, etat: u8) -> u8 {
     (((vitesse * 10.0).round().clamp(0.0, 63.0) as u8) << 2) | (etat & 3)
@@ -177,7 +247,7 @@ impl Estime {
     pub fn vitesse(&self) -> f32 {
         f32::from(self.ve >> 2) / 10.0
     }
-    /// État (0 errance ; les autres viendront avec la perception).
+    /// État : [`ETAT_ERRANCE`] ou [`ETAT_CHASSE`].
     pub fn etat(&self) -> u8 {
         self.ve & 3
     }
@@ -339,6 +409,15 @@ pub enum ServerMessage {
         /// Tiles ; une tile absente n'a pas été envoyée (hors portée ou hors budget).
         tiles: Vec<DensiteTile>,
     },
+    /// Unités à moins de [`RAYON_UNITES`] de la vue, et tirs récents à moins de [`RAYON_TIRS`].
+    Unites {
+        /// Tick de ces positions.
+        tick: u64,
+        /// Unités, numéros strictement croissants.
+        unites: Vec<UniteVue>,
+        /// Tirs depuis l'état précédent.
+        tirs: Vec<TirVue>,
+    },
     /// Population des tiles : le niveau ([`niveau`]) de celles qui ne sont plus
     /// à ce que le client croit (départ, ou dernier compte reçu).
     Comptes {
@@ -360,6 +439,7 @@ const S_STATE: u8 = 3;
 const S_ZOMBIES: u8 = 4;
 const S_DENSITES: u8 = 5;
 const S_COMPTES: u8 = 6;
+const S_UNITES: u8 = 7;
 /// Zones de projection valides (bits de [`Depart::zones`]).
 const ZONES_VALIDES: u8 = (1 << crate::geo::ZONES.len()) - 1;
 
@@ -514,6 +594,30 @@ impl ServerMessage {
                     }
                 }
             }
+            ServerMessage::Unites { tick, unites, tirs } => {
+                w.u8(S_UNITES);
+                w.u64(*tick);
+                w.varint(unites.len() as u64);
+                let mut suivant = 0u64;
+                for u in unites {
+                    w.varint(u64::from(u.numero).saturating_sub(suivant));
+                    suivant = u64::from(u.numero) + 1;
+                    w.u16(u.genre);
+                    w.pos(u.pos);
+                    w.u8(u.cap);
+                    w.u8(u.drapeaux | if u.but.is_some() { 0x80 } else { 0 });
+                    if let Some(b) = u.but {
+                        w.pos(b);
+                    }
+                }
+                w.varint(tirs.len() as u64);
+                for t in tirs {
+                    w.pos(t.de);
+                    w.i16(t.vers[0]);
+                    w.i16(t.vers[1]);
+                    w.u8(u8::from(t.abat));
+                }
+            }
             ServerMessage::Comptes { tick, tiles } => {
                 w.u8(S_COMPTES);
                 w.u64(*tick);
@@ -611,6 +715,48 @@ impl ServerMessage {
                     tiles.push(d);
                 }
                 ServerMessage::Densites { tick, tiles }
+            }
+            S_UNITES => {
+                let tick = r.u64()?;
+                let n = r.count()?;
+                if n > MAX_UNITES_VUES {
+                    return Err(Invalid);
+                }
+                let mut unites = Vec::with_capacity(n / 8);
+                let mut suivant = 0u64;
+                for _ in 0..n {
+                    let numero = suivant.checked_add(r.varint()?).ok_or(Invalid)?;
+                    suivant = numero + 1;
+                    let numero = u32::try_from(numero).map_err(|_| Invalid)?;
+                    let genre = r.u16()?;
+                    let pos = r.pos()?;
+                    let cap = r.u8()?;
+                    let d = r.u8()?;
+                    if d & 0x7F & !U_TOUS != 0 {
+                        return Err(Invalid);
+                    }
+                    let but = if d & 0x80 != 0 { Some(r.pos()?) } else { None };
+                    unites.push(UniteVue { numero, genre, pos, cap, drapeaux: d & 0x7F, but });
+                }
+                let n = r.count()?;
+                if n > MAX_TIRS_VUS {
+                    return Err(Invalid);
+                }
+                let mut tirs = Vec::with_capacity(n / 8);
+                for _ in 0..n {
+                    let de = r.pos()?;
+                    let vers = [r.i16()?, r.i16()?];
+                    if vers.iter().any(|v| !(-32_000..=32_000).contains(v)) {
+                        return Err(Invalid);
+                    }
+                    let abat = match r.u8()? {
+                        0 => false,
+                        1 => true,
+                        _ => return Err(Invalid),
+                    };
+                    tirs.push(TirVue { de, vers, abat });
+                }
+                ServerMessage::Unites { tick, unites, tirs }
             }
             S_COMPTES => {
                 let tick = r.u64()?;
