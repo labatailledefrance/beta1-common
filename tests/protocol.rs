@@ -382,3 +382,30 @@ fn zombies_au_depart() {
     assert_eq!(d.zombies(1, 1000), 0, "outre-mer : zone non peuplée");
     assert_eq!(d.zombies(200, 1000), 0);
 }
+
+#[test]
+fn ordres() {
+    use beta1_common::protocol::{Consigne, MAX_UNITES_ORDRE};
+    let rejoindre = Consigne::Rejoindre { but: BREST };
+    for c in [
+        ClientMessage::Ordre { unites: vec![0], consigne: Consigne::Tenir },
+        ClientMessage::Ordre { unites: vec![3, 4, 900, u32::MAX], consigne: rejoindre },
+        ClientMessage::Ordre { unites: (0..MAX_UNITES_ORDRE as u32).collect(), consigne: rejoindre },
+    ] {
+        let b = c.encode();
+        assert!(b.len() <= beta1_common::protocol::MAX_CLIENT_MESSAGE);
+        assert_eq!(ClientMessage::decode(&b), Ok(c));
+    }
+    // Aucune unité, trop d'unités, numéro au-delà de u32, consigne inconnue : refusés.
+    let refuse = |b: &[u8]| assert!(ClientMessage::decode(b).is_err(), "{b:?}");
+    refuse(&[3, 0, 0]);
+    let trop = ClientMessage::Ordre { unites: (0..MAX_UNITES_ORDRE as u32 + 1).collect(), consigne: Consigne::Tenir };
+    refuse(&trop.encode());
+    refuse(&[3, 2, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F, 0, 0]);
+    refuse(&[3, 1, 5, 7]);
+    // Tronqué.
+    let b = ClientMessage::Ordre { unites: vec![1, 2], consigne: rejoindre }.encode();
+    for n in 0..b.len() {
+        refuse(&b[..n]);
+    }
+}
