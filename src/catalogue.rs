@@ -9,14 +9,16 @@
 //! qu'on distribue, adressé par son hash comme une image par son digest.
 //!
 //! Hors du fingerprint du protocole : il a sa propre version ([`FORMAT`]).
-//! Décodage strict : identifiants valides et triés, indices dans les bornes,
-//! réels finis ; une seule écriture possible, fuzzée.
+//! Ordre de l'encodage : mods, zombies, itinéraires, unités, scénarios,
+//! textes ; chaque liste ne renvoie qu'à celles d'avant. Décodage strict :
+//! identifiants valides et triés, indices dans les bornes, réels finis ; une
+//! seule écriture possible, fuzzée.
 
 use crate::codec::{Invalid, Reader, Result, Writer};
-use crate::geo::{TileId, ZONES};
+use crate::geo::{Pos, TileId, ZONES};
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 1;
+pub const FORMAT: u8 = 2;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Identifiant d'objet ou de mod : minuscules ASCII, chiffres, tirets, commence par une lettre.
@@ -93,6 +95,32 @@ pub struct ClasseItineraire {
     pub vmax: [u16; 7],
 }
 
+/// Indice d'un type d'unité dans le catalogue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct IdUnite(pub u16);
+
+/// Type d'unité compilé (UNITS.md) : un soldat, un véhicule, un navire.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TypeUnite {
+    /// Identifiant.
+    pub id: String,
+    /// Classe d'itinéraire sur le réseau routier.
+    pub itineraire: IdItineraire,
+    /// Vitesse de marche (m/s).
+    pub vitesse_marche: f32,
+    /// Vitesse de course (m/s).
+    pub vitesse_course: f32,
+}
+
+/// Groupe placé au départ : une position, des membres (le premier commande, D-01).
+#[derive(Debug, Clone, PartialEq)]
+pub struct GroupeInitial {
+    /// Position du groupe (au 1/64 m).
+    pub position: Pos,
+    /// Types des membres, dans l'ordre de commandement.
+    pub membres: Vec<IdUnite>,
+}
+
 /// Scénario compilé.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Scenario {
@@ -108,6 +136,8 @@ pub struct Scenario {
     pub zones_peuplees: Vec<u8>,
     /// Tiles actives au démarrage, triées, sans doublon.
     pub tiles_actives: Vec<TileId>,
+    /// Groupes placés au départ.
+    pub groupes: Vec<GroupeInitial>,
 }
 
 /// Fichier de textes Fluent d'un mod, tel quel (le client le donne à un
@@ -133,6 +163,8 @@ pub struct Contenu {
     pub scenarios: Vec<Scenario>,
     /// Classes d'itinéraire, triées par identifiant ; l'indice est un [`IdItineraire`].
     pub itineraires: Vec<ClasseItineraire>,
+    /// Types d'unités, triés par identifiant ; l'indice est un [`IdUnite`].
+    pub unites: Vec<TypeUnite>,
     /// Textes, dans l'ordre des mods.
     pub textes: Vec<Textes>,
 }
@@ -194,6 +226,10 @@ impl Catalogue {
     pub fn itineraires(&self) -> &[ClasseItineraire] {
         &self.contenu.itineraires
     }
+    /// Types d'unités.
+    pub fn unites(&self) -> &[TypeUnite] {
+        &self.contenu.unites
+    }
     /// Textes Fluent, dans l'ordre des mods.
     pub fn textes(&self) -> &[Textes] {
         &self.contenu.textes
@@ -210,6 +246,14 @@ impl Catalogue {
     /// Classe d'itinéraire par identifiant.
     pub fn id_itineraire(&self, id: &str) -> Option<IdItineraire> {
         self.contenu.itineraires.binary_search_by(|c| c.id.as_str().cmp(id)).ok().map(|i| IdItineraire(i as u8))
+    }
+    /// Type d'unité par identifiant.
+    pub fn id_unite(&self, id: &str) -> Option<IdUnite> {
+        self.contenu.unites.binary_search_by(|u| u.id.as_str().cmp(id)).ok().map(|i| IdUnite(i as u16))
+    }
+    /// Type d'unité ; l'indice vient du catalogue lui-même.
+    pub fn unite(&self, id: IdUnite) -> Option<&TypeUnite> {
+        self.contenu.unites.get(id.0 as usize)
     }
     /// Scénario par identifiant.
     pub fn scenario(&self, id: &str) -> Option<&Scenario> {
@@ -245,6 +289,24 @@ fn encode(c: &Contenu) -> Vec<u8> {
         w.f32(z.rayon_contact);
         w.u32(z.delai_zombification);
     }
+    w.varint(c.itineraires.len() as u64);
+    for i in &c.itineraires {
+        w.string(&i.id);
+        w.u16(i.masse_t);
+        w.u16(i.largeur_dm);
+        w.u16(i.hauteur_dm);
+        w.u8(i.chenille as u8);
+        for v in i.vmax {
+            w.u16(v);
+        }
+    }
+    w.varint(c.unites.len() as u64);
+    for u in &c.unites {
+        w.string(&u.id);
+        w.u8(u.itineraire.0);
+        w.f32(u.vitesse_marche);
+        w.f32(u.vitesse_course);
+    }
     w.varint(c.scenarios.len() as u64);
     for s in &c.scenarios {
         w.string(&s.id);
@@ -257,16 +319,13 @@ fn encode(c: &Contenu) -> Vec<u8> {
         for t in &s.tiles_actives {
             w.tile(*t);
         }
-    }
-    w.varint(c.itineraires.len() as u64);
-    for i in &c.itineraires {
-        w.string(&i.id);
-        w.u16(i.masse_t);
-        w.u16(i.largeur_dm);
-        w.u16(i.hauteur_dm);
-        w.u8(i.chenille as u8);
-        for v in i.vmax {
-            w.u16(v);
+        w.varint(s.groupes.len() as u64);
+        for g in &s.groupes {
+            w.pos(g.position);
+            w.varint(g.membres.len() as u64);
+            for m in &g.membres {
+                w.u16(m.0);
+            }
         }
     }
     w.varint(c.textes.len() as u64);
@@ -333,6 +392,38 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             delai_zombification: r.u32()?,
         });
     }
+    let n = r.count()?;
+    if n > u8::MAX as usize {
+        return Err(Invalid);
+    }
+    for _ in 0..n {
+        let id = identifiant(&mut r, c.itineraires.last().map(|i| i.id.as_str()))?;
+        let (masse_t, largeur_dm, hauteur_dm) = (r.u16()?, r.u16()?, r.u16()?);
+        let chenille = match r.u8()? {
+            0 => false,
+            1 => true,
+            _ => return Err(Invalid),
+        };
+        let mut vmax = [0; 7];
+        for v in &mut vmax {
+            *v = r.u16()?;
+        }
+        c.itineraires.push(ClasseItineraire { id, masse_t, largeur_dm, hauteur_dm, chenille, vmax });
+    }
+    let n = r.count()?;
+    if n > u16::MAX as usize {
+        return Err(Invalid);
+    }
+    for _ in 0..n {
+        let id = identifiant(&mut r, c.unites.last().map(|u| u.id.as_str()))?;
+        let itineraire = IdItineraire(r.u8()?);
+        let vitesse_marche = fini(&mut r)?;
+        let vitesse_course = fini(&mut r)?;
+        if itineraire.0 as usize >= c.itineraires.len() || vitesse_marche <= 0.0 || vitesse_course < vitesse_marche {
+            return Err(Invalid);
+        }
+        c.unites.push(TypeUnite { id, itineraire, vitesse_marche, vitesse_course });
+    }
     for _ in 0..r.count()? {
         let id = identifiant(&mut r, c.scenarios.last().map(|s| s.id.as_str()))?;
         let graine = r.u64()?;
@@ -356,25 +447,24 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             }
             tiles_actives.push(t);
         }
-        c.scenarios.push(Scenario { id, graine, densite_zombies, type_zombie, zones_peuplees, tiles_actives });
-    }
-    let n = r.count()?;
-    if n > u8::MAX as usize {
-        return Err(Invalid);
-    }
-    for _ in 0..n {
-        let id = identifiant(&mut r, c.itineraires.last().map(|i| i.id.as_str()))?;
-        let (masse_t, largeur_dm, hauteur_dm) = (r.u16()?, r.u16()?, r.u16()?);
-        let chenille = match r.u8()? {
-            0 => false,
-            1 => true,
-            _ => return Err(Invalid),
-        };
-        let mut vmax = [0; 7];
-        for v in &mut vmax {
-            *v = r.u16()?;
+        let mut groupes = Vec::new();
+        for _ in 0..r.count()? {
+            let position = r.pos()?;
+            let k = r.count()?;
+            let mut membres = Vec::with_capacity(k / 2);
+            for _ in 0..k {
+                let m = IdUnite(r.u16()?);
+                if m.0 as usize >= c.unites.len() {
+                    return Err(Invalid);
+                }
+                membres.push(m);
+            }
+            if membres.is_empty() {
+                return Err(Invalid);
+            }
+            groupes.push(GroupeInitial { position, membres });
         }
-        c.itineraires.push(ClasseItineraire { id, masse_t, largeur_dm, hauteur_dm, chenille, vmax });
+        c.scenarios.push(Scenario { id, graine, densite_zombies, type_zombie, zones_peuplees, tiles_actives, groupes });
     }
     for _ in 0..r.count()? {
         let module = r.string()?;
