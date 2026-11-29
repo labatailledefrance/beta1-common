@@ -13,6 +13,9 @@ Code partagé de la beta 1 de **La Bataille de France** : le serveur ([beta1-ser
 | `graph` | Graphe routier national (`graphe.bin`) : nœuds, tronçons recousus, attributs, ouvrages et charges, géométrie, **ordre CCH** |
 | `index` | Index national des tiles (`index.bin`) : drapeaux, part de bâti et habitants de chaque tile de la publication ; lu par le serveur (population des tiles inertes) et par le client (la France vue de loin) |
 | `carte` | Carte de fond (`carte/` de la publication) : pyramide de tuiles de 250 × 250 pixels, 11 niveaux de 1 à 1 024 km ; classe, commune et altitudes de chaque tuile, réduction par quatre, ombrage ; lue par le client |
+| `geodesie` | GRS80, ECEF, Lambert-93 et UTM (série de Krüger) des six territoires, nord de la grille et facteur d'échelle : passage d'une zone à l'autre, carte posée sur le globe (C-01, C-03). Portée de P-26, valeurs de PROJ |
+| `monde` | Masque des terres du monde (`monde.bin`, Natural Earth, 1 bit par pixel en équirectangulaire) : le globe du client, terres étrangères en gris |
+| `paquets` | Liste des paquets de tiles de chaque département (`paquets.bin`) : le client y trouve où lire une tile par plages HTTP |
 
 ## Fingerprint du protocole
 
@@ -29,6 +32,10 @@ Produit par [beta1-datachain](https://github.com/labatailledefrance/beta1-datach
 ## Index national
 
 Produit une fois par publication par la chaîne, qui lit l'en-tête de chaque tile ; lu par le serveur au démarrage et téléchargé une fois par le client (immuable, gardé en cache). Les en-têtes lus un par un demandent 5 à 6 min à froid sur srv ; l'index de la France tient en un fichier d'environ 1 Mo. Tiles triées, en colonnes de plages consécutives ; drapeaux, part de bâti et habitants en colonnes ; corps zstd et empreinte BLAKE3. Une seule écriture possible, fuzzée comme le protocole. Hors du fingerprint : ce n'est pas un message.
+
+## Masque du monde, liste des paquets
+
+Produits une fois par publication par la chaîne, lus par le client, dans la même enveloppe que l'index national (signature, version, corps zstd, empreinte BLAKE3). Une seule écriture possible, fuzzés. Hors du fingerprint.
 
 ## Graphe routier
 

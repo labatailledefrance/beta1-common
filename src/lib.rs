@@ -10,14 +10,21 @@
 //! - [`rng`] : aléatoire déterministe, indépendant de l'ordre et des threads ;
 //! - [`tile`] : format des tiles produites par la chaîne de données ;
 //! - [`graph`] : graphe routier national, ordre CCH compris (chaîne → serveur) ;
-//! - [`index`] : index national des tiles (habitants, drapeaux), chaîne → serveur et client.
+//! - [`index`] : index national des tiles (habitants, drapeaux), chaîne → serveur et client ;
+//! - [`geodesie`] : GRS80, ECEF, projections des territoires (globe, passage d'une zone à l'autre) ;
+//! - [`monde`] : masque des terres du monde, pour le globe (chaîne → client) ;
+//! - [`paquets`] : liste des paquets de tiles de chaque département (chaîne → client).
 
 pub mod carte;
 pub mod catalogue;
 pub mod codec;
+mod fichier;
 pub mod geo;
+pub mod geodesie;
 pub mod graph;
 pub mod index;
+pub mod monde;
+pub mod paquets;
 pub mod protocol;
 pub mod rng;
 pub mod tile;
