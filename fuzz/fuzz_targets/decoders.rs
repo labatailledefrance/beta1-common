@@ -4,6 +4,7 @@
 #![no_main]
 
 use beta1_common::carte::Tuile;
+use beta1_common::catalogue::Catalogue;
 use beta1_common::graph::RoadGraph;
 use beta1_common::index::NationalIndex;
 use beta1_common::protocol::{ClientMessage, ServerMessage};
@@ -16,6 +17,10 @@ fuzz_target!(|b: &[u8]| {
     }
     if let Ok(m) = ServerMessage::decode(b) {
         assert_eq!(m.encode(), b);
+    }
+    // Catalogue : une seule écriture.
+    if let Ok(c) = Catalogue::decode(b) {
+        assert_eq!(Catalogue::new(c.contenu().clone()).map(|n| n.octets().to_vec()), Ok(b.to_vec()));
     }
     // Tile entière, sans empreinte (sinon le fuzzer ne passe jamais la vérification).
     if let Ok(t) = tile::decode(b, false) {
