@@ -1,8 +1,8 @@
 //! Catalogue compilé : aller-retour, hash, refus du décodage strict.
 
 use beta1_common::catalogue::{
-    Catalogue, ClasseItineraire, Contenu, GroupeInitial, IdItineraire, IdUnite, IdZombie, Scenario, Textes, TypeUnite,
-    TypeZombie,
+    Catalogue, ClasseItineraire, Contenu, GroupeInitial, IdArme, IdItineraire, IdUnite, IdZombie, Scenario, Textes,
+    TypeArme, TypeUnite, TypeZombie,
 };
 use beta1_common::geo::{Pos, TileId};
 
@@ -54,14 +54,39 @@ fn contenu() -> Contenu {
             chenille: false,
             vmax: [90, 80, 70, 50, 30, 30, 0],
         }],
+        armes: vec![TypeArme {
+            id: "hk416f".into(),
+            munition: "5,56×45 mm OTAN".into(),
+            portee: 250.0,
+            portee_errants: 80.0,
+            intervalle: 60.0 / 850.0,
+            rafale: [1, 1],
+            pause: [0.7, 1.7],
+            chargeur: 30,
+            rechargement: 3.0,
+            reaction: [0.25, 1.6],
+            touche_pres: 0.55,
+            distance_touche: 55.0,
+            touche_plancher: 0.01,
+            facteur_mouvement: 0.5,
+        }],
         unites: vec![
             TypeUnite {
                 id: "chef-de-groupe".into(),
                 itineraire: IdItineraire(0),
                 vitesse_marche: 1.4,
                 vitesse_course: 3.5,
+                arme: Some(IdArme(0)),
+                dotation: 300,
             },
-            TypeUnite { id: "fusilier".into(), itineraire: IdItineraire(0), vitesse_marche: 1.4, vitesse_course: 3.5 },
+            TypeUnite {
+                id: "fusilier".into(),
+                itineraire: IdItineraire(0),
+                vitesse_marche: 1.4,
+                vitesse_course: 3.5,
+                arme: None,
+                dotation: 0,
+            },
         ],
         textes: vec![Textes { module: "base".into(), chemin: "locales/fr/base.ftl".into(), source: "a = b\n".into() }],
     }
@@ -79,6 +104,10 @@ fn aller_retour() {
     assert!(d.scenario("officiel").is_some());
     assert!(d.id_itineraire("char").is_none());
     assert_eq!(d.id_unite("fusilier"), Some(IdUnite(1)));
+    let a = d.arme(IdArme(0)).unwrap();
+    assert!((a.probabilite(0.0, false) - 0.56).abs() < 1e-6);
+    assert!((a.probabilite(0.0, true) - 0.28).abs() < 1e-6);
+    assert!(a.probabilite(300.0, false) < 0.02);
     assert_eq!(d.unite(IdUnite(0)).map(|u| u.id.as_str()), Some("chef-de-groupe"));
     assert_eq!(d.scenario("officiel").map(|s| s.groupes[0].membres.len()), Some(3));
 }
@@ -93,7 +122,11 @@ fn hash_change_avec_le_contenu() {
 
 #[test]
 fn refus() {
-    let cas: [fn(&mut Contenu); 15] = [
+    let cas: [fn(&mut Contenu); 19] = [
+        |c| c.unites[0].arme = Some(IdArme(1)),
+        |c| c.armes[0].rafale = [2, 1],
+        |c| c.armes[0].touche_pres = 1.5,
+        |c| c.armes[0].portee_errants = 300.0,
         |c| c.unites.swap(0, 1),
         |c| c.unites[0].itineraire = IdItineraire(1),
         |c| c.unites[0].vitesse_course = 1.0,
