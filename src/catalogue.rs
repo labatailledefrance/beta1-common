@@ -18,7 +18,7 @@ use crate::codec::{Invalid, Reader, Result, Writer};
 use crate::geo::{Pos, TileId, ZONES};
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 2;
+pub const FORMAT: u8 = 3;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Identifiant d'objet ou de mod : minuscules ASCII, chiffres, tirets, commence par une lettre.
@@ -52,6 +52,8 @@ pub struct TypeZombie {
     pub periode_cap: u32,
     /// Cosinus du demi-angle du cône de vision en errance.
     pub cos_demi_cone: f32,
+    /// Portée de la vue (m) ; le bâti la coupe.
+    pub portee_vue: f32,
     /// m.
     pub rayon_odorat: f32,
     /// Ticks.
@@ -119,6 +121,8 @@ pub struct GroupeInitial {
     pub position: Pos,
     /// Types des membres, dans l'ordre de commandement.
     pub membres: Vec<IdUnite>,
+    /// Rayon dégagé de zombies au départ (m), autour de la position.
+    pub rayon_degage: f32,
 }
 
 /// Scénario compilé.
@@ -278,6 +282,7 @@ fn encode(c: &Contenu) -> Vec<u8> {
         }
         w.u32(z.periode_cap);
         w.f32(z.cos_demi_cone);
+        w.f32(z.portee_vue);
         w.f32(z.rayon_odorat);
         w.u32(z.perception_errance);
         w.u32(z.perception_chasse);
@@ -322,6 +327,7 @@ fn encode(c: &Contenu) -> Vec<u8> {
         w.varint(s.groupes.len() as u64);
         for g in &s.groupes {
             w.pos(g.position);
+            w.f32(g.rayon_degage);
             w.varint(g.membres.len() as u64);
             for m in &g.membres {
                 w.u16(m.0);
@@ -380,6 +386,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             facteur_eau: fini(&mut r)?,
             periode_cap: r.u32()?,
             cos_demi_cone: fini(&mut r)?,
+            portee_vue: fini(&mut r)?,
             rayon_odorat: fini(&mut r)?,
             perception_errance: r.u32()?,
             perception_chasse: r.u32()?,
@@ -450,6 +457,10 @@ fn decode(b: &[u8]) -> Result<Contenu> {
         let mut groupes = Vec::new();
         for _ in 0..r.count()? {
             let position = r.pos()?;
+            let rayon_degage = fini(&mut r)?;
+            if rayon_degage < 0.0 {
+                return Err(Invalid);
+            }
             let k = r.count()?;
             let mut membres = Vec::with_capacity(k / 2);
             for _ in 0..k {
@@ -462,7 +473,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             if membres.is_empty() {
                 return Err(Invalid);
             }
-            groupes.push(GroupeInitial { position, membres });
+            groupes.push(GroupeInitial { position, membres, rayon_degage });
         }
         c.scenarios.push(Scenario { id, graine, densite_zombies, type_zombie, zones_peuplees, tiles_actives, groupes });
     }
