@@ -40,6 +40,7 @@ fn contenu() -> Contenu {
             type_zombie: IdZombie(1),
             zones_peuplees: vec![0],
             tiles_actives: vec![TileId { ix: 146, iy: 6839 }, TileId { ix: 146, iy: 6840 }],
+            sans_zombie: vec![TileId { ix: 102, iy: 6847 }],
             groupes: vec![GroupeInitial {
                 position: Pos { tile: TileId { ix: 146, iy: 6839 }, local: [12.5, -3.25] },
                 membres: vec![IdUnite(0), IdUnite(1), IdUnite(1)],
