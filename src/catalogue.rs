@@ -18,7 +18,7 @@ use crate::codec::{Invalid, Reader, Result, Writer};
 use crate::geo::{Pos, TileId, ZONES};
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 2;
+pub const FORMAT: u8 = 3;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Identifiant d'objet ou de mod : minuscules ASCII, chiffres, tirets, commence par une lettre.
@@ -52,6 +52,8 @@ pub struct TypeZombie {
     pub periode_cap: u32,
     /// Cosinus du demi-angle du cône de vision en errance.
     pub cos_demi_cone: f32,
+    /// Portée de la vue (m) ; le bâti la coupe.
+    pub portee_vue: f32,
     /// m.
     pub rayon_odorat: f32,
     /// Ticks.
@@ -278,6 +280,7 @@ fn encode(c: &Contenu) -> Vec<u8> {
         }
         w.u32(z.periode_cap);
         w.f32(z.cos_demi_cone);
+        w.f32(z.portee_vue);
         w.f32(z.rayon_odorat);
         w.u32(z.perception_errance);
         w.u32(z.perception_chasse);
@@ -380,6 +383,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             facteur_eau: fini(&mut r)?,
             periode_cap: r.u32()?,
             cos_demi_cone: fini(&mut r)?,
+            portee_vue: fini(&mut r)?,
             rayon_odorat: fini(&mut r)?,
             perception_errance: r.u32()?,
             perception_chasse: r.u32()?,

@@ -15,6 +15,7 @@ fn zombie(id: &str) -> TypeZombie {
         facteur_eau: 0.4,
         periode_cap: 80,
         cos_demi_cone: 0.5,
+        portee_vue: 800.0,
         rayon_odorat: 10.0,
         perception_errance: 20,
         perception_chasse: 5,
