@@ -138,13 +138,16 @@ pub struct Depart {
     pub densite: f32,
     /// Zones peuplées : bit `z` pour la zone `z` de [`ZONES`](crate::geo::ZONES).
     pub zones: u8,
+    /// Tiles sans zombie au départ (FOB Ouessant), triées, sans doublon.
+    pub sans_zombie: Vec<TileId>,
 }
 
 impl Depart {
-    /// Zombies au départ d'une tile de la zone `zone` qui a `habitants` habitants ;
-    /// le serveur et le client font le même calcul.
-    pub fn zombies(&self, zone: u8, habitants: u32) -> u32 {
-        if zone >= 8 || self.zones & (1 << zone) == 0 {
+    /// Zombies au départ de la tile `tile`, qui a `habitants` habitants ; le
+    /// serveur et le client font le même calcul.
+    pub fn zombies(&self, tile: TileId, habitants: u32) -> u32 {
+        let zone = tile.zone();
+        if zone >= 8 || self.zones & (1 << zone) == 0 || self.sans_zombie.binary_search(&tile).is_ok() {
             return 0;
         }
         (habitants as f32 * self.densite).round() as u32
@@ -538,6 +541,10 @@ impl ServerMessage {
                 w.string(&depart.publication);
                 w.f32(depart.densite);
                 w.u8(depart.zones);
+                w.varint(depart.sans_zombie.len() as u64);
+                for t in &depart.sans_zombie {
+                    w.tile(*t);
+                }
                 w.varint(catalogue.len() as u64);
                 w.bytes(catalogue);
             }
@@ -655,6 +662,15 @@ impl ServerMessage {
                 let densite = r.f32()?;
                 let zones = r.u8()?;
                 let n = r.count()?;
+                let mut sans_zombie: Vec<TileId> = Vec::with_capacity(n / 8);
+                for _ in 0..n {
+                    let t = r.tile()?;
+                    if sans_zombie.last().is_some_and(|p| *p >= t) {
+                        return Err(Invalid);
+                    }
+                    sans_zombie.push(t);
+                }
+                let n = r.count()?;
                 let catalogue = r.slice(n)?.to_vec();
                 let hex = |c: u8| c.is_ascii_digit() || (b'a'..=b'f').contains(&c);
                 if publication.is_empty()
@@ -666,7 +682,12 @@ impl ServerMessage {
                 {
                     return Err(Invalid);
                 }
-                ServerMessage::Welcome { tick, camera, depart: Depart { publication, densite, zones }, catalogue }
+                ServerMessage::Welcome {
+                    tick,
+                    camera,
+                    depart: Depart { publication, densite, zones, sans_zombie },
+                    catalogue,
+                }
             }
             S_REJECTED => ServerMessage::Rejected { reason: RejectReason::from_u8(r.u8()?)? },
             S_STATE => ServerMessage::State { tick: r.u64()? },

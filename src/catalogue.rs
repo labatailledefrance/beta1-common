@@ -18,7 +18,7 @@ use crate::codec::{Invalid, Reader, Result, Writer};
 use crate::geo::{Pos, TileId, ZONES};
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 4;
+pub const FORMAT: u8 = 5;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Identifiant d'objet ou de mod : minuscules ASCII, chiffres, tirets, commence par une lettre.
@@ -189,6 +189,8 @@ pub struct Scenario {
     pub zones_peuplees: Vec<u8>,
     /// Tiles actives au démarrage, triées, sans doublon.
     pub tiles_actives: Vec<TileId>,
+    /// Tiles sans zombie au départ (FOB Ouessant), triées, sans doublon.
+    pub sans_zombie: Vec<TileId>,
     /// Groupes placés au départ.
     pub groupes: Vec<GroupeInitial>,
 }
@@ -409,6 +411,10 @@ fn encode(c: &Contenu) -> Vec<u8> {
         for t in &s.tiles_actives {
             w.tile(*t);
         }
+        w.varint(s.sans_zombie.len() as u64);
+        for t in &s.sans_zombie {
+            w.tile(*t);
+        }
         w.varint(s.groupes.len() as u64);
         for g in &s.groupes {
             w.pos(g.position);
@@ -594,6 +600,15 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             }
             tiles_actives.push(t);
         }
+        let n = r.count()?;
+        let mut sans_zombie: Vec<TileId> = Vec::with_capacity(n / 8);
+        for _ in 0..n {
+            let t = r.tile()?;
+            if sans_zombie.last().is_some_and(|p| *p >= t) {
+                return Err(Invalid);
+            }
+            sans_zombie.push(t);
+        }
         let mut groupes = Vec::new();
         for _ in 0..r.count()? {
             let position = r.pos()?;
@@ -615,7 +630,16 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             }
             groupes.push(GroupeInitial { position, membres, rayon_degage });
         }
-        c.scenarios.push(Scenario { id, graine, densite_zombies, type_zombie, zones_peuplees, tiles_actives, groupes });
+        c.scenarios.push(Scenario {
+            id,
+            graine,
+            densite_zombies,
+            type_zombie,
+            zones_peuplees,
+            tiles_actives,
+            sans_zombie,
+            groupes,
+        });
     }
     for _ in 0..r.count()? {
         let module = r.string()?;

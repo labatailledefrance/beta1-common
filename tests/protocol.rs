@@ -11,7 +11,12 @@ use beta1_common::protocol::{
 const BREST: Pos = Pos { tile: TileId { ix: 146, iy: 6839 }, local: [12.5, -250.25] };
 
 fn depart() -> Depart {
-    Depart { publication: "6a68e7e871939982".into(), densite: 0.75, zones: 1 }
+    Depart {
+        publication: "6a68e7e871939982".into(),
+        densite: 0.75,
+        zones: 1,
+        sans_zombie: vec![TileId { ix: 102, iy: 6847 }, TileId { ix: 102, iy: 6848 }],
+    }
 }
 
 fn welcome(tick: u64) -> ServerMessage {
@@ -366,21 +371,27 @@ fn welcome_strict() {
         Depart { densite: -1.0, ..depart() },
         Depart { densite: -0.0, ..depart() },
         Depart { zones: 1 << 6, ..depart() },
+        // Tiles sans zombie dans le désordre, ou en double : refusées.
+        Depart { sans_zombie: vec![TileId { ix: 102, iy: 6848 }, TileId { ix: 102, iy: 6847 }], ..depart() },
+        Depart { sans_zombie: vec![TileId { ix: 102, iy: 6847 }; 2], ..depart() },
     ] {
         assert!(ServerMessage::decode(&avec(d.clone())).is_err(), "{d:?}");
     }
-    let tout = Depart { publication: "a".repeat(64), densite: 10.0, zones: 0b11_1111 };
+    let tout = Depart { publication: "a".repeat(64), densite: 10.0, zones: 0b11_1111, sans_zombie: Vec::new() };
     assert!(ServerMessage::decode(&avec(tout)).is_ok());
 }
 
 #[test]
 fn zombies_au_depart() {
     let d = depart();
-    assert_eq!(d.zombies(0, 0), 0);
-    assert_eq!(d.zombies(0, 4), 3);
-    assert_eq!(d.zombies(0, 1_000_000), 750_000);
-    assert_eq!(d.zombies(1, 1000), 0, "outre-mer : zone non peuplée");
-    assert_eq!(d.zombies(200, 1000), 0);
+    let brest = BREST.tile;
+    assert_eq!(d.zombies(brest, 0), 0);
+    assert_eq!(d.zombies(brest, 4), 3);
+    assert_eq!(d.zombies(brest, 1_000_000), 750_000);
+    assert_eq!(d.zombies(TileId { ix: 102, iy: 6847 }, 800), 0, "Ouessant : sans zombie");
+    let antilles = TileId::from_zone(1, 650, 1790).unwrap_or(brest);
+    assert_eq!(d.zombies(antilles, 1000), 0, "outre-mer : zone non peuplée");
+    assert_eq!(d.zombies(TileId { ix: 200 * 2048, iy: 0 }, 1000), 0);
 }
 
 #[test]
