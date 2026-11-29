@@ -6,7 +6,8 @@
 //! catalogue compilé ([`crate::catalogue`]), ou [`ServerMessage::Rejected`] et ferme. Client et serveur ont toujours la même
 //! version (H-01) : un fingerprint différent veut dire « rechargez le client ».
 //!
-//! Ensuite, le client dit ce qu'il regarde ([`ClientMessage::Vue`]) ; le
+//! Ensuite, le client dit ce qu'il regarde ([`ClientMessage::Vue`]) et donne
+//! des ordres à des unités ([`ClientMessage::Ordre`], D-02) ; le
 //! serveur lui envoie, à 10 Hz, l'état ([`ServerMessage::State`]) et les
 //! zombies proches de sa vue ([`ServerMessage::Zombies`]), les plus proches
 //! d'abord, dans un budget fixe (60 ko/s par client, H-05). Toutes les 2 s,
@@ -45,6 +46,21 @@ pub const BUDGET_DENSITES: usize = 12_000;
 
 /// Octets au plus d'un message [`ServerMessage::Comptes`] (4 ko toutes les 2 s : 2 ko/s).
 pub const BUDGET_COMPTES: usize = 4000;
+
+/// Unités au plus dans un [`ClientMessage::Ordre`].
+pub const MAX_UNITES_ORDRE: usize = 256;
+
+/// Ce qu'un ordre demande (D-02) : l'état désiré des unités.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Consigne {
+    /// Tenir sa position et se défendre.
+    Tenir,
+    /// Rejoindre un point et y rester ; plusieurs unités s'y placent en formation.
+    Rejoindre {
+        /// Point à rejoindre.
+        but: Pos,
+    },
+}
 
 /// Population de départ des tiles, que le client calcule lui-même depuis
 /// l'index national (A-10 : zombies dans les zones peuplées seulement).
@@ -266,6 +282,13 @@ pub enum ClientMessage {
         /// Rayon (m), dans [0, [`RAYON_MAX`]] ; [`ClientMessage::vue`] le borne.
         rayon: f32,
     },
+    /// Ordre à des unités (D-02) : il remplace leur ordre en cours, le dernier l'emporte.
+    Ordre {
+        /// Numéros des unités, strictement croissants, de 1 à [`MAX_UNITES_ORDRE`].
+        unites: Vec<u32>,
+        /// Consigne.
+        consigne: Consigne,
+    },
 }
 
 /// Message du serveur.
@@ -328,6 +351,9 @@ pub enum ServerMessage {
 
 const C_HELLO: u8 = 1;
 const C_VUE: u8 = 2;
+const C_ORDRE: u8 = 3;
+const CONSIGNE_TENIR: u8 = 0;
+const CONSIGNE_REJOINDRE: u8 = 1;
 const S_WELCOME: u8 = 1;
 const S_REJECTED: u8 = 2;
 const S_STATE: u8 = 3;
@@ -357,6 +383,23 @@ impl ClientMessage {
                 w.pos(*centre);
                 w.f32(*rayon);
             }
+            ClientMessage::Ordre { unites, consigne } => {
+                w.u8(C_ORDRE);
+                // Écart au numéro suivant le précédent : une seule écriture possible.
+                w.varint(unites.len() as u64);
+                let mut suivant = 0u64;
+                for &n in unites {
+                    w.varint(u64::from(n).saturating_sub(suivant));
+                    suivant = u64::from(n) + 1;
+                }
+                match consigne {
+                    Consigne::Tenir => w.u8(CONSIGNE_TENIR),
+                    Consigne::Rejoindre { but } => {
+                        w.u8(CONSIGNE_REJOINDRE);
+                        w.pos(*but);
+                    }
+                }
+            }
         }
         w.buf
     }
@@ -376,6 +419,25 @@ impl ClientMessage {
                     return Err(Invalid);
                 }
                 ClientMessage::Vue { centre, rayon }
+            }
+            C_ORDRE => {
+                let k = r.count()?;
+                if k == 0 || k > MAX_UNITES_ORDRE {
+                    return Err(Invalid);
+                }
+                let mut unites = Vec::with_capacity(k);
+                let mut suivant = 0u64;
+                for _ in 0..k {
+                    let n = suivant.checked_add(r.varint()?).ok_or(Invalid)?;
+                    unites.push(u32::try_from(n).map_err(|_| Invalid)?);
+                    suivant = n + 1;
+                }
+                let consigne = match r.u8()? {
+                    CONSIGNE_TENIR => Consigne::Tenir,
+                    CONSIGNE_REJOINDRE => Consigne::Rejoindre { but: r.pos()? },
+                    _ => return Err(Invalid),
+                };
+                ClientMessage::Ordre { unites, consigne }
             }
             _ => return Err(Invalid),
         };
