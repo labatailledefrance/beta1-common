@@ -18,7 +18,7 @@ use crate::codec::{Invalid, Reader, Result, Writer};
 use crate::geo::{Pos, TileId, ZONES};
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 5;
+pub const FORMAT: u8 = 6;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Identifiant d'objet ou de mod : minuscules ASCII, chiffres, tirets, commence par une lettre.
@@ -132,6 +132,8 @@ pub struct TypeArme {
     pub touche_plancher: f32,
     /// Facteur de la probabilité quand le tireur se déplace.
     pub facteur_mouvement: f32,
+    /// Portée du bruit d'un tir (m) : les zombies qui l'entendent y vont (ZOMBIES.md).
+    pub portee_bruit: f32,
 }
 
 impl TypeArme {
@@ -383,6 +385,7 @@ fn encode(c: &Contenu) -> Vec<u8> {
         }
         w.f32(a.touche_plancher);
         w.f32(a.facteur_mouvement);
+        w.f32(a.portee_bruit);
     }
     w.varint(c.unites.len() as u64);
     for u in &c.unites {
@@ -523,6 +526,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
         let reaction = [fini(&mut r)?, fini(&mut r)?];
         let (touche_pres, distance_touche, touche_plancher) = (fini(&mut r)?, fini(&mut r)?, fini(&mut r)?);
         let facteur_mouvement = fini(&mut r)?;
+        let portee_bruit = fini(&mut r)?;
         let valide = !munition.is_empty()
             && portee > 0.0
             && (0.0..=portee).contains(&portee_errants)
@@ -533,6 +537,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             && rechargement >= 0.0
             && (0.0..=reaction[1]).contains(&reaction[0])
             && distance_touche > 0.0
+            && portee_bruit >= 0.0
             && [touche_pres, touche_plancher, facteur_mouvement].iter().all(|p| (0.0..=1.0).contains(p));
         if !valide {
             return Err(Invalid);
@@ -552,6 +557,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             distance_touche,
             touche_plancher,
             facteur_mouvement,
+            portee_bruit,
         });
     }
     let n = r.count()?;
