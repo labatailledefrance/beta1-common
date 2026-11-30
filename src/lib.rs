@@ -1,6 +1,7 @@
 //! La Bataille de France, beta 1 : code partagé par le serveur, le client et la
 //! chaîne de données.
 //!
+//! - [`astres`] : soleil et lune pour l'heure et le lieu réels (A-11, jour et nuit) ;
 //! - [`catalogue`] : catalogue compilé (types, scénarios, textes), serveur → client au handshake ;
 //! - [`affichage`] : affichage compilé (styles régionaux), hors du hash d'état, serveur → client au handshake ;
 //! - [`carte`] : carte de fond, pyramide de tuiles de 250 × 250 pixels (chaîne → client) ;
@@ -15,9 +16,11 @@
 //! - [`geodesie`] : GRS80, ECEF, projections des territoires (globe, passage d'une zone à l'autre) ;
 //! - [`lieux`] : lieux d'intérêt de la carte, par catégorie (chaîne → client) ;
 //! - [`monde`] : masque des terres du monde, pour le globe (chaîne → client) ;
+//! - [`meteo`] : prévisions météo réelles d'ARPEGE (`meteo.bin`), chaîne → serveur (A-11) ;
 //! - [`paquets`] : liste des paquets de tiles de chaque département (chaîne → client).
 
 pub mod affichage;
+pub mod astres;
 pub mod carte;
 pub mod catalogue;
 pub mod codec;
@@ -27,6 +30,7 @@ pub mod geodesie;
 pub mod graph;
 pub mod index;
 pub mod lieux;
+pub mod meteo;
 pub mod monde;
 pub mod paquets;
 pub mod protocol;
