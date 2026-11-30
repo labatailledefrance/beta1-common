@@ -70,6 +70,7 @@ fn contenu() -> Contenu {
             distance_touche: 55.0,
             touche_plancher: 0.01,
             facteur_mouvement: 0.5,
+            portee_bruit: 500.0,
         }],
         unites: vec![
             TypeUnite {
