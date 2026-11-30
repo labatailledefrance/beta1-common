@@ -9,7 +9,7 @@
 //! son thème ; ils ne se déploient pas au même rythme.
 //!
 //! Pour l'instant : les **styles régionaux** des bâtiments, par département
-//! (teintes des murs et des toits selon le matériau de la BD TOPO). Hors du
+//! (teintes des murs et des toits selon le matériau de la BD TOPO, façades). Hors du
 //! fingerprint du protocole : format propre ([`FORMAT`]). Décodage strict,
 //! une seule écriture possible, fuzzé.
 
@@ -17,7 +17,7 @@ use crate::catalogue::identifiant_valide;
 use crate::codec::{Invalid, Reader, Result, Writer};
 
 /// Version de l'encodage binaire de l'affichage.
-pub const FORMAT: u8 = 1;
+pub const FORMAT: u8 = 2;
 const MAGIC: &[u8; 4] = b"AFFI";
 
 /// Matériaux des murs, dans l'ordre des codes (premier chiffre du code des
@@ -32,6 +32,57 @@ pub const DEFAUT: &str = "defaut";
 
 /// Teinte sRGB.
 pub type Teinte = [u8; 3];
+/// Couleurs de volets au plus par style.
+pub const VOLETS_MAX: usize = 4;
+
+/// Façades d'un style (B-02), en petits entiers : décimètres et pourcentages.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Facade {
+    /// Largeur visée d'une travée (dm, 20 à 60) : chaque mur en compte un nombre entier.
+    pub travee_dm: u8,
+    /// Largeur moyenne d'une fenêtre, en % de la travée (15 à 80).
+    pub fenetre_largeur: u8,
+    /// Hauteur moyenne d'une fenêtre, en % du niveau (20 à 80).
+    pub fenetre_hauteur: u8,
+    /// Couleurs des volets (1 à 4) ; une tirée par bâtiment.
+    pub volets: Vec<Teinte>,
+    /// Fenêtres aux volets fermés (%).
+    pub volets_fermes: u8,
+    /// Vitres brisées (%).
+    pub vitres_brisees: u8,
+    /// Fenêtres murées (%) ; les trois parts font 100 au plus.
+    pub fenetres_murees: u8,
+    /// Bâtiments à balcons filants, au deuxième et au dernier étage (%).
+    pub balcons: u8,
+}
+
+impl Default for Facade {
+    /// Valeurs de départ : travées de 3 m, un volet fermé sur cinq.
+    fn default() -> Facade {
+        Facade {
+            travee_dm: 30,
+            fenetre_largeur: 40,
+            fenetre_hauteur: 55,
+            volets: vec![[74, 90, 72], [106, 106, 98], [226, 222, 212]],
+            volets_fermes: 20,
+            vitres_brisees: 6,
+            fenetres_murees: 4,
+            balcons: 0,
+        }
+    }
+}
+
+impl Facade {
+    /// Bornes de chaque paramètre (celles que vérifie le décodage).
+    pub fn valide(&self) -> bool {
+        (20..=60).contains(&self.travee_dm)
+            && (15..=80).contains(&self.fenetre_largeur)
+            && (20..=80).contains(&self.fenetre_hauteur)
+            && (1..=VOLETS_MAX).contains(&self.volets.len())
+            && u16::from(self.volets_fermes) + u16::from(self.vitres_brisees) + u16::from(self.fenetres_murees) <= 100
+            && self.balcons <= 100
+    }
+}
 
 /// Style régional : départements et teintes par matériau ; une teinte est
 /// tirée par bâtiment, toujours la même.
@@ -45,6 +96,8 @@ pub struct Style {
     pub murs: [Vec<Teinte>; MURS.len()],
     /// Teintes des toits, par matériau ([`TOITS`]).
     pub toits: [Vec<Teinte>; TOITS.len()],
+    /// Façades.
+    pub facade: Facade,
 }
 
 /// Contenu de l'affichage, avant son hash.
@@ -113,11 +166,23 @@ fn encode(c: &Contenu) -> Vec<u8> {
         for d in &s.departements {
             w.string(d);
         }
-        for l in s.murs.iter().chain(s.toits.iter()) {
+        for l in s.murs.iter().chain(s.toits.iter()).chain(std::iter::once(&s.facade.volets)) {
             w.varint(l.len() as u64);
             for t in l {
                 w.bytes(t);
             }
+        }
+        let f = &s.facade;
+        for v in [
+            f.travee_dm,
+            f.fenetre_largeur,
+            f.fenetre_hauteur,
+            f.volets_fermes,
+            f.vitres_brisees,
+            f.fenetres_murees,
+            f.balcons,
+        ] {
+            w.u8(v);
         }
     }
     w.buf
@@ -160,11 +225,30 @@ fn decode(b: &[u8]) -> Result<Contenu> {
         let toits = [(); TOITS.len()].map(|()| teintes(&mut r));
         let (murs, toits) =
             (murs.into_iter().collect::<Result<Vec<_>>>()?, toits.into_iter().collect::<Result<Vec<_>>>()?);
+        let volets = teintes(&mut r)?;
+        let mut v = [0u8; 7];
+        for x in &mut v {
+            *x = r.u8()?;
+        }
+        let facade = Facade {
+            travee_dm: v[0],
+            fenetre_largeur: v[1],
+            fenetre_hauteur: v[2],
+            volets,
+            volets_fermes: v[3],
+            vitres_brisees: v[4],
+            fenetres_murees: v[5],
+            balcons: v[6],
+        };
+        if !facade.valide() {
+            return Err(Invalid);
+        }
         c.styles.push(Style {
             id,
             departements,
             murs: murs.try_into().map_err(|_| Invalid)?,
             toits: toits.try_into().map_err(|_| Invalid)?,
+            facade,
         });
     }
     r.finish()?;
@@ -186,6 +270,7 @@ mod tests {
             departements: deps.iter().map(|d| (*d).to_owned()).collect(),
             murs: [(); 7].map(|()| vec![[t, t, t]]),
             toits: [(); 5].map(|()| vec![[t, 0, 0], [0, t, 0]]),
+            facade: Facade::default(),
         }
     }
 
@@ -211,6 +296,16 @@ mod tests {
             vec![style(DEFAUT, &["D029"], 1)],
         ] {
             assert_eq!(Affichage::new(Contenu { styles: c }), Err(Invalid));
+        }
+        // Façade hors bornes ; trop de volets.
+        for f in [
+            Facade { travee_dm: 10, ..Facade::default() },
+            Facade { volets_fermes: 60, vitres_brisees: 30, fenetres_murees: 20, ..Facade::default() },
+            Facade { volets: vec![[0; 3]; 5], ..Facade::default() },
+        ] {
+            let mut s = style(DEFAUT, &[], 1);
+            s.facade = f;
+            assert_eq!(Affichage::new(Contenu { styles: vec![s] }), Err(Invalid));
         }
         // Liste de teintes vide.
         let mut s = style(DEFAUT, &[], 1);
