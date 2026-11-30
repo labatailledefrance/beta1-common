@@ -20,7 +20,13 @@ fn depart() -> Depart {
 }
 
 fn welcome(tick: u64) -> ServerMessage {
-    ServerMessage::Welcome { tick, camera: BREST, depart: depart(), catalogue: b"CATA".to_vec() }
+    ServerMessage::Welcome {
+        tick,
+        camera: BREST,
+        depart: depart(),
+        catalogue: b"CATA".to_vec(),
+        affichage: b"AFFI".to_vec(),
+    }
 }
 
 fn zombies(n: usize) -> ServerMessage {
@@ -136,22 +142,22 @@ fn estime_et_pose() {
 #[test]
 fn handshake_selon_le_fingerprint() {
     let bon = ClientMessage::Hello { fingerprint: FINGERPRINT }.encode();
-    assert_eq!(handshake(&bon, 7, BREST, &depart(), b"CATA"), welcome(7));
+    assert_eq!(handshake(&bon, 7, BREST, &depart(), b"CATA", b"AFFI"), welcome(7));
     let mut autre = FINGERPRINT;
     autre[0] ^= 1;
     let mauvais = ClientMessage::Hello { fingerprint: autre }.encode();
     assert_eq!(
-        handshake(&mauvais, 7, BREST, &depart(), b"CATA"),
+        handshake(&mauvais, 7, BREST, &depart(), b"CATA", b"AFFI"),
         ServerMessage::Rejected { reason: RejectReason::Version }
     );
     assert_eq!(
-        handshake(&[0xFF], 7, BREST, &depart(), b"CATA"),
+        handshake(&[0xFF], 7, BREST, &depart(), b"CATA", b"AFFI"),
         ServerMessage::Rejected { reason: RejectReason::Invalid }
     );
     // Une vue avant le Hello : refusée.
     let vue = ClientMessage::Vue { centre: BREST, rayon: 1.0 }.encode();
     assert_eq!(
-        handshake(&vue, 7, BREST, &depart(), b"CATA"),
+        handshake(&vue, 7, BREST, &depart(), b"CATA", b"AFFI"),
         ServerMessage::Rejected { reason: RejectReason::Invalid }
     );
 }
@@ -362,7 +368,10 @@ fn comptes_non_canoniques_refuses() {
 
 #[test]
 fn welcome_strict() {
-    let avec = |d: Depart| ServerMessage::Welcome { tick: 1, camera: BREST, depart: d, catalogue: Vec::new() }.encode();
+    let avec = |d: Depart| {
+        ServerMessage::Welcome { tick: 1, camera: BREST, depart: d, catalogue: Vec::new(), affichage: Vec::new() }
+            .encode()
+    };
     for d in [
         Depart { publication: String::new(), ..depart() },
         Depart { publication: "6A68".into(), ..depart() },

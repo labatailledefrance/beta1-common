@@ -2,6 +2,7 @@
 //! chaîne de données.
 //!
 //! - [`catalogue`] : catalogue compilé (types, scénarios, textes), serveur → client au handshake ;
+//! - [`affichage`] : affichage compilé (styles régionaux), hors du hash d'état, serveur → client au handshake ;
 //! - [`carte`] : carte de fond, pyramide de tuiles de 250 × 250 pixels (chaîne → client) ;
 //! - [`geo`] : positions (tile de 1 km + position locale f32 centrée, C-01) ;
 //! - [`codec`] : `Reader` et `Writer` binaires, bornés : une entrée hostile ne
@@ -16,6 +17,7 @@
 //! - [`monde`] : masque des terres du monde, pour le globe (chaîne → client) ;
 //! - [`paquets`] : liste des paquets de tiles de chaque département (chaîne → client).
 
+pub mod affichage;
 pub mod carte;
 pub mod catalogue;
 pub mod codec;

@@ -3,6 +3,7 @@
 //! sections viennent aussi d'Internet (client) : mêmes exigences, sans panique.
 #![no_main]
 
+use beta1_common::affichage::Affichage;
 use beta1_common::carte::Tuile;
 use beta1_common::catalogue::Catalogue;
 use beta1_common::graph::RoadGraph;
@@ -24,6 +25,10 @@ fuzz_target!(|b: &[u8]| {
     // Catalogue : une seule écriture.
     if let Ok(c) = Catalogue::decode(b) {
         assert_eq!(Catalogue::new(c.contenu().clone()).map(|n| n.octets().to_vec()), Ok(b.to_vec()));
+    }
+    // Affichage : une seule écriture.
+    if let Ok(a) = Affichage::decode(b) {
+        assert_eq!(Affichage::new(a.contenu().clone()).map(|n| n.octets().to_vec()), Ok(b.to_vec()));
     }
     // Tile entière, sans empreinte (sinon le fuzzer ne passe jamais la vérification).
     if let Ok(t) = tile::decode(b, false) {
