@@ -158,7 +158,10 @@ impl NationalIndex {
         for _ in 0..ncol {
             let ix = match ix_prec {
                 None => r.svarint()?,
-                Some(p) => p.checked_add(i64::try_from(r.varint()?).map_err(|_| Invalid)?).ok_or(Invalid)? + 1,
+                Some(p) => p
+                    .checked_add(i64::try_from(r.varint()?).map_err(|_| Invalid)?)
+                    .and_then(|x| x.checked_add(1))
+                    .ok_or(Invalid)?,
             };
             let ix = i32::try_from(ix).map_err(|_| Invalid)?;
             ix_prec = Some(ix.into());
@@ -170,7 +173,10 @@ impl NationalIndex {
             for _ in 0..nplages {
                 let debut = match fin {
                     None => r.svarint()?,
-                    Some(f) => f.checked_add(i64::try_from(r.varint()?).map_err(|_| Invalid)?).ok_or(Invalid)? + 2,
+                    Some(f) => f
+                        .checked_add(i64::try_from(r.varint()?).map_err(|_| Invalid)?)
+                        .and_then(|x| x.checked_add(2))
+                        .ok_or(Invalid)?,
                 };
                 let n = usize::try_from(r.varint()?).map_err(|_| Invalid)?.checked_add(1).ok_or(Invalid)?;
                 // Chaque tile demande au moins un octet de drapeaux, un de bâti, un d'habitants.
@@ -235,6 +241,24 @@ impl NationalIndex {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Trouvaille du fuzzing : un écart de colonne de `i64::MAX` débordait (`+ 1`).
+    #[test]
+    fn ecarts_extremes_refuses() {
+        for plage in [false, true] {
+            let mut w = crate::codec::Writer::default();
+            w.varint(2);
+            w.svarint(0);
+            w.varint(u64::from(plage));
+            w.svarint(0);
+            w.varint(0);
+            // Seconde plage (écart + 2) ou seconde colonne (écart + 1).
+            w.varint(i64::MAX as u64);
+            w.varint(0);
+            w.bytes(&[0; 64]);
+            assert!(NationalIndex::decode_body(&w.buf).is_err());
+        }
+    }
 
     fn info(ix: i32, iy: i32, h: u32) -> TileInfo {
         TileInfo {
