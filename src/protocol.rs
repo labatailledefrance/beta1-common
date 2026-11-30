@@ -378,6 +378,9 @@ pub enum ServerMessage {
         /// Catalogue compilé du serveur, tel quel : le client le décode avec
         /// [`Catalogue::decode`](crate::catalogue::Catalogue::decode) (format propre, hors fingerprint).
         catalogue: Vec<u8>,
+        /// Affichage compilé (styles régionaux), hors du hash d'état : le client le
+        /// décode avec [`Affichage::decode`](crate::affichage::Affichage::decode) (format propre).
+        affichage: Vec<u8>,
     },
     /// Handshake rejeté ; le serveur ferme la connexion.
     Rejected {
@@ -534,7 +537,7 @@ impl ServerMessage {
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Writer::default();
         match self {
-            ServerMessage::Welcome { tick, camera, depart, catalogue } => {
+            ServerMessage::Welcome { tick, camera, depart, catalogue, affichage } => {
                 w.u8(S_WELCOME);
                 w.u64(*tick);
                 w.pos(*camera);
@@ -547,6 +550,8 @@ impl ServerMessage {
                 }
                 w.varint(catalogue.len() as u64);
                 w.bytes(catalogue);
+                w.varint(affichage.len() as u64);
+                w.bytes(affichage);
             }
             ServerMessage::Rejected { reason } => {
                 w.u8(S_REJECTED);
@@ -672,6 +677,8 @@ impl ServerMessage {
                 }
                 let n = r.count()?;
                 let catalogue = r.slice(n)?.to_vec();
+                let n = r.count()?;
+                let affichage = r.slice(n)?.to_vec();
                 let hex = |c: u8| c.is_ascii_digit() || (b'a'..=b'f').contains(&c);
                 if publication.is_empty()
                     || publication.len() > 64
@@ -687,6 +694,7 @@ impl ServerMessage {
                     camera,
                     depart: Depart { publication, densite, zones, sans_zombie },
                     catalogue,
+                    affichage,
                 }
             }
             S_REJECTED => ServerMessage::Rejected { reason: RejectReason::from_u8(r.u8()?)? },
@@ -842,12 +850,24 @@ fn lire_numeros<T>(r: &mut Reader<'_>, mut charge: impl FnMut(&mut Reader<'_>, u
 
 /// Réponse du serveur au premier message d'un client ; `camera` : où le placer
 /// au départ ; `depart` : population de départ des tiles ; `catalogue` :
-/// catalogue compilé, encodé ([`Catalogue::octets`](crate::catalogue::Catalogue::octets)).
-pub fn handshake(first: &[u8], tick: u64, camera: Pos, depart: &Depart, catalogue: &[u8]) -> ServerMessage {
+/// catalogue compilé, encodé ([`Catalogue::octets`](crate::catalogue::Catalogue::octets)) ;
+/// `affichage` : affichage compilé ([`Affichage::octets`](crate::affichage::Affichage::octets)).
+pub fn handshake(
+    first: &[u8],
+    tick: u64,
+    camera: Pos,
+    depart: &Depart,
+    catalogue: &[u8],
+    affichage: &[u8],
+) -> ServerMessage {
     match ClientMessage::decode(first) {
-        Ok(ClientMessage::Hello { fingerprint }) if fingerprint == FINGERPRINT => {
-            ServerMessage::Welcome { tick, camera, depart: depart.clone(), catalogue: catalogue.to_vec() }
-        }
+        Ok(ClientMessage::Hello { fingerprint }) if fingerprint == FINGERPRINT => ServerMessage::Welcome {
+            tick,
+            camera,
+            depart: depart.clone(),
+            catalogue: catalogue.to_vec(),
+            affichage: affichage.to_vec(),
+        },
         Ok(ClientMessage::Hello { .. }) => ServerMessage::Rejected { reason: RejectReason::Version },
         Ok(_) | Err(_) => ServerMessage::Rejected { reason: RejectReason::Invalid },
     }
