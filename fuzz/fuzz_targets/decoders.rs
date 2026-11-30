@@ -9,6 +9,7 @@ use beta1_common::catalogue::Catalogue;
 use beta1_common::graph::RoadGraph;
 use beta1_common::index::NationalIndex;
 use beta1_common::lieux::Lieux;
+use beta1_common::meteo::Prevision;
 use beta1_common::monde::Monde;
 use beta1_common::paquets::Paquets;
 use beta1_common::protocol::{ClientMessage, ServerMessage};
@@ -35,6 +36,10 @@ fuzz_target!(|b: &[u8]| {
         for id in SectionId::ALL {
             let _ = t.section(id);
         }
+    }
+    // Prévision météo : une seule écriture.
+    if let Ok(p) = Prevision::decode_body(b) {
+        assert_eq!(p.encode_body(), b);
     }
     let _ = tile::decode_pack_index(b);
     let _ = tile::decode_header(b);

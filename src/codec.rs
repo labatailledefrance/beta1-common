@@ -39,6 +39,10 @@ impl Writer {
     pub fn u64(&mut self, v: u64) {
         self.buf.extend_from_slice(&v.to_le_bytes());
     }
+    /// Entier signé de 64 bits.
+    pub fn i64(&mut self, v: i64) {
+        self.buf.extend_from_slice(&v.to_le_bytes());
+    }
     /// Flottant de 32 bits.
     pub fn f32(&mut self, v: f32) {
         self.buf.extend_from_slice(&v.to_le_bytes());
@@ -142,6 +146,10 @@ impl<'a> Reader<'a> {
     /// Entier de 64 bits.
     pub fn u64(&mut self) -> Result<u64> {
         Ok(u64::from_le_bytes(self.take()?))
+    }
+    /// Entier signé de 64 bits.
+    pub fn i64(&mut self) -> Result<i64> {
+        Ok(i64::from_le_bytes(self.take()?))
     }
     /// Flottant fini de 32 bits.
     pub fn f32(&mut self) -> Result<f32> {

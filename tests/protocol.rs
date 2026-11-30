@@ -3,12 +3,15 @@
 use beta1_common::codec::{Reader, Writer};
 use beta1_common::geo::{Pos, TileId};
 use beta1_common::protocol::{
-    ClientMessage, Correction, Depart, Estime, FINGERPRINT, Pose, RAYON_MAX, RejectReason, ServerMessage, cap_octet,
-    handshake, vitesse_etat,
+    ClientMessage, Correction, Depart, Estime, FINGERPRINT, MeteoLocale, Pose, RAYON_MAX, RejectReason, ServerMessage,
+    cap_octet, handshake, vitesse_etat,
 };
 
 /// Brest, position exacte au 1/64 m.
 const BREST: Pos = Pos { tile: TileId { ix: 146, iy: 6839 }, local: [12.5, -250.25] };
+
+/// 30 novembre 2026, 12 h UTC.
+const HEURE: i64 = 1_795_867_200_000;
 
 fn depart() -> Depart {
     Depart {
@@ -22,6 +25,7 @@ fn depart() -> Depart {
 fn welcome(tick: u64) -> ServerMessage {
     ServerMessage::Welcome {
         tick,
+        heure: HEURE,
         camera: BREST,
         depart: depart(),
         catalogue: b"CATA".to_vec(),
@@ -52,6 +56,19 @@ fn aller_retour_des_messages() {
         welcome(42),
         ServerMessage::Rejected { reason: RejectReason::Version },
         ServerMessage::State { tick: u64::MAX },
+        ServerMessage::Meteo { tick: 3, meteo: MeteoLocale::CALME },
+        ServerMessage::Meteo {
+            tick: 4,
+            meteo: MeteoLocale {
+                vent: [-128, 127],
+                rafales: 255,
+                temperature: -40,
+                humidite: 100,
+                nuages: 100,
+                pluie: 255,
+                neige: 0,
+            },
+        },
         zombies(0),
         zombies(800),
         ServerMessage::Zombies {
@@ -142,22 +159,22 @@ fn estime_et_pose() {
 #[test]
 fn handshake_selon_le_fingerprint() {
     let bon = ClientMessage::Hello { fingerprint: FINGERPRINT }.encode();
-    assert_eq!(handshake(&bon, 7, BREST, &depart(), b"CATA", b"AFFI"), welcome(7));
+    assert_eq!(handshake(&bon, 7, HEURE, BREST, &depart(), b"CATA", b"AFFI"), welcome(7));
     let mut autre = FINGERPRINT;
     autre[0] ^= 1;
     let mauvais = ClientMessage::Hello { fingerprint: autre }.encode();
     assert_eq!(
-        handshake(&mauvais, 7, BREST, &depart(), b"CATA", b"AFFI"),
+        handshake(&mauvais, 7, HEURE, BREST, &depart(), b"CATA", b"AFFI"),
         ServerMessage::Rejected { reason: RejectReason::Version }
     );
     assert_eq!(
-        handshake(&[0xFF], 7, BREST, &depart(), b"CATA", b"AFFI"),
+        handshake(&[0xFF], 7, HEURE, BREST, &depart(), b"CATA", b"AFFI"),
         ServerMessage::Rejected { reason: RejectReason::Invalid }
     );
     // Une vue avant le Hello : refusée.
     let vue = ClientMessage::Vue { centre: BREST, rayon: 1.0 }.encode();
     assert_eq!(
-        handshake(&vue, 7, BREST, &depart(), b"CATA", b"AFFI"),
+        handshake(&vue, 7, HEURE, BREST, &depart(), b"CATA", b"AFFI"),
         ServerMessage::Rejected { reason: RejectReason::Invalid }
     );
 }
@@ -369,8 +386,15 @@ fn comptes_non_canoniques_refuses() {
 #[test]
 fn welcome_strict() {
     let avec = |d: Depart| {
-        ServerMessage::Welcome { tick: 1, camera: BREST, depart: d, catalogue: Vec::new(), affichage: Vec::new() }
-            .encode()
+        ServerMessage::Welcome {
+            tick: 1,
+            heure: -1,
+            camera: BREST,
+            depart: d,
+            catalogue: Vec::new(),
+            affichage: Vec::new(),
+        }
+        .encode()
     };
     for d in [
         Depart { publication: String::new(), ..depart() },
@@ -458,4 +482,32 @@ fn unites_et_tirs() {
         tirs: vec![],
     };
     assert!(ServerMessage::decode(&trop.encode()).is_err());
+}
+
+#[test]
+fn meteo_stricte() {
+    let b = ServerMessage::Meteo { tick: 1, meteo: MeteoLocale::CALME }.encode();
+    assert_eq!(b.len(), 1 + 8 + 8);
+    for n in 0..b.len() {
+        assert!(ServerMessage::decode(&b[..n]).is_err());
+    }
+    // Humidité, puis nébulosité au-delà de 100 % : refusées.
+    for k in [13, 14] {
+        let mut x = b.clone();
+        x[k] = 101;
+        assert!(ServerMessage::decode(&x).is_err(), "{k}");
+    }
+}
+
+#[test]
+fn visibilite_estimee() {
+    let c = MeteoLocale::CALME;
+    assert_eq!(c.visibilite(), 30_000.0);
+    let brouillard = MeteoLocale { humidite: 100, ..c };
+    assert!(brouillard.visibilite() <= 250.0);
+    let averse = MeteoLocale { pluie: 100, ..c };
+    assert!((4_000.0..6_000.0).contains(&averse.visibilite()), "{}", averse.visibilite());
+    let neige = MeteoLocale { neige: 20, ..c };
+    assert!(neige.visibilite() < 6_000.0);
+    assert_eq!(c.vent_ms(), [1.0, 0.5]);
 }

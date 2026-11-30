@@ -24,6 +24,11 @@
 //! les niveaux qui ont changé depuis ce qu'il croit
 //! ([`ServerMessage::Comptes`], P-26). Comme un `rsync` : l'état de départ est
 //! connu des deux côtés, seules les différences voyagent.
+//!
+//! Le temps du jeu est le temps réel (A-02) : le `Welcome` donne l'heure UTC
+//! de son tick, le client en déduit celle de chaque tick (50 ms par tick) pour
+//! le soleil et la lune ([`crate::astres`]). La météo réelle (A-11) arrive au
+//! point visé par la vue ([`ServerMessage::Meteo`]), quand elle change.
 
 use crate::codec::{Invalid, Reader, Result, Writer};
 use crate::geo::{Pos, TileId};
@@ -125,6 +130,61 @@ pub enum Consigne {
         /// Point à rejoindre.
         but: Pos,
     },
+}
+
+/// Météo en un point (A-11), quantifiée : 8 octets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MeteoLocale {
+    /// Vent à 10 m, vers l'est et vers le nord géographiques, en 1/2 m/s :
+    /// le sens où va l'air (un vent d'ouest a une composante est positive).
+    pub vent: [i8; 2],
+    /// Rafales, en 1/2 m/s.
+    pub rafales: u8,
+    /// Température à 2 m (°C).
+    pub temperature: i8,
+    /// Humidité relative à 2 m (%), de 0 à 100.
+    pub humidite: u8,
+    /// Nébulosité totale (%), de 0 à 100.
+    pub nuages: u8,
+    /// Pluie, en 1/10 mm/h.
+    pub pluie: u8,
+    /// Neige, en 1/10 mm/h d'eau.
+    pub neige: u8,
+}
+
+impl MeteoLocale {
+    /// Météo calme, sans données (partie sans météo réelle, A-11) : ciel peu nuageux, vent faible.
+    pub const CALME: MeteoLocale =
+        MeteoLocale { vent: [2, 1], rafales: 4, temperature: 14, humidite: 70, nuages: 20, pluie: 0, neige: 0 };
+
+    /// Vent (m/s), vers l'est et vers le nord.
+    pub fn vent_ms(&self) -> [f32; 2] {
+        [f32::from(self.vent[0]) / 2.0, f32::from(self.vent[1]) / 2.0]
+    }
+    /// Rafales (m/s).
+    pub fn rafales_ms(&self) -> f32 {
+        f32::from(self.rafales) / 2.0
+    }
+    /// Pluie (mm/h).
+    pub fn pluie_mmh(&self) -> f32 {
+        f32::from(self.pluie) / 10.0
+    }
+    /// Neige (mm/h d'eau).
+    pub fn neige_mmh(&self) -> f32 {
+        f32::from(self.neige) / 10.0
+    }
+    /// Visibilité estimée (m), de 200 m à 30 km : brume et brouillard par
+    /// l'humidité, puis pluie et neige. Le modèle ne la donne pas : le serveur
+    /// (vue des humains et des zombies) et le client (brouillard) l'estiment de
+    /// la même façon.
+    pub fn visibilite(&self) -> f32 {
+        let h = f32::from(self.humidite.min(100));
+        // Brume à partir de 90 %, brouillard vers 100 % (200 m).
+        let brume = if h < 90.0 { 30_000.0 } else { 30_000.0 * (200.0f32 / 30_000.0).powf((h - 90.0) / 10.0) };
+        let pluie = 30_000.0 / (1.0 + 0.5 * self.pluie_mmh());
+        let neige = 30_000.0 / (1.0 + 4.0 * self.neige_mmh());
+        brume.min(pluie).min(neige).clamp(200.0, 30_000.0)
+    }
 }
 
 /// Population de départ des tiles, que le client calcule lui-même depuis
@@ -371,6 +431,8 @@ pub enum ServerMessage {
     Welcome {
         /// Tick courant de la simulation.
         tick: u64,
+        /// Heure UTC de ce tick (millisecondes depuis 1970) ; un tick dure 50 ms.
+        heure: i64,
         /// Où placer la caméra au départ.
         camera: Pos,
         /// Population de départ des tiles.
@@ -432,6 +494,14 @@ pub enum ServerMessage {
         /// (tile, niveau), tiles strictement croissantes.
         tiles: Vec<(TileId, u8)>,
     },
+    /// Météo au centre de la vue, envoyée quand elle change (et après chaque
+    /// nouvelle vue lointaine) ; à défaut, le client garde [`MeteoLocale::CALME`].
+    Meteo {
+        /// Tick de cette météo.
+        tick: u64,
+        /// Météo.
+        meteo: MeteoLocale,
+    },
 }
 
 const C_HELLO: u8 = 1;
@@ -446,6 +516,7 @@ const S_ZOMBIES: u8 = 4;
 const S_DENSITES: u8 = 5;
 const S_COMPTES: u8 = 6;
 const S_UNITES: u8 = 7;
+const S_METEO: u8 = 8;
 /// Zones de projection valides (bits de [`Depart::zones`]).
 const ZONES_VALIDES: u8 = (1 << crate::geo::ZONES.len()) - 1;
 
@@ -537,9 +608,10 @@ impl ServerMessage {
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Writer::default();
         match self {
-            ServerMessage::Welcome { tick, camera, depart, catalogue, affichage } => {
+            ServerMessage::Welcome { tick, heure, camera, depart, catalogue, affichage } => {
                 w.u8(S_WELCOME);
                 w.u64(*tick);
+                w.i64(*heure);
                 w.pos(*camera);
                 w.string(&depart.publication);
                 w.f32(depart.densite);
@@ -630,6 +702,11 @@ impl ServerMessage {
                     w.u8(u8::from(t.abat));
                 }
             }
+            ServerMessage::Meteo { tick, meteo } => {
+                w.u8(S_METEO);
+                w.u64(*tick);
+                ecrire_meteo(&mut w, meteo);
+            }
             ServerMessage::Comptes { tick, tiles } => {
                 w.u8(S_COMPTES);
                 w.u64(*tick);
@@ -662,7 +739,7 @@ impl ServerMessage {
         let mut r = Reader::new(b);
         let m = match r.u8()? {
             S_WELCOME => {
-                let (tick, camera) = (r.u64()?, r.pos()?);
+                let (tick, heure, camera) = (r.u64()?, r.i64()?, r.pos()?);
                 let publication = r.string()?;
                 let densite = r.f32()?;
                 let zones = r.u8()?;
@@ -691,12 +768,14 @@ impl ServerMessage {
                 }
                 ServerMessage::Welcome {
                     tick,
+                    heure,
                     camera,
                     depart: Depart { publication, densite, zones, sans_zombie },
                     catalogue,
                     affichage,
                 }
             }
+            S_METEO => ServerMessage::Meteo { tick: r.u64()?, meteo: lire_meteo(&mut r)? },
             S_REJECTED => ServerMessage::Rejected { reason: RejectReason::from_u8(r.u8()?)? },
             S_STATE => ServerMessage::State { tick: r.u64()? },
             S_ZOMBIES => {
@@ -835,6 +914,35 @@ fn ecrire_numeros<T>(
     }
 }
 
+/// Écrit une [`MeteoLocale`] (8 octets).
+pub(crate) fn ecrire_meteo(w: &mut Writer, m: &MeteoLocale) {
+    w.u8(m.vent[0] as u8);
+    w.u8(m.vent[1] as u8);
+    w.u8(m.rafales);
+    w.u8(m.temperature as u8);
+    w.u8(m.humidite);
+    w.u8(m.nuages);
+    w.u8(m.pluie);
+    w.u8(m.neige);
+}
+
+/// Lit une [`MeteoLocale`] ; humidité et nébulosité au-delà de 100 % refusées.
+pub(crate) fn lire_meteo(r: &mut Reader<'_>) -> Result<MeteoLocale> {
+    let m = MeteoLocale {
+        vent: [r.u8()? as i8, r.u8()? as i8],
+        rafales: r.u8()?,
+        temperature: r.u8()? as i8,
+        humidite: r.u8()?,
+        nuages: r.u8()?,
+        pluie: r.u8()?,
+        neige: r.u8()?,
+    };
+    if m.humidite > 100 || m.nuages > 100 {
+        return Err(Invalid);
+    }
+    Ok(m)
+}
+
 fn lire_numeros<T>(r: &mut Reader<'_>, mut charge: impl FnMut(&mut Reader<'_>, u16) -> Result<T>) -> Result<Vec<T>> {
     let k = r.count()?;
     let mut v = Vec::with_capacity(k);
@@ -848,13 +956,15 @@ fn lire_numeros<T>(r: &mut Reader<'_>, mut charge: impl FnMut(&mut Reader<'_>, u
     Ok(v)
 }
 
-/// Réponse du serveur au premier message d'un client ; `camera` : où le placer
+/// Réponse du serveur au premier message d'un client ; `heure` : heure UTC du
+/// tick `tick` (ms depuis 1970) ; `camera` : où le placer
 /// au départ ; `depart` : population de départ des tiles ; `catalogue` :
 /// catalogue compilé, encodé ([`Catalogue::octets`](crate::catalogue::Catalogue::octets)) ;
 /// `affichage` : affichage compilé ([`Affichage::octets`](crate::affichage::Affichage::octets)).
 pub fn handshake(
     first: &[u8],
     tick: u64,
+    heure: i64,
     camera: Pos,
     depart: &Depart,
     catalogue: &[u8],
@@ -863,6 +973,7 @@ pub fn handshake(
     match ClientMessage::decode(first) {
         Ok(ClientMessage::Hello { fingerprint }) if fingerprint == FINGERPRINT => ServerMessage::Welcome {
             tick,
+            heure,
             camera,
             depart: depart.clone(),
             catalogue: catalogue.to_vec(),
