@@ -502,6 +502,7 @@ fn unites_et_tirs() {
             ExplosionVue { pos: BREST, rayon: 80, incendiaire: false },
             ExplosionVue { pos: BREST.offset([50.0, 0.0]), rayon: 60, incendiaire: true },
         ],
+        munitions: vec![],
     };
     assert_eq!(ServerMessage::decode(&m.encode()), Ok(m.clone()));
     let b = m.encode();
@@ -509,9 +510,15 @@ fn unites_et_tirs() {
         assert!(ServerMessage::decode(&b[..n]).is_err());
     }
     // Drapeau inconnu, numéros non croissants (écart au-delà de u32), trop d'unités : refusés.
-    let mut x =
-        ServerMessage::Unites { tick: 1, unites: vec![u(3, None)], aeronefs: vec![], tirs: vec![], explosions: vec![] }
-            .encode();
+    let mut x = ServerMessage::Unites {
+        tick: 1,
+        unites: vec![u(3, None)],
+        aeronefs: vec![],
+        tirs: vec![],
+        explosions: vec![],
+        munitions: vec![],
+    }
+    .encode();
     let k = 1 + 8 + 1 + 1 + 2 + 12 + 1;
     x[k] |= 0x10;
     assert!(ServerMessage::decode(&x).is_err());
@@ -521,6 +528,7 @@ fn unites_et_tirs() {
         aeronefs: vec![],
         tirs: vec![],
         explosions: vec![],
+        munitions: vec![],
     };
     assert!(ServerMessage::decode(&trop.encode()).is_err());
 }
@@ -560,6 +568,7 @@ fn aeronefs_vus() {
         ],
         tirs: vec![],
         explosions: vec![],
+        munitions: vec![],
     };
     let b = m.encode();
     assert_eq!(ServerMessage::decode(&b), Ok(m));
@@ -573,6 +582,7 @@ fn aeronefs_vus() {
         aeronefs: vec![a(3, PhaseVol::Pose, None)],
         tirs: vec![],
         explosions: vec![],
+        munitions: vec![],
     }
     .encode();
     let k = 1 + 8 + 1 + 1 + 1 + 2 + 12 + 2 + 1;
@@ -587,6 +597,7 @@ fn aeronefs_vus() {
         aeronefs: (0..MAX_AERONEFS_VUS as u32 + 1).map(|n| a(n, PhaseVol::Pose, None)).collect(),
         tirs: vec![],
         explosions: vec![],
+        munitions: vec![],
     };
     assert!(ServerMessage::decode(&trop.encode()).is_err());
 }
@@ -720,4 +731,42 @@ fn feux() {
             _ => 0,
         }
     }
+}
+
+#[test]
+fn munitions_en_vol() {
+    use beta1_common::protocol::{MAX_MUNITIONS_VUES, MunitionVue};
+    let m = |numero| MunitionVue {
+        numero,
+        bombe: 1,
+        pos: BREST,
+        hauteur: 31_000,
+        cap: 96,
+        tireur: 12,
+        but: BREST.offset([2400.0, -300.0]),
+        reste: 260,
+    };
+    let x = ServerMessage::Unites {
+        tick: 40,
+        unites: vec![],
+        aeronefs: vec![],
+        tirs: vec![],
+        explosions: vec![],
+        munitions: vec![m(20), m(21), MunitionVue { tireur: u32::MAX, reste: 0, hauteur: 0, ..m(4000) }],
+    };
+    let b = x.encode();
+    assert_eq!(ServerMessage::decode(&b), Ok(x));
+    for n in 0..b.len() {
+        assert!(ServerMessage::decode(&b[..n]).is_err());
+    }
+    // Trop de munitions : refusé.
+    let trop = ServerMessage::Unites {
+        tick: 1,
+        unites: vec![],
+        aeronefs: vec![],
+        tirs: vec![],
+        explosions: vec![],
+        munitions: (0..MAX_MUNITIONS_VUES as u32 + 1).map(m).collect(),
+    };
+    assert!(ServerMessage::decode(&trop.encode()).is_err());
 }

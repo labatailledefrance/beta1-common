@@ -84,6 +84,8 @@ const U_MUNITIONS: u8 = 0x20;
 pub const MAX_AERONEFS_VUS: usize = 256;
 /// Explosions au plus dans un [`ServerMessage::Unites`].
 pub const MAX_EXPLOSIONS_VUES: usize = 64;
+/// Munitions en vol au plus dans un [`ServerMessage::Unites`].
+pub const MAX_MUNITIONS_VUES: usize = 64;
 
 /// Cases de 2 m d'une tile (500 × 500), indice `j * 500 + i`, j = 0 au sud.
 pub const CASES_TILE: u32 = 250_000;
@@ -152,6 +154,29 @@ pub struct AeronefVue {
     pub emport: u8,
     /// Axe de frappe qu'il suit, s'il en a un : (début, fin).
     pub frappe: Option<(Pos, Pos)>,
+}
+
+/// Une munition en vol vue par le client (bombe larguée, plus tard missile) : elle a
+/// son numéro, dans la suite de ceux des unités, et se suit comme un véhicule ; elle
+/// ne reçoit pas d'ordre.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MunitionVue {
+    /// Numéro (même suite que les unités et les aéronefs).
+    pub numero: u32,
+    /// Bombe (indice dans les bombes du catalogue).
+    pub bombe: u16,
+    /// Position au sol, sous la munition.
+    pub pos: Pos,
+    /// Hauteur au-dessus du sol (dm).
+    pub hauteur: u16,
+    /// Cap, en 1/256 de tour.
+    pub cap: u8,
+    /// Numéro de l'aéronef qui l'a larguée.
+    pub tireur: u32,
+    /// Point d'impact.
+    pub but: Pos,
+    /// Ticks avant l'impact.
+    pub reste: u16,
 }
 
 /// Une explosion vue par le client (bombe) : où, sa taille, et si elle allume un feu.
@@ -750,6 +775,8 @@ pub enum ServerMessage {
         tirs: Vec<TirVue>,
         /// Explosions depuis l'état précédent, à moins de [`RAYON_UNITES`].
         explosions: Vec<ExplosionVue>,
+        /// Munitions en vol, numéros strictement croissants.
+        munitions: Vec<MunitionVue>,
     },
     /// Population des tiles : le niveau ([`niveau`]) de celles qui ne sont plus
     /// à ce que le client croit (départ, ou dernier compte reçu).
@@ -979,7 +1006,7 @@ impl ServerMessage {
                     }
                 }
             }
-            ServerMessage::Unites { tick, unites, aeronefs, tirs, explosions } => {
+            ServerMessage::Unites { tick, unites, aeronefs, tirs, explosions, munitions } => {
                 w.u8(S_UNITES);
                 w.u64(*tick);
                 w.varint(unites.len() as u64);
@@ -1043,6 +1070,19 @@ impl ServerMessage {
                     w.pos(x.pos);
                     w.u16(x.rayon);
                     w.u8(u8::from(x.incendiaire));
+                }
+                w.varint(munitions.len() as u64);
+                let mut suivant = 0u64;
+                for m in munitions {
+                    w.varint(u64::from(m.numero).saturating_sub(suivant));
+                    suivant = u64::from(m.numero) + 1;
+                    w.u16(m.bombe);
+                    w.pos(m.pos);
+                    w.u16(m.hauteur);
+                    w.u8(m.cap);
+                    w.varint(u64::from(m.tireur));
+                    w.pos(m.but);
+                    w.u16(m.reste);
                 }
             }
             ServerMessage::Feux { tick, tiles } => {
@@ -1274,7 +1314,22 @@ impl ServerMessage {
                     };
                     explosions.push(ExplosionVue { pos, rayon, incendiaire });
                 }
-                ServerMessage::Unites { tick, unites, aeronefs, tirs, explosions }
+                let n = r.count()?;
+                if n > MAX_MUNITIONS_VUES {
+                    return Err(Invalid);
+                }
+                let mut munitions = Vec::with_capacity(n / 8);
+                let mut suivant = 0u64;
+                for _ in 0..n {
+                    let numero = suivant.checked_add(r.varint()?).ok_or(Invalid)?;
+                    let numero = u32::try_from(numero).map_err(|_| Invalid)?;
+                    suivant = u64::from(numero) + 1;
+                    let (bombe, pos, hauteur, cap) = (r.u16()?, r.pos()?, r.u16()?, r.u8()?);
+                    let tireur = u32::try_from(r.varint()?).map_err(|_| Invalid)?;
+                    let (but, reste) = (r.pos()?, r.u16()?);
+                    munitions.push(MunitionVue { numero, bombe, pos, hauteur, cap, tireur, but, reste });
+                }
+                ServerMessage::Unites { tick, unites, aeronefs, tirs, explosions, munitions }
             }
             S_FEUX => {
                 let tick = r.u64()?;
