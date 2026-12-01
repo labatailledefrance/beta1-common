@@ -73,6 +73,8 @@ pub const U_EN_MARCHE: u8 = 2;
 /// Drapeau d'une [`UniteVue`] : elle a tiré depuis le dernier état.
 pub const U_TIRE: u8 = 4;
 const U_TOUS: u8 = U_MORDUE | U_EN_MARCHE | U_TIRE;
+/// Bit de l'encodage : l'unité porte ses munitions.
+const U_MUNITIONS: u8 = 0x20;
 
 /// Aéronefs au plus dans un [`ServerMessage::Unites`].
 pub const MAX_AERONEFS_VUS: usize = 256;
@@ -126,6 +128,74 @@ pub struct AeronefVue {
     pub passagers: u8,
     /// Point où il va se poser, s'il en a un.
     pub but: Option<Pos>,
+    /// Circuit qu'il patrouille, s'il en a un.
+    pub patrouille: Option<Patrouille>,
+}
+
+/// Forme d'un circuit de patrouille.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Forme {
+    /// Un cercle autour du centre.
+    Cercle,
+    /// Un huit : deux boucles de même rayon, de part et d'autre du centre, le long de l'axe.
+    Huit,
+}
+
+/// Rayon d'un circuit de patrouille (m) : bornes.
+pub const RAYON_PATROUILLE: std::ops::RangeInclusive<u16> = 200..=20_000;
+
+/// Circuit de patrouille d'un aéronef. Le paramètre d'un point va de 0 à 1 sur le
+/// circuit, à vitesse constante ; il part du centre pour un huit, de l'est du cercle
+/// sinon, dans le sens trigonométrique.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Patrouille {
+    /// Centre du circuit (le croisement, pour un huit).
+    pub centre: Pos,
+    /// Rayon du cercle, ou de chaque boucle du huit (m), dans [`RAYON_PATROUILLE`].
+    pub rayon: u16,
+    /// Axe du huit, en 1/256 de tour depuis l'est (toujours 0 pour un cercle).
+    pub axe: u8,
+    /// Cercle ou huit.
+    pub forme: Forme,
+}
+
+impl Patrouille {
+    /// Longueur du circuit (m).
+    pub fn longueur(&self) -> f32 {
+        let tour = std::f32::consts::TAU * f32::from(self.rayon);
+        match self.forme {
+            Forme::Cercle => tour,
+            Forme::Huit => 2.0 * tour,
+        }
+    }
+
+    /// Point du circuit au paramètre `s` (ramené dans [0, 1[).
+    pub fn point(&self, s: f32) -> Pos {
+        let s = s.rem_euclid(1.0);
+        let r = f32::from(self.rayon);
+        let tau = std::f32::consts::TAU;
+        match self.forme {
+            Forme::Cercle => {
+                let a = tau * s;
+                self.centre.offset([r * a.cos(), r * a.sin()])
+            }
+            Forme::Huit => {
+                let axe = f32::from(self.axe) / 256.0 * tau;
+                let (ux, uy) = (axe.cos(), axe.sin());
+                // Repère du huit : x le long de l'axe, y à sa gauche.
+                let (x, y) = if s < 0.5 {
+                    // Boucle de devant, centre en +r, partie du croisement (angle π), sens direct.
+                    let a = std::f32::consts::PI + tau * 2.0 * s;
+                    (r + r * a.cos(), r * a.sin())
+                } else {
+                    // Boucle de derrière, centre en −r, partie du croisement (angle 0), sens indirect.
+                    let a = -tau * 2.0 * (s - 0.5);
+                    (-r + r * a.cos(), r * a.sin())
+                };
+                self.centre.offset([x * ux - y * uy, x * uy + y * ux])
+            }
+        }
+    }
 }
 
 /// État d'un véhicule terrestre vu par le client.
@@ -154,6 +224,8 @@ pub struct UniteVue {
     pub but: Option<Pos>,
     /// Carburant et passagers, si c'est un véhicule.
     pub vehicule: Option<EtatVehicule>,
+    /// Munitions de son arme, en 1/255 de sa dotation, s'il en a une.
+    pub munitions: Option<u8>,
 }
 
 /// Un tir vu par le client : du tireur au point visé, au 1/10 m.
@@ -205,6 +277,9 @@ pub enum Consigne {
     },
     /// Un aéronef posé, ou un véhicule, fait descendre tous ses passagers autour de lui.
     Debarquer,
+    /// Un aéronef patrouille ce circuit à sa hauteur de croisière, jusqu'à sa réserve de
+    /// carburant ; plusieurs aéronefs s'y espacent. Les unités au sol l'ignorent.
+    Patrouiller(Patrouille),
 }
 
 /// Météo en un point (A-11), quantifiée : 8 octets.
@@ -524,10 +599,12 @@ pub enum ServerMessage {
         /// Pourquoi.
         reason: RejectReason,
     },
-    /// État de la simulation (squelette : le tick seul).
+    /// État de la simulation : le tick et les joueurs connectés.
     State {
         /// Tick de cet état.
         tick: u64,
+        /// Joueurs connectés.
+        joueurs: u16,
     },
     /// Zombies proches de la vue : ce qui change dans les estimes du client.
     /// Le client applique les retraits, puis les poses, puis les corrections.
@@ -588,6 +665,7 @@ const CONSIGNE_TENIR: u8 = 0;
 const CONSIGNE_REJOINDRE: u8 = 1;
 const CONSIGNE_EMBARQUER: u8 = 2;
 const CONSIGNE_DEBARQUER: u8 = 3;
+const CONSIGNE_PATROUILLER: u8 = 4;
 const S_WELCOME: u8 = 1;
 const S_REJECTED: u8 = 2;
 const S_STATE: u8 = 3;
@@ -639,6 +717,10 @@ impl ClientMessage {
                         w.varint(u64::from(*vehicule));
                     }
                     Consigne::Debarquer => w.u8(CONSIGNE_DEBARQUER),
+                    Consigne::Patrouiller(p) => {
+                        w.u8(CONSIGNE_PATROUILLER);
+                        ecrire_patrouille(&mut w, p);
+                    }
                 }
             }
         }
@@ -680,6 +762,7 @@ impl ClientMessage {
                         Consigne::Embarquer { vehicule: u32::try_from(r.varint()?).map_err(|_| Invalid)? }
                     }
                     CONSIGNE_DEBARQUER => Consigne::Debarquer,
+                    CONSIGNE_PATROUILLER => Consigne::Patrouiller(lire_patrouille(&mut r)?),
                     _ => return Err(Invalid),
                 };
                 ClientMessage::Ordre { unites, consigne }
@@ -717,9 +800,10 @@ impl ServerMessage {
                 w.u8(S_REJECTED);
                 w.u8(*reason as u8);
             }
-            ServerMessage::State { tick } => {
+            ServerMessage::State { tick, joueurs } => {
                 w.u8(S_STATE);
                 w.u64(*tick);
+                w.u16(*joueurs);
             }
             ServerMessage::Zombies { tick, ancre, total, retraits, poses, corrections } => {
                 w.u8(S_ZOMBIES);
@@ -779,13 +863,17 @@ impl ServerMessage {
                     w.u8(u.cap);
                     let but = if u.but.is_some() { 0x80 } else { 0 };
                     let vehicule = if u.vehicule.is_some() { 0x40 } else { 0 };
-                    w.u8(u.drapeaux | but | vehicule);
+                    let munitions = if u.munitions.is_some() { U_MUNITIONS } else { 0 };
+                    w.u8(u.drapeaux | but | vehicule | munitions);
                     if let Some(b) = u.but {
                         w.pos(b);
                     }
                     if let Some(v) = u.vehicule {
                         w.u8(v.carburant);
                         w.u8(v.passagers);
+                    }
+                    if let Some(m) = u.munitions {
+                        w.u8(m);
                     }
                 }
                 w.varint(aeronefs.len() as u64);
@@ -797,11 +885,15 @@ impl ServerMessage {
                     w.pos(a.pos);
                     w.u16(a.hauteur);
                     w.u8(a.cap);
-                    w.u8(a.phase as u8 | if a.but.is_some() { 0x80 } else { 0 });
+                    let patrouille = if a.patrouille.is_some() { 0x40 } else { 0 };
+                    w.u8(a.phase as u8 | if a.but.is_some() { 0x80 } else { 0 } | patrouille);
                     w.u8(a.carburant);
                     w.u8(a.passagers);
                     if let Some(b) = a.but {
                         w.pos(b);
+                    }
+                    if let Some(p) = &a.patrouille {
+                        ecrire_patrouille(&mut w, p);
                     }
                 }
                 w.varint(tirs.len() as u64);
@@ -887,7 +979,7 @@ impl ServerMessage {
             }
             S_METEO => ServerMessage::Meteo { tick: r.u64()?, meteo: lire_meteo(&mut r)? },
             S_REJECTED => ServerMessage::Rejected { reason: RejectReason::from_u8(r.u8()?)? },
-            S_STATE => ServerMessage::State { tick: r.u64()? },
+            S_STATE => ServerMessage::State { tick: r.u64()?, joueurs: r.u16()? },
             S_ZOMBIES => {
                 let (tick, ancre, total) = (r.u64()?, r.tile()?, r.u32()?);
                 let retraits = lire_numeros(&mut r, |_, n| Ok(n))?;
@@ -950,7 +1042,7 @@ impl ServerMessage {
                     let pos = r.pos()?;
                     let cap = r.u8()?;
                     let d = r.u8()?;
-                    if d & 0x3F & !U_TOUS != 0 {
+                    if d & 0x3F & !(U_TOUS | U_MUNITIONS) != 0 {
                         return Err(Invalid);
                     }
                     let but = if d & 0x80 != 0 { Some(r.pos()?) } else { None };
@@ -959,7 +1051,8 @@ impl ServerMessage {
                     } else {
                         None
                     };
-                    unites.push(UniteVue { numero, genre, pos, cap, drapeaux: d & 0x3F, but, vehicule });
+                    let munitions = if d & U_MUNITIONS != 0 { Some(r.u8()?) } else { None };
+                    unites.push(UniteVue { numero, genre, pos, cap, drapeaux: d & U_TOUS, but, vehicule, munitions });
                 }
                 let n = r.count()?;
                 if n > MAX_AERONEFS_VUS {
@@ -976,11 +1069,23 @@ impl ServerMessage {
                     let hauteur = r.u16()?;
                     let cap = r.u8()?;
                     let d = r.u8()?;
-                    let phase = PhaseVol::decode(d & 0x7F)?;
+                    let phase = PhaseVol::decode(d & 0x3F)?;
                     let carburant = r.u8()?;
                     let passagers = r.u8()?;
                     let but = if d & 0x80 != 0 { Some(r.pos()?) } else { None };
-                    aeronefs.push(AeronefVue { numero, genre, pos, hauteur, cap, phase, carburant, passagers, but });
+                    let patrouille = if d & 0x40 != 0 { Some(lire_patrouille(&mut r)?) } else { None };
+                    aeronefs.push(AeronefVue {
+                        numero,
+                        genre,
+                        pos,
+                        hauteur,
+                        cap,
+                        phase,
+                        carburant,
+                        passagers,
+                        but,
+                        patrouille,
+                    });
                 }
                 let n = r.count()?;
                 if n > MAX_TIRS_VUS {
@@ -1118,4 +1223,28 @@ pub fn handshake(
         Ok(ClientMessage::Hello { .. }) => ServerMessage::Rejected { reason: RejectReason::Version },
         Ok(_) | Err(_) => ServerMessage::Rejected { reason: RejectReason::Invalid },
     }
+}
+
+fn ecrire_patrouille(w: &mut Writer, p: &Patrouille) {
+    w.pos(p.centre);
+    w.u16(p.rayon);
+    w.u8(p.axe);
+    w.u8(match p.forme {
+        Forme::Cercle => 0,
+        Forme::Huit => 1,
+    });
+}
+
+/// Strict : rayon borné, forme connue, axe nul pour un cercle (une seule écriture).
+fn lire_patrouille(r: &mut Reader) -> Result<Patrouille> {
+    let (centre, rayon, axe) = (r.pos()?, r.u16()?, r.u8()?);
+    let forme = match r.u8()? {
+        0 if axe == 0 => Forme::Cercle,
+        1 => Forme::Huit,
+        _ => return Err(Invalid),
+    };
+    if !RAYON_PATROUILLE.contains(&rayon) {
+        return Err(Invalid);
+    }
+    Ok(Patrouille { centre, rayon, axe, forme })
 }
