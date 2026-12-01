@@ -30,6 +30,10 @@
 //! de son tick, le client en déduit celle de chaque tick (50 ms par tick) pour
 //! le soleil et la lune ([`crate::astres`]). La météo réelle (A-11) arrive au
 //! point visé par la vue ([`ServerMessage::Meteo`]), quand elle change.
+//!
+//! Le feu (A-06) : toutes les 2 s, l'état des tiles où il y a du feu, proches de
+//! la vue, si elles ont changé depuis le dernier envoi ([`ServerMessage::Feux`]) :
+//! cases en feu et cases brûlées, en plages de cases consécutives.
 
 use crate::codec::{Invalid, Reader, Result, Writer};
 use crate::geo::{Pos, TileId};
@@ -78,6 +82,17 @@ const U_MUNITIONS: u8 = 0x20;
 
 /// Aéronefs au plus dans un [`ServerMessage::Unites`].
 pub const MAX_AERONEFS_VUS: usize = 256;
+/// Explosions au plus dans un [`ServerMessage::Unites`].
+pub const MAX_EXPLOSIONS_VUES: usize = 64;
+
+/// Cases de 2 m d'une tile (500 × 500), indice `j * 500 + i`, j = 0 au sud.
+pub const CASES_TILE: u32 = 250_000;
+/// Portée de l'état du feu envoyé autour de la vue du client (m).
+pub const RAYON_FEUX: f32 = 5000.0;
+/// Tiles au plus dans un [`ServerMessage::Feux`].
+pub const MAX_TILES_FEUX: usize = 128;
+/// Octets visés par message [`ServerMessage::Feux`] (16 ko toutes les 2 s : 8 ko/s).
+pub const BUDGET_FEUX: usize = 16_000;
 
 /// Phase du vol d'un aéronef.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -92,6 +107,8 @@ pub enum PhaseVol {
     Descente = 3,
     /// Panne sèche : descend se poser où il est.
     Panne = 4,
+    /// Avion au sol qui roule sur la piste : décollage ou atterrissage.
+    Roulage = 5,
 }
 
 impl PhaseVol {
@@ -102,6 +119,7 @@ impl PhaseVol {
             2 => PhaseVol::Croisiere,
             3 => PhaseVol::Descente,
             4 => PhaseVol::Panne,
+            5 => PhaseVol::Roulage,
             _ => return Err(Invalid),
         })
     }
@@ -130,6 +148,88 @@ pub struct AeronefVue {
     pub but: Option<Pos>,
     /// Circuit qu'il patrouille, s'il en a un.
     pub patrouille: Option<Patrouille>,
+    /// Bombes à bord.
+    pub emport: u8,
+    /// Axe de frappe qu'il suit, s'il en a un : (début, fin).
+    pub frappe: Option<(Pos, Pos)>,
+}
+
+/// Une explosion vue par le client (bombe) : où, sa taille, et si elle allume un feu.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ExplosionVue {
+    /// Point d'impact.
+    pub pos: Pos,
+    /// Rayon du souffle (m).
+    pub rayon: u16,
+    /// Elle allume la végétation.
+    pub incendiaire: bool,
+}
+
+/// Ensemble de cases d'une tile, en plages de cases consécutives [début, fin[ :
+/// croissantes, disjointes et jamais contiguës (deux plages qui se touchent n'en font
+/// qu'une), dans [0, [`CASES_TILE`]]. Un front de feu ou une zone brûlée tient en
+/// quelques plages par ligne de la tile.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Plages(pub Vec<(u32, u32)>);
+
+impl Plages {
+    /// Plages de cases données dans l'ordre croissant (doublons ignorés).
+    pub fn depuis(cases: impl IntoIterator<Item = u32>) -> Plages {
+        let mut v: Vec<(u32, u32)> = Vec::new();
+        for c in cases {
+            match v.last_mut() {
+                Some((_, fin)) if c < *fin => {}
+                Some((_, fin)) if c == *fin => *fin = c + 1,
+                _ => v.push((c, c + 1)),
+            }
+        }
+        Plages(v)
+    }
+    /// Nombre de cases.
+    pub fn len(&self) -> u32 {
+        self.0.iter().map(|(a, b)| b - a).sum()
+    }
+    /// Aucune case.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+    /// La case `k` en fait partie.
+    pub fn contient(&self, k: u32) -> bool {
+        let i = self.0.partition_point(|&(_, fin)| fin <= k);
+        self.0.get(i).is_some_and(|&(debut, _)| debut <= k)
+    }
+    /// Cases, dans l'ordre.
+    pub fn cases(&self) -> impl Iterator<Item = u32> + '_ {
+        self.0.iter().flat_map(|&(a, b)| a..b)
+    }
+    /// Taille encodée (octets).
+    pub fn taille(&self) -> usize {
+        let mut fin = 0;
+        let mut n = varint_len(self.0.len() as u64);
+        for (k, &(a, b)) in self.0.iter().enumerate() {
+            n += varint_len(u64::from(if k == 0 { a } else { a - fin - 1 })) + varint_len(u64::from(b - a - 1));
+            fin = b;
+        }
+        n
+    }
+}
+
+/// État du feu d'une tile (A-06) : ce qui brûle et ce qui a brûlé.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FeuTile {
+    /// Tile.
+    pub tile: TileId,
+    /// Cases en feu.
+    pub en_feu: Plages,
+    /// Cases brûlées (le feu y est passé, éteint).
+    pub brulees: Plages,
+}
+
+impl FeuTile {
+    /// Taille encodée (octets).
+    pub fn taille(&self) -> usize {
+        8 + self.en_feu.taille() + self.brulees.taille()
+    }
 }
 
 /// Forme d'un circuit de patrouille.
@@ -280,6 +380,15 @@ pub enum Consigne {
     /// Un aéronef patrouille ce circuit à sa hauteur de croisière, jusqu'à sa réserve de
     /// carburant ; plusieurs aéronefs s'y espacent. Les unités au sol l'ignorent.
     Patrouiller(Patrouille),
+    /// Axe de frappe (D-02, ordonné par le joueur) : un aéronef qui emporte des bombes
+    /// vole le long de la droite de `de` à `a` et les y largue toutes, réparties
+    /// régulièrement, puis rentre se poser d'où il est parti. Les autres l'ignorent.
+    Frapper {
+        /// Premier point visé.
+        de: Pos,
+        /// Dernier point visé (le même que `de` : toutes les bombes sur un point).
+        a: Pos,
+    },
 }
 
 /// Météo en un point (A-11), quantifiée : 8 octets.
@@ -639,6 +748,8 @@ pub enum ServerMessage {
         aeronefs: Vec<AeronefVue>,
         /// Tirs depuis l'état précédent.
         tirs: Vec<TirVue>,
+        /// Explosions depuis l'état précédent, à moins de [`RAYON_UNITES`].
+        explosions: Vec<ExplosionVue>,
     },
     /// Population des tiles : le niveau ([`niveau`]) de celles qui ne sont plus
     /// à ce que le client croit (départ, ou dernier compte reçu).
@@ -656,6 +767,14 @@ pub enum ServerMessage {
         /// Météo.
         meteo: MeteoLocale,
     },
+    /// État du feu des tiles proches de la vue qui ont changé depuis le dernier envoi
+    /// (ou qu'il n'a jamais reçues) ; une tile absente est inchangée.
+    Feux {
+        /// Tick de cet état.
+        tick: u64,
+        /// Tiles, strictement croissantes.
+        tiles: Vec<FeuTile>,
+    },
 }
 
 const C_HELLO: u8 = 1;
@@ -666,6 +785,7 @@ const CONSIGNE_REJOINDRE: u8 = 1;
 const CONSIGNE_EMBARQUER: u8 = 2;
 const CONSIGNE_DEBARQUER: u8 = 3;
 const CONSIGNE_PATROUILLER: u8 = 4;
+const CONSIGNE_FRAPPER: u8 = 5;
 const S_WELCOME: u8 = 1;
 const S_REJECTED: u8 = 2;
 const S_STATE: u8 = 3;
@@ -674,6 +794,9 @@ const S_DENSITES: u8 = 5;
 const S_COMPTES: u8 = 6;
 const S_UNITES: u8 = 7;
 const S_METEO: u8 = 8;
+const S_FEUX: u8 = 9;
+/// Bit des drapeaux d'un aéronef : il suit un axe de frappe.
+const A_FRAPPE: u8 = 0x20;
 /// Zones de projection valides (bits de [`Depart::zones`]).
 const ZONES_VALIDES: u8 = (1 << crate::geo::ZONES.len()) - 1;
 
@@ -721,6 +844,11 @@ impl ClientMessage {
                         w.u8(CONSIGNE_PATROUILLER);
                         ecrire_patrouille(&mut w, p);
                     }
+                    Consigne::Frapper { de, a } => {
+                        w.u8(CONSIGNE_FRAPPER);
+                        w.pos(*de);
+                        w.pos(*a);
+                    }
                 }
             }
         }
@@ -763,6 +891,7 @@ impl ClientMessage {
                     }
                     CONSIGNE_DEBARQUER => Consigne::Debarquer,
                     CONSIGNE_PATROUILLER => Consigne::Patrouiller(lire_patrouille(&mut r)?),
+                    CONSIGNE_FRAPPER => Consigne::Frapper { de: r.pos()?, a: r.pos()? },
                     _ => return Err(Invalid),
                 };
                 ClientMessage::Ordre { unites, consigne }
@@ -850,7 +979,7 @@ impl ServerMessage {
                     }
                 }
             }
-            ServerMessage::Unites { tick, unites, aeronefs, tirs } => {
+            ServerMessage::Unites { tick, unites, aeronefs, tirs, explosions } => {
                 w.u8(S_UNITES);
                 w.u64(*tick);
                 w.varint(unites.len() as u64);
@@ -886,14 +1015,20 @@ impl ServerMessage {
                     w.u16(a.hauteur);
                     w.u8(a.cap);
                     let patrouille = if a.patrouille.is_some() { 0x40 } else { 0 };
-                    w.u8(a.phase as u8 | if a.but.is_some() { 0x80 } else { 0 } | patrouille);
+                    let frappe = if a.frappe.is_some() { A_FRAPPE } else { 0 };
+                    w.u8(a.phase as u8 | if a.but.is_some() { 0x80 } else { 0 } | patrouille | frappe);
                     w.u8(a.carburant);
                     w.u8(a.passagers);
+                    w.u8(a.emport);
                     if let Some(b) = a.but {
                         w.pos(b);
                     }
                     if let Some(p) = &a.patrouille {
                         ecrire_patrouille(&mut w, p);
+                    }
+                    if let Some((de, vers)) = a.frappe {
+                        w.pos(de);
+                        w.pos(vers);
                     }
                 }
                 w.varint(tirs.len() as u64);
@@ -902,6 +1037,22 @@ impl ServerMessage {
                     w.i16(t.vers[0]);
                     w.i16(t.vers[1]);
                     w.u8(u8::from(t.abat));
+                }
+                w.varint(explosions.len() as u64);
+                for x in explosions {
+                    w.pos(x.pos);
+                    w.u16(x.rayon);
+                    w.u8(u8::from(x.incendiaire));
+                }
+            }
+            ServerMessage::Feux { tick, tiles } => {
+                w.u8(S_FEUX);
+                w.u64(*tick);
+                w.varint(tiles.len() as u64);
+                for t in tiles {
+                    w.tile(t.tile);
+                    ecrire_plages(&mut w, &t.en_feu);
+                    ecrire_plages(&mut w, &t.brulees);
                 }
             }
             ServerMessage::Meteo { tick, meteo } => {
@@ -1069,11 +1220,13 @@ impl ServerMessage {
                     let hauteur = r.u16()?;
                     let cap = r.u8()?;
                     let d = r.u8()?;
-                    let phase = PhaseVol::decode(d & 0x3F)?;
+                    let phase = PhaseVol::decode(d & 0x1F)?;
                     let carburant = r.u8()?;
                     let passagers = r.u8()?;
+                    let emport = r.u8()?;
                     let but = if d & 0x80 != 0 { Some(r.pos()?) } else { None };
                     let patrouille = if d & 0x40 != 0 { Some(lire_patrouille(&mut r)?) } else { None };
+                    let frappe = if d & A_FRAPPE != 0 { Some((r.pos()?, r.pos()?)) } else { None };
                     aeronefs.push(AeronefVue {
                         numero,
                         genre,
@@ -1085,6 +1238,8 @@ impl ServerMessage {
                         passagers,
                         but,
                         patrouille,
+                        emport,
+                        frappe,
                     });
                 }
                 let n = r.count()?;
@@ -1105,7 +1260,39 @@ impl ServerMessage {
                     };
                     tirs.push(TirVue { de, vers, abat });
                 }
-                ServerMessage::Unites { tick, unites, aeronefs, tirs }
+                let n = r.count()?;
+                if n > MAX_EXPLOSIONS_VUES {
+                    return Err(Invalid);
+                }
+                let mut explosions = Vec::with_capacity(n / 8);
+                for _ in 0..n {
+                    let (pos, rayon) = (r.pos()?, r.u16()?);
+                    let incendiaire = match r.u8()? {
+                        0 => false,
+                        1 => true,
+                        _ => return Err(Invalid),
+                    };
+                    explosions.push(ExplosionVue { pos, rayon, incendiaire });
+                }
+                ServerMessage::Unites { tick, unites, aeronefs, tirs, explosions }
+            }
+            S_FEUX => {
+                let tick = r.u64()?;
+                let n = r.count()?;
+                if n > MAX_TILES_FEUX {
+                    return Err(Invalid);
+                }
+                let mut tiles: Vec<FeuTile> = Vec::with_capacity(n / 8);
+                for _ in 0..n {
+                    let tile = r.tile()?;
+                    if tiles.last().is_some_and(|p| p.tile >= tile) {
+                        return Err(Invalid);
+                    }
+                    let en_feu = lire_plages(&mut r)?;
+                    let brulees = lire_plages(&mut r)?;
+                    tiles.push(FeuTile { tile, en_feu, brulees });
+                }
+                ServerMessage::Feux { tick, tiles }
             }
             S_COMPTES => {
                 let tick = r.u64()?;
@@ -1223,6 +1410,39 @@ pub fn handshake(
         Ok(ClientMessage::Hello { .. }) => ServerMessage::Rejected { reason: RejectReason::Version },
         Ok(_) | Err(_) => ServerMessage::Rejected { reason: RejectReason::Invalid },
     }
+}
+
+/// Plages : nombre, puis pour chacune l'écart à la fin de la précédente (moins un, sauf
+/// pour la première : son début) et sa longueur moins un. Une seule écriture possible.
+fn ecrire_plages(w: &mut Writer, p: &Plages) {
+    w.varint(p.0.len() as u64);
+    let mut fin = 0;
+    for (k, &(a, b)) in p.0.iter().enumerate() {
+        w.varint(u64::from(if k == 0 { a } else { a - fin - 1 }));
+        w.varint(u64::from(b - a - 1));
+        fin = b;
+    }
+}
+
+/// Strict : plages non vides, disjointes, jamais contiguës, dans la tile.
+fn lire_plages(r: &mut Reader) -> Result<Plages> {
+    let n = r.count()?;
+    if n as u64 > u64::from(CASES_TILE).div_ceil(2) {
+        return Err(Invalid);
+    }
+    let mut v = Vec::with_capacity(n.min(4096));
+    let mut fin = 0u64;
+    for k in 0..n {
+        let ecart = r.varint()?;
+        let a = if k == 0 { ecart } else { fin.checked_add(ecart).and_then(|x| x.checked_add(1)).ok_or(Invalid)? };
+        let b = a.checked_add(r.varint()?).and_then(|x| x.checked_add(1)).ok_or(Invalid)?;
+        if b > u64::from(CASES_TILE) {
+            return Err(Invalid);
+        }
+        v.push((a as u32, b as u32));
+        fin = b;
+    }
+    Ok(Plages(v))
 }
 
 fn ecrire_patrouille(w: &mut Writer, p: &Patrouille) {

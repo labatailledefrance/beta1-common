@@ -440,6 +440,10 @@ fn ordres() {
         ClientMessage::Ordre { unites: vec![9], consigne: Consigne::Debarquer },
         ClientMessage::Ordre { unites: vec![8, 9], consigne: Consigne::Patrouiller(huit()) },
         ClientMessage::Ordre { unites: vec![8], consigne: Consigne::Patrouiller(cercle()) },
+        ClientMessage::Ordre {
+            unites: vec![8, 9],
+            consigne: Consigne::Frapper { de: BREST, a: BREST.offset([800.0, 0.0]) },
+        },
     ] {
         let b = c.encode();
         assert!(b.len() <= beta1_common::protocol::MAX_CLIENT_MESSAGE);
@@ -464,7 +468,9 @@ fn ordres() {
 
 #[test]
 fn unites_et_tirs() {
-    use beta1_common::protocol::{EtatVehicule, MAX_UNITES_VUES, TirVue, U_EN_MARCHE, U_MORDUE, U_TIRE, UniteVue};
+    use beta1_common::protocol::{
+        EtatVehicule, ExplosionVue, MAX_UNITES_VUES, TirVue, U_EN_MARCHE, U_MORDUE, U_TIRE, UniteVue,
+    };
     let u = |numero, but| UniteVue {
         numero,
         genre: 2,
@@ -492,6 +498,10 @@ fn unites_et_tirs() {
         ],
         aeronefs: vec![],
         tirs: vec![tir, TirVue { abat: false, ..tir }],
+        explosions: vec![
+            ExplosionVue { pos: BREST, rayon: 80, incendiaire: false },
+            ExplosionVue { pos: BREST.offset([50.0, 0.0]), rayon: 60, incendiaire: true },
+        ],
     };
     assert_eq!(ServerMessage::decode(&m.encode()), Ok(m.clone()));
     let b = m.encode();
@@ -499,7 +509,9 @@ fn unites_et_tirs() {
         assert!(ServerMessage::decode(&b[..n]).is_err());
     }
     // Drapeau inconnu, numéros non croissants (écart au-delà de u32), trop d'unités : refusés.
-    let mut x = ServerMessage::Unites { tick: 1, unites: vec![u(3, None)], aeronefs: vec![], tirs: vec![] }.encode();
+    let mut x =
+        ServerMessage::Unites { tick: 1, unites: vec![u(3, None)], aeronefs: vec![], tirs: vec![], explosions: vec![] }
+            .encode();
     let k = 1 + 8 + 1 + 1 + 2 + 12 + 1;
     x[k] |= 0x10;
     assert!(ServerMessage::decode(&x).is_err());
@@ -508,6 +520,7 @@ fn unites_et_tirs() {
         unites: (0..MAX_UNITES_VUES as u32 + 1).map(|n| u(n, None)).collect(),
         aeronefs: vec![],
         tirs: vec![],
+        explosions: vec![],
     };
     assert!(ServerMessage::decode(&trop.encode()).is_err());
 }
@@ -526,6 +539,8 @@ fn aeronefs_vus() {
         passagers: 8,
         but,
         patrouille: None,
+        emport: 0,
+        frappe: None,
     };
     let m = ServerMessage::Unites {
         tick: 9,
@@ -536,8 +551,15 @@ fn aeronefs_vus() {
             a(40, PhaseVol::Panne, None),
             AeronefVue { patrouille: Some(huit()), ..a(41, PhaseVol::Croisiere, None) },
             AeronefVue { patrouille: Some(cercle()), ..a(42, PhaseVol::Montee, Some(BREST)) },
+            a(43, PhaseVol::Roulage, None),
+            AeronefVue {
+                emport: 6,
+                frappe: Some((BREST, BREST.offset([600.0, 0.0]))),
+                ..a(44, PhaseVol::Croisiere, None)
+            },
         ],
         tirs: vec![],
+        explosions: vec![],
     };
     let b = m.encode();
     assert_eq!(ServerMessage::decode(&b), Ok(m));
@@ -545,18 +567,26 @@ fn aeronefs_vus() {
         assert!(ServerMessage::decode(&b[..n]).is_err());
     }
     // Phase inconnue, trop d'aéronefs : refusés.
-    let mut x =
-        ServerMessage::Unites { tick: 1, unites: vec![], aeronefs: vec![a(3, PhaseVol::Pose, None)], tirs: vec![] }
-            .encode();
+    let mut x = ServerMessage::Unites {
+        tick: 1,
+        unites: vec![],
+        aeronefs: vec![a(3, PhaseVol::Pose, None)],
+        tirs: vec![],
+        explosions: vec![],
+    }
+    .encode();
     let k = 1 + 8 + 1 + 1 + 1 + 2 + 12 + 2 + 1;
     assert_eq!(x[k], 0);
-    x[k] = 5;
+    x[k] = 6;
+    assert!(ServerMessage::decode(&x).is_err());
+    x[k] = 0x10;
     assert!(ServerMessage::decode(&x).is_err());
     let trop = ServerMessage::Unites {
         tick: 1,
         unites: vec![],
         aeronefs: (0..MAX_AERONEFS_VUS as u32 + 1).map(|n| a(n, PhaseVol::Pose, None)).collect(),
         tirs: vec![],
+        explosions: vec![],
     };
     assert!(ServerMessage::decode(&trop.encode()).is_err());
 }
@@ -648,4 +678,46 @@ fn geometrie_des_circuits() {
     }
     let c = cercle();
     assert!((c.point(0.3).distance(c.centre) - 200.0).abs() < 0.05);
+}
+
+#[test]
+fn plages() {
+    use beta1_common::protocol::Plages;
+    let p = Plages::depuis([3, 4, 5, 5, 9, 10, 499, 500, 249_999]);
+    assert_eq!(p.0, vec![(3, 6), (9, 11), (499, 501), (249_999, 250_000)]);
+    assert_eq!(p.len(), 8);
+    assert!(p.contient(3) && p.contient(5) && p.contient(500) && p.contient(249_999));
+    assert!(!p.contient(2) && !p.contient(6) && !p.contient(8) && !p.contient(11));
+    assert_eq!(p.cases().collect::<Vec<_>>(), vec![3, 4, 5, 9, 10, 499, 500, 249_999]);
+    assert!(Plages::depuis([]).is_empty());
+}
+
+#[test]
+fn feux() {
+    use beta1_common::protocol::{FeuTile, MAX_TILES_FEUX, Plages};
+    let t = |ix| FeuTile {
+        tile: TileId { ix, iy: 6825 },
+        en_feu: Plages::depuis([0, 1, 2, 700, 701]),
+        brulees: Plages::depuis(1000..3000),
+    };
+    let m =
+        ServerMessage::Feux { tick: 12, tiles: vec![t(174), t(175), FeuTile { en_feu: Plages::default(), ..t(176) }] };
+    let b = m.encode();
+    assert_eq!(b.len(), 1 + 8 + 1 + m_taille(&m));
+    assert_eq!(ServerMessage::decode(&b), Ok(m.clone()));
+    for n in 0..b.len() {
+        assert!(ServerMessage::decode(&b[..n]).is_err());
+    }
+    // Tiles non croissantes, trop de tiles, plage hors de la tile : refusées.
+    let refuse = |m: ServerMessage| assert!(ServerMessage::decode(&m.encode()).is_err());
+    refuse(ServerMessage::Feux { tick: 1, tiles: vec![t(175), t(174)] });
+    refuse(ServerMessage::Feux { tick: 1, tiles: (0..MAX_TILES_FEUX as i32 + 1).map(t).collect() });
+    refuse(ServerMessage::Feux { tick: 1, tiles: vec![FeuTile { en_feu: Plages(vec![(249_999, 250_001)]), ..t(1) }] });
+
+    fn m_taille(m: &ServerMessage) -> usize {
+        match m {
+            ServerMessage::Feux { tiles, .. } => tiles.iter().map(FeuTile::taille).sum(),
+            _ => 0,
+        }
+    }
 }

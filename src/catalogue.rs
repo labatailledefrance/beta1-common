@@ -9,8 +9,8 @@
 //! qu'on distribue, adressé par son hash comme une image par son digest.
 //!
 //! Hors du fingerprint du protocole : il a sa propre version ([`FORMAT`]).
-//! Ordre de l'encodage : mods, zombies, itinéraires, armes, unités, aéronefs,
-//! scénarios, textes ; chaque liste ne renvoie qu'à celles d'avant. Décodage strict :
+//! Ordre de l'encodage : mods, zombies, itinéraires, armes, bombes, combustibles,
+//! unités, aéronefs, scénarios, textes ; chaque liste ne renvoie qu'à celles d'avant. Décodage strict :
 //! identifiants valides et triés, indices dans les bornes, réels finis ; une
 //! seule écriture possible, fuzzée.
 
@@ -18,7 +18,7 @@ use crate::codec::{Invalid, Reader, Result, Writer};
 use crate::geo::{Pos, TileId, ZONES};
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 9;
+pub const FORMAT: u8 = 10;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Identifiant d'objet ou de mod : minuscules ASCII, chiffres, tirets, commence par une lettre.
@@ -74,6 +74,8 @@ pub struct TypeZombie {
     pub rayon_contact: f32,
     /// Ticks.
     pub delai_zombification: u32,
+    /// Ticks : un zombie en feu avance encore ce temps, puis le feu détruit sa tête (ZOMBIES.md).
+    pub duree_brulure: u32,
 }
 
 /// Indice d'une classe d'itinéraire dans le catalogue.
@@ -142,6 +144,57 @@ impl TypeArme {
         let p = self.touche_pres * (-distance / self.distance_touche).exp() + self.touche_plancher;
         (if en_mouvement { p * self.facteur_mouvement } else { p }).clamp(0.0, 1.0)
     }
+}
+
+/// Indice d'une bombe dans le catalogue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct IdBombe(pub u16);
+
+/// Bombe guidée compilée (aéronefs, axe de frappe) : larguée sur un point, elle y vole
+/// et y explose. Mètres, secondes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TypeBombe {
+    /// Identifiant.
+    pub id: String,
+    /// Munition (nom exact de RESOURCES.md).
+    pub munition: String,
+    /// Distance au point visé sous laquelle l'aéronef la largue (m).
+    pub portee_largage: f32,
+    /// Vitesse moyenne de son vol, du largage à l'impact (m/s).
+    pub vitesse: f32,
+    /// Écart de l'impact au point visé, au plus (m).
+    pub precision: f32,
+    /// Rayon où le souffle tue à coup sûr (m).
+    pub rayon_letal: f32,
+    /// Rayon où le souffle peut encore tuer, de moins en moins (m), au moins le rayon létal.
+    pub rayon_souffle: f32,
+    /// Rayon où elle allume la végétation (m) ; 0 : elle n'allume rien.
+    pub rayon_feu: f32,
+    /// Portée du bruit de l'explosion (m) : les zombies qui l'entendent y vont.
+    pub portee_bruit: f32,
+}
+
+/// Indice d'un combustible dans le catalogue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct IdCombustible(pub u8);
+
+/// Combustible compilé (SYSTEMES, feu ; A-06) : comment brûle une classe de végétation
+/// de l'occupation du sol. Mètres, secondes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TypeCombustible {
+    /// Identifiant.
+    pub id: String,
+    /// Classe de végétation de l'occupation (1 à 10, [`VEGETATION`](crate::tile::codes::VEGETATION)),
+    /// une par combustible.
+    pub vegetation: u8,
+    /// Vitesse de propagation sans vent, végétation sèche (m/s).
+    pub vitesse: f32,
+    /// Durée de combustion d'une case (s).
+    pub duree: f32,
+    /// Effet du vent (par m/s) : la vitesse est multipliée par exp(facteur × vent dans le sens du feu).
+    pub facteur_vent: f32,
+    /// Humidité de l'air (%) à partir de laquelle le feu ne se propage plus.
+    pub humidite_extinction: f32,
 }
 
 /// Indice d'un type d'unité dans le catalogue.
@@ -217,8 +270,23 @@ pub struct TypeAeronef {
     pub consommation: f32,
     /// Débit du plein au sol, depuis un dépôt (L/s).
     pub debit_plein: f32,
-    /// Portée du bruit du rotor en vol (m) : les zombies qui l'entendent y vont.
+    /// Portée du bruit du rotor ou des réacteurs en vol (m) : les zombies qui l'entendent y vont.
     pub portee_bruit: f32,
+    /// Avion : il décolle et atterrit sur une piste ; `None` : hélicoptère ou drone à voilure tournante.
+    pub voilure_fixe: Option<VoilureFixe>,
+    /// Bombes emportées, plein fait : (bombe, nombre).
+    pub emport: Option<(IdBombe, u16)>,
+}
+
+/// Ce qu'un avion a de plus qu'un hélicoptère : il roule sur une piste et ne tient pas en l'air sur place.
+#[derive(Debug, Clone, PartialEq)]
+pub struct VoilureFixe {
+    /// Vitesse de décollage et d'approche (m/s), sous la vitesse de croisière.
+    pub vitesse_min: f32,
+    /// Longueur de roulage au décollage comme à l'atterrissage (m).
+    pub roulage: f32,
+    /// Taux de virage (rad/s).
+    pub virage: f32,
 }
 
 /// Groupe placé au départ : une position, des membres (le premier commande, D-01).
@@ -304,6 +372,10 @@ pub struct Contenu {
     pub itineraires: Vec<ClasseItineraire>,
     /// Armes, triées par identifiant ; l'indice est un [`IdArme`].
     pub armes: Vec<TypeArme>,
+    /// Bombes, triées par identifiant ; l'indice est un [`IdBombe`].
+    pub bombes: Vec<TypeBombe>,
+    /// Combustibles, triés par identifiant ; l'indice est un [`IdCombustible`].
+    pub combustibles: Vec<TypeCombustible>,
     /// Types d'unités, triés par identifiant ; l'indice est un [`IdUnite`].
     pub unites: Vec<TypeUnite>,
     /// Types d'aéronefs, triés par identifiant ; l'indice est un [`IdAeronef`].
@@ -376,6 +448,30 @@ impl Catalogue {
     /// Arme ; l'indice vient du catalogue lui-même.
     pub fn arme(&self, id: IdArme) -> Option<&TypeArme> {
         self.contenu.armes.get(id.0 as usize)
+    }
+    /// Bombes.
+    pub fn bombes(&self) -> &[TypeBombe] {
+        &self.contenu.bombes
+    }
+    /// Bombe par identifiant.
+    pub fn id_bombe(&self, id: &str) -> Option<IdBombe> {
+        self.contenu.bombes.binary_search_by(|b| b.id.as_str().cmp(id)).ok().map(|i| IdBombe(i as u16))
+    }
+    /// Bombe ; l'indice vient du catalogue lui-même.
+    pub fn bombe(&self, id: IdBombe) -> Option<&TypeBombe> {
+        self.contenu.bombes.get(id.0 as usize)
+    }
+    /// Combustibles.
+    pub fn combustibles(&self) -> &[TypeCombustible] {
+        &self.contenu.combustibles
+    }
+    /// Combustible d'une classe de végétation (1 à 10), s'il y en a un.
+    pub fn combustible_de(&self, vegetation: u8) -> Option<IdCombustible> {
+        self.contenu.combustibles.iter().position(|c| c.vegetation == vegetation).map(|i| IdCombustible(i as u8))
+    }
+    /// Combustible ; l'indice vient du catalogue lui-même.
+    pub fn combustible(&self, id: IdCombustible) -> Option<&TypeCombustible> {
+        self.contenu.combustibles.get(id.0 as usize)
     }
     /// Types d'unités.
     pub fn unites(&self) -> &[TypeUnite] {
@@ -452,6 +548,7 @@ fn encode(c: &Contenu) -> Vec<u8> {
         w.u32(z.duree_attirance);
         w.f32(z.rayon_contact);
         w.u32(z.delai_zombification);
+        w.u32(z.duree_brulure);
     }
     w.varint(c.itineraires.len() as u64);
     for i in &c.itineraires {
@@ -482,6 +579,23 @@ fn encode(c: &Contenu) -> Vec<u8> {
         w.f32(a.touche_plancher);
         w.f32(a.facteur_mouvement);
         w.f32(a.portee_bruit);
+    }
+    w.varint(c.bombes.len() as u64);
+    for b in &c.bombes {
+        w.string(&b.id);
+        w.string(&b.munition);
+        for v in [b.portee_largage, b.vitesse, b.precision, b.rayon_letal, b.rayon_souffle, b.rayon_feu, b.portee_bruit]
+        {
+            w.f32(v);
+        }
+    }
+    w.varint(c.combustibles.len() as u64);
+    for x in &c.combustibles {
+        w.string(&x.id);
+        w.u8(x.vegetation);
+        for v in [x.vitesse, x.duree, x.facteur_vent, x.humidite_extinction] {
+            w.f32(v);
+        }
     }
     w.varint(c.unites.len() as u64);
     for u in &c.unites {
@@ -519,6 +633,23 @@ fn encode(c: &Contenu) -> Vec<u8> {
         w.string(&a.carburant);
         for v in [a.reservoir, a.consommation, a.debit_plein, a.portee_bruit] {
             w.f32(v);
+        }
+        match &a.voilure_fixe {
+            None => w.u8(0),
+            Some(f) => {
+                w.u8(1);
+                for v in [f.vitesse_min, f.roulage, f.virage] {
+                    w.f32(v);
+                }
+            }
+        }
+        match a.emport {
+            None => w.u8(0),
+            Some((b, n)) => {
+                w.u8(1);
+                w.u16(b.0);
+                w.u16(n);
+            }
         }
     }
     w.varint(c.scenarios.len() as u64);
@@ -626,6 +757,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             duree_attirance: r.u32()?,
             rayon_contact: fini(&mut r)?,
             delai_zombification: r.u32()?,
+            duree_brulure: r.u32()?,
         });
     }
     let n = r.count()?;
@@ -694,6 +826,59 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             facteur_mouvement,
             portee_bruit,
         });
+    }
+    let n = r.count()?;
+    if n > u16::MAX as usize {
+        return Err(Invalid);
+    }
+    for _ in 0..n {
+        let id = identifiant(&mut r, c.bombes.last().map(|b| b.id.as_str()))?;
+        let munition = r.string()?;
+        let (portee_largage, vitesse, precision) = (fini(&mut r)?, fini(&mut r)?, fini(&mut r)?);
+        let (rayon_letal, rayon_souffle, rayon_feu, portee_bruit) =
+            (fini(&mut r)?, fini(&mut r)?, fini(&mut r)?, fini(&mut r)?);
+        let valide = !munition.is_empty()
+            && portee_largage > 0.0
+            && vitesse > 0.0
+            && precision >= 0.0
+            && rayon_letal >= 0.0
+            && rayon_souffle >= rayon_letal
+            && rayon_feu >= 0.0
+            && portee_bruit >= 0.0;
+        if !valide {
+            return Err(Invalid);
+        }
+        c.bombes.push(TypeBombe {
+            id,
+            munition,
+            portee_largage,
+            vitesse,
+            precision,
+            rayon_letal,
+            rayon_souffle,
+            rayon_feu,
+            portee_bruit,
+        });
+    }
+    let n = r.count()?;
+    if n > crate::tile::codes::VEGETATION.len() {
+        return Err(Invalid);
+    }
+    for _ in 0..n {
+        let id = identifiant(&mut r, c.combustibles.last().map(|x| x.id.as_str()))?;
+        let vegetation = r.u8()?;
+        let (vitesse, duree, facteur_vent, humidite_extinction) =
+            (fini(&mut r)?, fini(&mut r)?, fini(&mut r)?, fini(&mut r)?);
+        let valide = (1..crate::tile::codes::VEGETATION.len() as u8).contains(&vegetation)
+            && !c.combustibles.iter().any(|x| x.vegetation == vegetation)
+            && vitesse > 0.0
+            && duree > 0.0
+            && facteur_vent >= 0.0
+            && (0.0..=100.0).contains(&humidite_extinction);
+        if !valide {
+            return Err(Invalid);
+        }
+        c.combustibles.push(TypeCombustible { id, vegetation, vitesse, duree, facteur_vent, humidite_extinction });
     }
     let n = r.count()?;
     if n > u16::MAX as usize {
@@ -773,6 +958,28 @@ fn decode(b: &[u8]) -> Result<Contenu> {
         if !valide {
             return Err(Invalid);
         }
+        let voilure_fixe = match r.u8()? {
+            0 => None,
+            1 => {
+                let (vitesse_min, roulage, virage) = (fini(&mut r)?, fini(&mut r)?, fini(&mut r)?);
+                if !(vitesse_min > 0.0 && vitesse_min <= vitesse && roulage > 0.0 && virage > 0.0) {
+                    return Err(Invalid);
+                }
+                Some(VoilureFixe { vitesse_min, roulage, virage })
+            }
+            _ => return Err(Invalid),
+        };
+        let emport = match r.u8()? {
+            0 => None,
+            1 => {
+                let (b, n) = (IdBombe(r.u16()?), r.u16()?);
+                if b.0 as usize >= c.bombes.len() || n == 0 {
+                    return Err(Invalid);
+                }
+                Some((b, n))
+            }
+            _ => return Err(Invalid),
+        };
         c.aeronefs.push(TypeAeronef {
             id,
             vitesse,
@@ -784,6 +991,8 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             consommation,
             debit_plein,
             portee_bruit,
+            voilure_fixe,
+            emport,
         });
     }
     for _ in 0..r.count()? {
