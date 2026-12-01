@@ -27,7 +27,7 @@ Code partagé de la beta 1 de **La Bataille de France** : le serveur ([beta1-ser
 
 ## Catalogue
 
-Le serveur compile les fichiers TOML des mods ([beta1-server](https://github.com/labatailledefrance/beta1-server), E-02) en types indexés par entiers, définis ici pour que le client lise les mêmes : zombies, classes d'itinéraire, armes, unités (et motorisation des véhicules : places, carburant, réservoir, consommation au mètre, débit du plein, bruit du moteur, écart en formation), aéronefs (vitesse, hauteur de croisière, places, carburant et consommation, bruit du rotor), scénarios (tiles actives et sans zombie, groupes, aéronefs posés, dépôts et leurs stocks), textes Fluent. Hors du fingerprint : le format a sa propre version (`catalogue::FORMAT`) ; un catalogue différent ne refuse pas la connexion, il est simplement celui du serveur.
+Le serveur compile les fichiers TOML des mods ([beta1-server](https://github.com/labatailledefrance/beta1-server), E-02) en types indexés par entiers, définis ici pour que le client lise les mêmes : zombies, classes d'itinéraire, armes, unités (et motorisation des véhicules : places, carburant, réservoir, consommation au mètre, débit du plein, bruit du moteur, écart en formation, gabarit au sol), aéronefs (vitesse, hauteur de croisière, places, carburant et consommation, bruit du rotor), scénarios (tiles actives et sans zombie, groupes, aéronefs posés, dépôts et leurs stocks), textes Fluent. Hors du fingerprint : le format a sa propre version (`catalogue::FORMAT`) ; un catalogue différent ne refuse pas la connexion, il est simplement celui du serveur.
 
 ## Format des tiles
 

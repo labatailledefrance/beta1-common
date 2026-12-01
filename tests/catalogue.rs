@@ -116,6 +116,8 @@ fn contenu() -> Contenu {
                     debit_plein: 1.0,
                     portee_bruit: 800.0,
                     ecart: 10.0,
+                    longueur: 7.6,
+                    largeur: 3.0,
                 }),
             },
         ],
@@ -173,11 +175,13 @@ fn hash_change_avec_le_contenu() {
 
 #[test]
 fn refus() {
-    let cas: [fn(&mut Contenu); 31] = [
+    let cas: [fn(&mut Contenu); 33] = [
         |c| c.unites[2].vehicule.as_mut().unwrap().carburant.clear(),
         |c| c.unites[2].vehicule.as_mut().unwrap().reservoir = 0.0,
         |c| c.unites[2].vehicule.as_mut().unwrap().consommation = f32::NAN,
         |c| c.unites[2].vehicule.as_mut().unwrap().ecart = 0.0,
+        |c| c.unites[2].vehicule.as_mut().unwrap().largeur = 0.0,
+        |c| c.unites[2].vehicule.as_mut().unwrap().largeur = 8.0,
         |c| c.aeronefs[0].vitesse = 0.0,
         |c| c.aeronefs[0].carburant.clear(),
         |c| c.aeronefs[0].reservoir = f32::INFINITY,
