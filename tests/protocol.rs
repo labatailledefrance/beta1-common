@@ -462,14 +462,29 @@ fn ordres() {
 
 #[test]
 fn unites_et_tirs() {
-    use beta1_common::protocol::{MAX_UNITES_VUES, TirVue, U_EN_MARCHE, U_MORDUE, U_TIRE, UniteVue};
-    let u = |numero, but| UniteVue { numero, genre: 2, pos: BREST, cap: 200, drapeaux: U_EN_MARCHE | U_TIRE, but };
+    use beta1_common::protocol::{EtatVehicule, MAX_UNITES_VUES, TirVue, U_EN_MARCHE, U_MORDUE, U_TIRE, UniteVue};
+    let u = |numero, but| UniteVue {
+        numero,
+        genre: 2,
+        pos: BREST,
+        cap: 200,
+        drapeaux: U_EN_MARCHE | U_TIRE,
+        but,
+        vehicule: None,
+    };
+    let vbci = EtatVehicule { carburant: 180, passagers: 9 };
     let tir = TirVue::new(BREST, BREST.offset([123.45, -67.8]), true).unwrap();
     assert!((tir.vers().distance(BREST.offset([123.45, -67.8]))) < 0.08);
     assert!(TirVue::new(BREST, BREST.offset([3300.0, 0.0]), false).is_none());
     let m = ServerMessage::Unites {
         tick: 77,
-        unites: vec![u(0, None), u(5, Some(BREST.offset([10.0, 10.0]))), UniteVue { drapeaux: U_MORDUE, ..u(6, None) }],
+        unites: vec![
+            u(0, None),
+            u(5, Some(BREST.offset([10.0, 10.0]))),
+            UniteVue { drapeaux: U_MORDUE, ..u(6, None) },
+            UniteVue { vehicule: Some(vbci), ..u(7, None) },
+            UniteVue { vehicule: Some(vbci), ..u(8, Some(BREST)) },
+        ],
         aeronefs: vec![],
         tirs: vec![tir, TirVue { abat: false, ..tir }],
     };
@@ -481,7 +496,7 @@ fn unites_et_tirs() {
     // Drapeau inconnu, numéros non croissants (écart au-delà de u32), trop d'unités : refusés.
     let mut x = ServerMessage::Unites { tick: 1, unites: vec![u(3, None)], aeronefs: vec![], tirs: vec![] }.encode();
     let k = 1 + 8 + 1 + 1 + 2 + 12 + 1;
-    x[k] |= 0x40;
+    x[k] |= 0x20;
     assert!(ServerMessage::decode(&x).is_err());
     let trop = ServerMessage::Unites {
         tick: 1,

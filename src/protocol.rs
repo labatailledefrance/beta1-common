@@ -128,6 +128,15 @@ pub struct AeronefVue {
     pub but: Option<Pos>,
 }
 
+/// État d'un véhicule terrestre vu par le client.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EtatVehicule {
+    /// Remplissage du réservoir, en 1/255.
+    pub carburant: u8,
+    /// Passagers à bord.
+    pub passagers: u8,
+}
+
 /// Une unité vue par le client.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct UniteVue {
@@ -143,6 +152,8 @@ pub struct UniteVue {
     pub drapeaux: u8,
     /// But de son ordre, si elle en a un.
     pub but: Option<Pos>,
+    /// Carburant et passagers, si c'est un véhicule.
+    pub vehicule: Option<EtatVehicule>,
 }
 
 /// Un tir vu par le client : du tireur au point visé, au 1/10 m.
@@ -186,12 +197,13 @@ pub enum Consigne {
         /// Point à rejoindre.
         but: Pos,
     },
-    /// Monter à bord d'un aéronef posé (son numéro) ; les aéronefs l'ignorent.
+    /// Monter à bord d'un aéronef posé ou d'un véhicule terrestre (son numéro) ;
+    /// les aéronefs et les véhicules l'ignorent.
     Embarquer {
-        /// Numéro de l'aéronef.
+        /// Numéro de l'aéronef ou du véhicule.
         vehicule: u32,
     },
-    /// Un aéronef posé fait descendre tous ses passagers autour de lui.
+    /// Un aéronef posé, ou un véhicule, fait descendre tous ses passagers autour de lui.
     Debarquer,
 }
 
@@ -765,9 +777,15 @@ impl ServerMessage {
                     w.u16(u.genre);
                     w.pos(u.pos);
                     w.u8(u.cap);
-                    w.u8(u.drapeaux | if u.but.is_some() { 0x80 } else { 0 });
+                    let but = if u.but.is_some() { 0x80 } else { 0 };
+                    let vehicule = if u.vehicule.is_some() { 0x40 } else { 0 };
+                    w.u8(u.drapeaux | but | vehicule);
                     if let Some(b) = u.but {
                         w.pos(b);
+                    }
+                    if let Some(v) = u.vehicule {
+                        w.u8(v.carburant);
+                        w.u8(v.passagers);
                     }
                 }
                 w.varint(aeronefs.len() as u64);
@@ -932,11 +950,16 @@ impl ServerMessage {
                     let pos = r.pos()?;
                     let cap = r.u8()?;
                     let d = r.u8()?;
-                    if d & 0x7F & !U_TOUS != 0 {
+                    if d & 0x3F & !U_TOUS != 0 {
                         return Err(Invalid);
                     }
                     let but = if d & 0x80 != 0 { Some(r.pos()?) } else { None };
-                    unites.push(UniteVue { numero, genre, pos, cap, drapeaux: d & 0x7F, but });
+                    let vehicule = if d & 0x40 != 0 {
+                        Some(EtatVehicule { carburant: r.u8()?, passagers: r.u8()? })
+                    } else {
+                        None
+                    };
+                    unites.push(UniteVue { numero, genre, pos, cap, drapeaux: d & 0x3F, but, vehicule });
                 }
                 let n = r.count()?;
                 if n > MAX_AERONEFS_VUS {

@@ -9,7 +9,9 @@
 //! son thème ; ils ne se déploient pas au même rythme.
 //!
 //! Pour l'instant : les **styles régionaux** des bâtiments, par département
-//! (teintes des murs et des toits selon le matériau de la BD TOPO, façades). Hors du
+//! (teintes des murs et des toits selon le matériau de la BD TOPO, façades), et
+//! le **modèle 3D** de chaque type d'unité ou d'aéronef (`modeles/vehicules.p24v`
+//! de beta1-assets). Hors du
 //! fingerprint du protocole : format propre ([`FORMAT`]). Décodage strict,
 //! une seule écriture possible, fuzzé.
 
@@ -17,7 +19,7 @@ use crate::catalogue::identifiant_valide;
 use crate::codec::{Invalid, Reader, Result, Writer};
 
 /// Version de l'encodage binaire de l'affichage.
-pub const FORMAT: u8 = 2;
+pub const FORMAT: u8 = 3;
 const MAGIC: &[u8; 4] = b"AFFI";
 
 /// Matériaux des murs, dans l'ordre des codes (premier chiffre du code des
@@ -100,11 +102,33 @@ pub struct Style {
     pub facade: Facade,
 }
 
+/// Genre d'objet du catalogue qui a un modèle 3D.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum GenreModele {
+    /// Type d'unité (véhicule terrestre).
+    Unite = 0,
+    /// Type d'aéronef.
+    Aeronef = 1,
+}
+
+/// Modèle 3D d'un type du catalogue.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Modele {
+    /// Genre de l'objet.
+    pub genre: GenreModele,
+    /// Identifiant de l'objet dans le catalogue.
+    pub id: String,
+    /// Nom du modèle dans `modeles/vehicules.p24v` (identifiant du manifeste de beta1-assets, sans l'auteur).
+    pub modele: String,
+}
+
 /// Contenu de l'affichage, avant son hash.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Contenu {
     /// Styles, triés par identifiant ; `defaut` obligatoire.
     pub styles: Vec<Style>,
+    /// Modèles, triés par (genre, identifiant), sans doublon.
+    pub modeles: Vec<Modele>,
 }
 
 /// Affichage compilé, en lecture seule ; son hash est celui de son encodage.
@@ -146,6 +170,11 @@ impl Affichage {
     pub fn hash(&self) -> [u8; 32] {
         self.hash
     }
+    /// Modèle 3D d'un type du catalogue, s'il en a un.
+    pub fn modele(&self, genre: GenreModele, id: &str) -> Option<&str> {
+        let m = &self.contenu.modeles;
+        m.binary_search_by(|x| (x.genre, x.id.as_str()).cmp(&(genre, id))).ok().map(|k| m[k].modele.as_str())
+    }
     /// Style d'un département : celui qui le cite, sinon `defaut`.
     pub fn style(&self, departement: &str) -> &Style {
         let s = &self.contenu.styles;
@@ -184,6 +213,12 @@ fn encode(c: &Contenu) -> Vec<u8> {
         ] {
             w.u8(v);
         }
+    }
+    w.varint(c.modeles.len() as u64);
+    for m in &c.modeles {
+        w.u8(m.genre as u8);
+        w.string(&m.id);
+        w.string(&m.modele);
     }
     w.buf
 }
@@ -251,6 +286,19 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             facade,
         });
     }
+    for _ in 0..r.count()? {
+        let genre = match r.u8()? {
+            0 => GenreModele::Unite,
+            1 => GenreModele::Aeronef,
+            _ => return Err(Invalid),
+        };
+        let (id, modele) = (r.string()?, r.string()?);
+        let apres = c.modeles.last().is_none_or(|p| (p.genre, p.id.as_str()) < (genre, id.as_str()));
+        if !identifiant_valide(&id) || !identifiant_valide(&modele) || !apres {
+            return Err(Invalid);
+        }
+        c.modeles.push(Modele { genre, id, modele });
+    }
     r.finish()?;
     // Un département dans un seul style.
     tous.sort();
@@ -276,7 +324,15 @@ mod tests {
 
     #[test]
     fn aller_retour_et_recherche() {
-        let c = Contenu { styles: vec![style("bretagne", &["D022", "D029"], 9), style(DEFAUT, &[], 1)] };
+        let m = |genre, id: &str, modele: &str| Modele { genre, id: id.into(), modele: modele.into() };
+        let c = Contenu {
+            styles: vec![style("bretagne", &["D022", "D029"], 9), style(DEFAUT, &[], 1)],
+            modeles: vec![
+                m(GenreModele::Unite, "leclerc", "leclerc-xlr"),
+                m(GenreModele::Unite, "vbci", "vbci"),
+                m(GenreModele::Aeronef, "nh90-caiman-tth", "nh90-caiman"),
+            ],
+        };
         let a = Affichage::new(c.clone()).unwrap_or_else(|_| panic!());
         assert_eq!(a.contenu(), &c);
         assert_eq!(Affichage::decode(a.octets()), Ok(a.clone()));
@@ -284,6 +340,17 @@ mod tests {
         assert_eq!(a.style("D075").id, DEFAUT);
         assert_ne!(a.hash(), [0; 32]);
         assert!(departement_valide("D02A") && departement_valide("D974") && !departement_valide("29"));
+        assert_eq!(a.modele(GenreModele::Unite, "leclerc"), Some("leclerc-xlr"));
+        assert_eq!(a.modele(GenreModele::Aeronef, "nh90-caiman-tth"), Some("nh90-caiman"));
+        assert_eq!(a.modele(GenreModele::Unite, "nh90-caiman-tth"), None);
+        // Modèles non triés, en double, ou nom invalide.
+        for modeles in [
+            vec![m(GenreModele::Aeronef, "a", "a"), m(GenreModele::Unite, "b", "b")],
+            vec![m(GenreModele::Unite, "a", "a"), m(GenreModele::Unite, "a", "b")],
+            vec![m(GenreModele::Unite, "a", "")],
+        ] {
+            assert_eq!(Affichage::new(Contenu { styles: vec![style(DEFAUT, &[], 1)], modeles }), Err(Invalid));
+        }
     }
 
     #[test]
@@ -295,7 +362,7 @@ mod tests {
             vec![style(DEFAUT, &[], 1), style("bretagne", &["D029"], 9)],
             vec![style(DEFAUT, &["D029"], 1)],
         ] {
-            assert_eq!(Affichage::new(Contenu { styles: c }), Err(Invalid));
+            assert_eq!(Affichage::new(Contenu { styles: c, modeles: Vec::new() }), Err(Invalid));
         }
         // Façade hors bornes ; trop de volets.
         for f in [
@@ -305,14 +372,15 @@ mod tests {
         ] {
             let mut s = style(DEFAUT, &[], 1);
             s.facade = f;
-            assert_eq!(Affichage::new(Contenu { styles: vec![s] }), Err(Invalid));
+            assert_eq!(Affichage::new(Contenu { styles: vec![s], modeles: Vec::new() }), Err(Invalid));
         }
         // Liste de teintes vide.
         let mut s = style(DEFAUT, &[], 1);
         s.murs[3].clear();
-        assert_eq!(Affichage::new(Contenu { styles: vec![s] }), Err(Invalid));
+        assert_eq!(Affichage::new(Contenu { styles: vec![s], modeles: Vec::new() }), Err(Invalid));
         // Octet de trop.
-        let a = Affichage::new(Contenu { styles: vec![style(DEFAUT, &[], 1)] }).unwrap_or_else(|_| panic!());
+        let a = Affichage::new(Contenu { styles: vec![style(DEFAUT, &[], 1)], modeles: Vec::new() })
+            .unwrap_or_else(|_| panic!());
         let mut b = a.octets().to_vec();
         b.push(0);
         assert_eq!(Affichage::decode(&b), Err(Invalid));

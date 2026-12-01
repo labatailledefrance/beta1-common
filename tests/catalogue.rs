@@ -2,7 +2,7 @@
 
 use beta1_common::catalogue::{
     AeronefInitial, Catalogue, ClasseItineraire, Contenu, DepotInitial, GroupeInitial, IdAeronef, IdArme, IdItineraire,
-    IdUnite, IdZombie, Scenario, Textes, TypeAeronef, TypeArme, TypeUnite, TypeZombie,
+    IdUnite, IdZombie, Motorisation, Scenario, Textes, TypeAeronef, TypeArme, TypeUnite, TypeZombie,
 };
 use beta1_common::geo::{Pos, TileId};
 
@@ -90,6 +90,7 @@ fn contenu() -> Contenu {
                 vitesse_course: 3.5,
                 arme: Some(IdArme(0)),
                 dotation: 300,
+                vehicule: None,
             },
             TypeUnite {
                 id: "fusilier".into(),
@@ -98,6 +99,24 @@ fn contenu() -> Contenu {
                 vitesse_course: 3.5,
                 arme: None,
                 dotation: 0,
+                vehicule: None,
+            },
+            TypeUnite {
+                id: "vbci".into(),
+                itineraire: IdItineraire(0),
+                vitesse_marche: 8.0,
+                vitesse_course: 25.0,
+                arme: None,
+                dotation: 0,
+                vehicule: Some(Motorisation {
+                    places: 9,
+                    carburant: "F-34".into(),
+                    reservoir: 500.0,
+                    consommation: 0.005,
+                    debit_plein: 1.0,
+                    portee_bruit: 800.0,
+                    ecart: 10.0,
+                }),
             },
         ],
         aeronefs: vec![TypeAeronef {
@@ -137,6 +156,8 @@ fn aller_retour() {
     assert_eq!(d.id_aeronef("nh90-caiman-tth"), Some(IdAeronef(0)));
     assert_eq!(d.aeronef(IdAeronef(0)).map(|a| a.places), Some(20));
     assert!(d.aeronef(IdAeronef(1)).is_none());
+    assert_eq!(d.unite(IdUnite(2)).and_then(|u| u.vehicule.as_ref()).map(|v| v.places), Some(9));
+    assert!(d.unite(IdUnite(1)).is_some_and(|u| u.vehicule.is_none()));
     let s = d.scenario("officiel").unwrap();
     assert_eq!(s.aeronefs.len(), 1);
     assert_eq!(s.depots[0].stocks[0].0, "F-34");
@@ -152,7 +173,11 @@ fn hash_change_avec_le_contenu() {
 
 #[test]
 fn refus() {
-    let cas: [fn(&mut Contenu); 27] = [
+    let cas: [fn(&mut Contenu); 31] = [
+        |c| c.unites[2].vehicule.as_mut().unwrap().carburant.clear(),
+        |c| c.unites[2].vehicule.as_mut().unwrap().reservoir = 0.0,
+        |c| c.unites[2].vehicule.as_mut().unwrap().consommation = f32::NAN,
+        |c| c.unites[2].vehicule.as_mut().unwrap().ecart = 0.0,
         |c| c.aeronefs[0].vitesse = 0.0,
         |c| c.aeronefs[0].carburant.clear(),
         |c| c.aeronefs[0].reservoir = f32::INFINITY,
@@ -168,7 +193,7 @@ fn refus() {
         |c| c.unites.swap(0, 1),
         |c| c.unites[0].itineraire = IdItineraire(1),
         |c| c.unites[0].vitesse_course = 1.0,
-        |c| c.scenarios[0].groupes[0].membres = vec![IdUnite(2)],
+        |c| c.scenarios[0].groupes[0].membres = vec![IdUnite(3)],
         |c| c.scenarios[0].groupes[0].membres.clear(),
         |c| c.scenarios[0].groupes[0].rayon_degage = -1.0,
         |c| c.zombies.swap(0, 1),
