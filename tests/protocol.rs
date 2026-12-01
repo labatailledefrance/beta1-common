@@ -55,7 +55,7 @@ fn aller_retour_des_messages() {
     for s in [
         welcome(42),
         ServerMessage::Rejected { reason: RejectReason::Version },
-        ServerMessage::State { tick: u64::MAX },
+        ServerMessage::State { tick: u64::MAX, joueurs: 1000 },
         ServerMessage::Meteo { tick: 3, meteo: MeteoLocale::CALME },
         ServerMessage::Meteo {
             tick: 4,
@@ -438,6 +438,8 @@ fn ordres() {
         ClientMessage::Ordre { unites: vec![1, 2], consigne: Consigne::Embarquer { vehicule: 9 } },
         ClientMessage::Ordre { unites: vec![1], consigne: Consigne::Embarquer { vehicule: u32::MAX } },
         ClientMessage::Ordre { unites: vec![9], consigne: Consigne::Debarquer },
+        ClientMessage::Ordre { unites: vec![8, 9], consigne: Consigne::Patrouiller(huit()) },
+        ClientMessage::Ordre { unites: vec![8], consigne: Consigne::Patrouiller(cercle()) },
     ] {
         let b = c.encode();
         assert!(b.len() <= beta1_common::protocol::MAX_CLIENT_MESSAGE);
@@ -471,6 +473,7 @@ fn unites_et_tirs() {
         drapeaux: U_EN_MARCHE | U_TIRE,
         but,
         vehicule: None,
+        munitions: None,
     };
     let vbci = EtatVehicule { carburant: 180, passagers: 9 };
     let tir = TirVue::new(BREST, BREST.offset([123.45, -67.8]), true).unwrap();
@@ -484,6 +487,8 @@ fn unites_et_tirs() {
             UniteVue { drapeaux: U_MORDUE, ..u(6, None) },
             UniteVue { vehicule: Some(vbci), ..u(7, None) },
             UniteVue { vehicule: Some(vbci), ..u(8, Some(BREST)) },
+            UniteVue { munitions: Some(87), ..u(9, None) },
+            UniteVue { munitions: Some(0), vehicule: Some(vbci), ..u(10, Some(BREST)) },
         ],
         aeronefs: vec![],
         tirs: vec![tir, TirVue { abat: false, ..tir }],
@@ -496,7 +501,7 @@ fn unites_et_tirs() {
     // Drapeau inconnu, numéros non croissants (écart au-delà de u32), trop d'unités : refusés.
     let mut x = ServerMessage::Unites { tick: 1, unites: vec![u(3, None)], aeronefs: vec![], tirs: vec![] }.encode();
     let k = 1 + 8 + 1 + 1 + 2 + 12 + 1;
-    x[k] |= 0x20;
+    x[k] |= 0x10;
     assert!(ServerMessage::decode(&x).is_err());
     let trop = ServerMessage::Unites {
         tick: 1,
@@ -520,6 +525,7 @@ fn aeronefs_vus() {
         carburant: 200,
         passagers: 8,
         but,
+        patrouille: None,
     };
     let m = ServerMessage::Unites {
         tick: 9,
@@ -528,6 +534,8 @@ fn aeronefs_vus() {
             a(8, PhaseVol::Pose, None),
             a(9, PhaseVol::Croisiere, Some(BREST.offset([400.0, 0.0]))),
             a(40, PhaseVol::Panne, None),
+            AeronefVue { patrouille: Some(huit()), ..a(41, PhaseVol::Croisiere, None) },
+            AeronefVue { patrouille: Some(cercle()), ..a(42, PhaseVol::Montee, Some(BREST)) },
         ],
         tirs: vec![],
     };
@@ -587,4 +595,57 @@ fn regression_fuzzing_numero_d_aeronef_au_bout_de_u64() {
     // déborder le numéro suivant au lieu d'être refusé.
     let b = [7, 0, 2, 255, 239, 1, 0, 1, 1, 0, 1, 255, 255, 255, 255, 255, 255, 255, 255, 255, 1, 0];
     assert!(ServerMessage::decode(&b).is_err());
+}
+
+fn huit() -> beta1_common::protocol::Patrouille {
+    use beta1_common::protocol::{Forme, Patrouille};
+    Patrouille { centre: BREST, rayon: 1500, axe: 32, forme: Forme::Huit }
+}
+
+fn cercle() -> beta1_common::protocol::Patrouille {
+    use beta1_common::protocol::{Forme, Patrouille};
+    Patrouille { centre: BREST.offset([300.0, -200.0]), rayon: 200, axe: 0, forme: Forme::Cercle }
+}
+
+#[test]
+fn patrouille_stricte() {
+    use beta1_common::protocol::{Consigne, Forme, Patrouille};
+    let ordre = |p: Patrouille| ClientMessage::Ordre { unites: vec![8], consigne: Consigne::Patrouiller(p) }.encode();
+    let refuse = |b: Vec<u8>| assert!(ClientMessage::decode(&b).is_err(), "{b:?}");
+    // Rayon hors des bornes, forme inconnue, cercle avec un axe : refusés.
+    refuse(ordre(Patrouille { rayon: 199, ..cercle() }));
+    refuse(ordre(Patrouille { rayon: 20_001, ..huit() }));
+    let mut b = ordre(huit());
+    *b.last_mut().unwrap() = 2;
+    refuse(b);
+    refuse(ordre(Patrouille { axe: 1, forme: Forme::Cercle, ..huit() }));
+    let b = ordre(huit());
+    for n in 0..b.len() {
+        refuse(b[..n].to_vec());
+    }
+}
+
+#[test]
+fn geometrie_des_circuits() {
+    let h = huit();
+    // Le huit part du croisement, y repasse à mi-parcours, et ses boucles sont de part et d'autre.
+    assert!(h.point(0.0).distance(BREST) < 0.01);
+    assert!(h.point(0.5).distance(BREST) < 0.01);
+    let r = f32::from(h.rayon);
+    assert!((h.point(0.25).distance(BREST) - 2.0 * r).abs() < 0.5);
+    assert!((h.point(0.75).distance(BREST) - 2.0 * r).abs() < 0.5);
+    assert!(h.point(0.25).distance(h.point(0.75)) > 3.9 * r);
+    // Vitesse constante : des pas égaux du paramètre font des pas égaux sur le terrain.
+    let n = 400;
+    for c in [h, cercle()] {
+        let pas = c.longueur() / n as f32;
+        for k in 0..n {
+            let d = c.point(k as f32 / n as f32).distance(c.point((k + 1) as f32 / n as f32));
+            assert!((d - pas).abs() < 0.02 * pas, "{c:?} au pas {k} : {d} au lieu de {pas}");
+        }
+        // Le circuit se referme.
+        assert!(c.point(1.0).distance(c.point(0.0)) < 0.01);
+    }
+    let c = cercle();
+    assert!((c.point(0.3).distance(c.centre) - 200.0).abs() < 0.05);
 }
