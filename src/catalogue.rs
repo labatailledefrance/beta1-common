@@ -18,7 +18,7 @@ use crate::codec::{Invalid, Reader, Result, Writer};
 use crate::geo::{Pos, TileId, ZONES};
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 8;
+pub const FORMAT: u8 = 9;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Identifiant d'objet ou de mod : minuscules ASCII, chiffres, tirets, commence par une lettre.
@@ -185,6 +185,10 @@ pub struct Motorisation {
     pub portee_bruit: f32,
     /// Écart entre deux véhicules d'une formation, ou au déploiement (m).
     pub ecart: f32,
+    /// Gabarit au sol : longueur hors tout (m), canon compris.
+    pub longueur: f32,
+    /// Gabarit au sol : largeur hors tout (m), au plus la longueur.
+    pub largeur: f32,
 }
 
 /// Indice d'un type d'aéronef dans le catalogue.
@@ -499,7 +503,7 @@ fn encode(c: &Contenu) -> Vec<u8> {
                 w.u8(1);
                 w.u16(v.places);
                 w.string(&v.carburant);
-                for x in [v.reservoir, v.consommation, v.debit_plein, v.portee_bruit, v.ecart] {
+                for x in [v.reservoir, v.consommation, v.debit_plein, v.portee_bruit, v.ecart, v.longueur, v.largeur] {
                     w.f32(x);
                 }
             }
@@ -719,16 +723,29 @@ fn decode(b: &[u8]) -> Result<Contenu> {
                 let carburant = r.string()?;
                 let (reservoir, consommation, debit_plein) = (fini(&mut r)?, fini(&mut r)?, fini(&mut r)?);
                 let (portee_bruit, ecart) = (fini(&mut r)?, fini(&mut r)?);
+                let (longueur, largeur) = (fini(&mut r)?, fini(&mut r)?);
                 let valide = !carburant.is_empty()
                     && reservoir > 0.0
                     && consommation >= 0.0
                     && debit_plein > 0.0
                     && portee_bruit >= 0.0
-                    && ecart > 0.0;
+                    && ecart > 0.0
+                    && largeur > 0.0
+                    && largeur <= longueur;
                 if !valide {
                     return Err(Invalid);
                 }
-                Some(Motorisation { places, carburant, reservoir, consommation, debit_plein, portee_bruit, ecart })
+                Some(Motorisation {
+                    places,
+                    carburant,
+                    reservoir,
+                    consommation,
+                    debit_plein,
+                    portee_bruit,
+                    ecart,
+                    longueur,
+                    largeur,
+                })
             }
             _ => return Err(Invalid),
         };
