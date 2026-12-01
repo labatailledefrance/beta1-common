@@ -565,3 +565,11 @@ fn visibilite_estimee() {
     assert!(neige.visibilite() < 6_000.0);
     assert_eq!(c.vent_ms(), [1.0, 0.5]);
 }
+
+#[test]
+fn regression_fuzzing_numero_d_aeronef_au_bout_de_u64() {
+    // Trouvé par le fuzzing (2026-12-01) : un écart de numéro qui atteint u64::MAX faisait
+    // déborder le numéro suivant au lieu d'être refusé.
+    let b = [7, 0, 2, 255, 239, 1, 0, 1, 1, 0, 1, 255, 255, 255, 255, 255, 255, 255, 255, 255, 1, 0];
+    assert!(ServerMessage::decode(&b).is_err());
+}

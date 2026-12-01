@@ -926,8 +926,8 @@ impl ServerMessage {
                 let mut suivant = 0u64;
                 for _ in 0..n {
                     let numero = suivant.checked_add(r.varint()?).ok_or(Invalid)?;
-                    suivant = numero + 1;
                     let numero = u32::try_from(numero).map_err(|_| Invalid)?;
+                    suivant = u64::from(numero) + 1;
                     let genre = r.u16()?;
                     let pos = r.pos()?;
                     let cap = r.u8()?;
@@ -946,8 +946,8 @@ impl ServerMessage {
                 let mut suivant = 0u64;
                 for _ in 0..n {
                     let numero = suivant.checked_add(r.varint()?).ok_or(Invalid)?;
-                    suivant = numero + 1;
                     let numero = u32::try_from(numero).map_err(|_| Invalid)?;
+                    suivant = u64::from(numero) + 1;
                     let genre = r.u16()?;
                     let pos = r.pos()?;
                     let hauteur = r.u16()?;
