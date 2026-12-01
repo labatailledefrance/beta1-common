@@ -18,7 +18,7 @@ use crate::codec::{Invalid, Reader, Result, Writer};
 use crate::geo::{Pos, TileId, ZONES};
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 7;
+pub const FORMAT: u8 = 8;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Identifiant d'objet ou de mod : minuscules ASCII, chiffres, tirets, commence par une lettre.
@@ -148,7 +148,7 @@ impl TypeArme {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct IdUnite(pub u16);
 
-/// Type d'unité compilé (UNITS.md) : un soldat, un véhicule, un navire.
+/// Type d'unité compilé (UNITS.md) : un soldat, ou un véhicule terrestre (avec sa [`Motorisation`]).
 #[derive(Debug, Clone, PartialEq)]
 pub struct TypeUnite {
     /// Identifiant.
@@ -163,6 +163,28 @@ pub struct TypeUnite {
     pub arme: Option<IdArme>,
     /// Coups portés au départ (dotation).
     pub dotation: u32,
+    /// Motorisation, pour un véhicule : carburant, passagers.
+    pub vehicule: Option<Motorisation>,
+}
+
+/// Motorisation d'un véhicule terrestre (SYSTEMES, véhicules) : il roule tant
+/// qu'il a du carburant, emporte des passagers et s'entend. Mètres, secondes, litres.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Motorisation {
+    /// Passagers au plus (l'équipage n'en fait pas partie).
+    pub places: u16,
+    /// Carburant (nom exact de RESOURCES.md).
+    pub carburant: String,
+    /// Contenance du réservoir (L).
+    pub reservoir: f32,
+    /// Consommation en roulant (L/m).
+    pub consommation: f32,
+    /// Débit du plein à l'arrêt, depuis un dépôt (L/s).
+    pub debit_plein: f32,
+    /// Portée du bruit du moteur en marche (m) : les zombies qui l'entendent y vont.
+    pub portee_bruit: f32,
+    /// Écart entre deux véhicules d'une formation, ou au déploiement (m).
+    pub ecart: f32,
 }
 
 /// Indice d'un type d'aéronef dans le catalogue.
@@ -471,6 +493,17 @@ fn encode(c: &Contenu) -> Vec<u8> {
             }
         }
         w.u32(u.dotation);
+        match &u.vehicule {
+            None => w.u8(0),
+            Some(v) => {
+                w.u8(1);
+                w.u16(v.places);
+                w.string(&v.carburant);
+                for x in [v.reservoir, v.consommation, v.debit_plein, v.portee_bruit, v.ecart] {
+                    w.f32(x);
+                }
+            }
+        }
     }
     w.varint(c.aeronefs.len() as u64);
     for a in &c.aeronefs {
@@ -679,7 +712,27 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             return Err(Invalid);
         }
         let dotation = r.u32()?;
-        c.unites.push(TypeUnite { id, itineraire, vitesse_marche, vitesse_course, arme, dotation });
+        let vehicule = match r.u8()? {
+            0 => None,
+            1 => {
+                let places = r.u16()?;
+                let carburant = r.string()?;
+                let (reservoir, consommation, debit_plein) = (fini(&mut r)?, fini(&mut r)?, fini(&mut r)?);
+                let (portee_bruit, ecart) = (fini(&mut r)?, fini(&mut r)?);
+                let valide = !carburant.is_empty()
+                    && reservoir > 0.0
+                    && consommation >= 0.0
+                    && debit_plein > 0.0
+                    && portee_bruit >= 0.0
+                    && ecart > 0.0;
+                if !valide {
+                    return Err(Invalid);
+                }
+                Some(Motorisation { places, carburant, reservoir, consommation, debit_plein, portee_bruit, ecart })
+            }
+            _ => return Err(Invalid),
+        };
+        c.unites.push(TypeUnite { id, itineraire, vitesse_marche, vitesse_course, arme, dotation, vehicule });
     }
     let n = r.count()?;
     if n > u16::MAX as usize {
