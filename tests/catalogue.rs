@@ -1,8 +1,9 @@
 //! Catalogue compilé : aller-retour, hash, refus du décodage strict.
 
 use beta1_common::catalogue::{
-    AeronefInitial, Catalogue, ClasseItineraire, Contenu, DepotInitial, GroupeInitial, IdAeronef, IdArme, IdItineraire,
-    IdUnite, IdZombie, Motorisation, Scenario, Textes, TypeAeronef, TypeArme, TypeUnite, TypeZombie,
+    AeronefInitial, Catalogue, ClasseItineraire, Contenu, DepotInitial, GroupeInitial, IdAeronef, IdArme, IdBombe,
+    IdCombustible, IdItineraire, IdUnite, IdZombie, Motorisation, Scenario, Textes, TypeAeronef, TypeArme, TypeBombe,
+    TypeCombustible, TypeUnite, TypeZombie, VoilureFixe,
 };
 use beta1_common::geo::{Pos, TileId};
 
@@ -26,6 +27,7 @@ fn zombie(id: &str) -> TypeZombie {
         duree_attirance: 600,
         rayon_contact: 1.0,
         delai_zombification: 200,
+        duree_brulure: 600,
     }
 }
 
@@ -121,18 +123,65 @@ fn contenu() -> Contenu {
                 }),
             },
         ],
-        aeronefs: vec![TypeAeronef {
-            id: "nh90-caiman-tth".into(),
-            vitesse: 72.0,
-            vitesse_verticale: 7.5,
-            hauteur_croisiere: 150.0,
-            places: 20,
-            carburant: "F-34".into(),
-            reservoir: 2500.0,
-            consommation: 0.2,
-            debit_plein: 3.0,
-            portee_bruit: 2000.0,
+        bombes: vec![TypeBombe {
+            id: "aasm-hammer".into(),
+            munition: "AASM Hammer".into(),
+            portee_largage: 5000.0,
+            vitesse: 250.0,
+            precision: 10.0,
+            rayon_letal: 30.0,
+            rayon_souffle: 80.0,
+            rayon_feu: 0.0,
+            portee_bruit: 8000.0,
         }],
+        combustibles: vec![
+            TypeCombustible {
+                id: "foret-feuillus".into(),
+                vegetation: 1,
+                vitesse: 0.02,
+                duree: 900.0,
+                facteur_vent: 0.2,
+                humidite_extinction: 85.0,
+            },
+            TypeCombustible {
+                id: "lande".into(),
+                vegetation: 6,
+                vitesse: 0.06,
+                duree: 120.0,
+                facteur_vent: 0.25,
+                humidite_extinction: 90.0,
+            },
+        ],
+        aeronefs: vec![
+            TypeAeronef {
+                id: "nh90-caiman-tth".into(),
+                vitesse: 72.0,
+                vitesse_verticale: 7.5,
+                hauteur_croisiere: 150.0,
+                places: 20,
+                carburant: "F-34".into(),
+                reservoir: 2500.0,
+                consommation: 0.2,
+                debit_plein: 3.0,
+                portee_bruit: 2000.0,
+                voilure_fixe: None,
+                emport: None,
+            },
+            TypeAeronef {
+                id: "rafale-c-aasm".into(),
+                vitesse: 250.0,
+                vitesse_verticale: 50.0,
+                hauteur_croisiere: 6000.0,
+                places: 0,
+                carburant: "F-34".into(),
+                reservoir: 5900.0,
+                consommation: 1.5,
+                debit_plein: 20.0,
+                portee_bruit: 10_000.0,
+                voilure_fixe: Some(VoilureFixe { vitesse_min: 75.0, roulage: 600.0, virage: 0.2 }),
+                emport: Some((IdBombe(0), 6)),
+            },
+        ],
         textes: vec![Textes { module: "base".into(), chemin: "locales/fr/base.ftl".into(), source: "a = b\n".into() }],
     }
 }
@@ -157,7 +206,14 @@ fn aller_retour() {
     assert_eq!(d.scenario("officiel").map(|s| s.groupes[0].membres.len()), Some(3));
     assert_eq!(d.id_aeronef("nh90-caiman-tth"), Some(IdAeronef(0)));
     assert_eq!(d.aeronef(IdAeronef(0)).map(|a| a.places), Some(20));
-    assert!(d.aeronef(IdAeronef(1)).is_none());
+    assert!(d.aeronef(IdAeronef(0)).is_some_and(|a| a.voilure_fixe.is_none() && a.emport.is_none()));
+    assert_eq!(d.aeronef(IdAeronef(1)).and_then(|a| a.emport), Some((IdBombe(0), 6)));
+    assert!(d.aeronef(IdAeronef(2)).is_none());
+    assert_eq!(d.id_bombe("aasm-hammer"), Some(IdBombe(0)));
+    assert_eq!(d.bombe(IdBombe(0)).map(|b| b.munition.as_str()), Some("AASM Hammer"));
+    assert_eq!(d.combustible_de(6), Some(IdCombustible(1)));
+    assert!(d.combustible_de(4).is_none());
+    assert_eq!(d.combustible(IdCombustible(0)).map(|c| c.vegetation), Some(1));
     assert_eq!(d.unite(IdUnite(2)).and_then(|u| u.vehicule.as_ref()).map(|v| v.places), Some(9));
     assert!(d.unite(IdUnite(1)).is_some_and(|u| u.vehicule.is_none()));
     let s = d.scenario("officiel").unwrap();
@@ -175,7 +231,20 @@ fn hash_change_avec_le_contenu() {
 
 #[test]
 fn refus() {
-    let cas: [fn(&mut Contenu); 33] = [
+    let cas: [fn(&mut Contenu); 46] = [
+        |c| c.bombes[0].munition.clear(),
+        |c| c.bombes[0].portee_largage = 0.0,
+        |c| c.bombes[0].rayon_souffle = 10.0,
+        |c| c.bombes[0].rayon_feu = -1.0,
+        |c| c.bombes[0].vitesse = f32::NAN,
+        |c| c.combustibles[1].vegetation = 1,
+        |c| c.combustibles[1].vegetation = 0,
+        |c| c.combustibles[1].vegetation = 11,
+        |c| c.combustibles[0].duree = 0.0,
+        |c| c.combustibles[0].humidite_extinction = 101.0,
+        |c| c.combustibles.swap(0, 1),
+        |c| c.aeronefs[1].emport = Some((IdBombe(1), 6)),
+        |c| c.aeronefs[1].voilure_fixe.as_mut().unwrap().vitesse_min = 300.0,
         |c| c.unites[2].vehicule.as_mut().unwrap().carburant.clear(),
         |c| c.unites[2].vehicule.as_mut().unwrap().reservoir = 0.0,
         |c| c.unites[2].vehicule.as_mut().unwrap().consommation = f32::NAN,
@@ -186,7 +255,7 @@ fn refus() {
         |c| c.aeronefs[0].carburant.clear(),
         |c| c.aeronefs[0].reservoir = f32::INFINITY,
         |c| c.aeronefs[0].consommation = -1.0,
-        |c| c.scenarios[0].aeronefs[0].genre = IdAeronef(1),
+        |c| c.scenarios[0].aeronefs[0].genre = IdAeronef(2),
         |c| c.scenarios[0].aeronefs[0].carburant = 1.5,
         |c| c.scenarios[0].depots[0].stocks.reverse(),
         |c| c.scenarios[0].depots[0].stocks[0].1 = -1.0,
