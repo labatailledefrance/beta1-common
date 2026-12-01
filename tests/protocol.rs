@@ -435,6 +435,9 @@ fn ordres() {
         ClientMessage::Ordre { unites: vec![0], consigne: Consigne::Tenir },
         ClientMessage::Ordre { unites: vec![3, 4, 900, u32::MAX], consigne: rejoindre },
         ClientMessage::Ordre { unites: (0..MAX_UNITES_ORDRE as u32).collect(), consigne: rejoindre },
+        ClientMessage::Ordre { unites: vec![1, 2], consigne: Consigne::Embarquer { vehicule: 9 } },
+        ClientMessage::Ordre { unites: vec![1], consigne: Consigne::Embarquer { vehicule: u32::MAX } },
+        ClientMessage::Ordre { unites: vec![9], consigne: Consigne::Debarquer },
     ] {
         let b = c.encode();
         assert!(b.len() <= beta1_common::protocol::MAX_CLIENT_MESSAGE);
@@ -447,6 +450,9 @@ fn ordres() {
     refuse(&trop.encode());
     refuse(&[3, 2, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F, 0, 0]);
     refuse(&[3, 1, 5, 7]);
+    // Aéronef au-delà de u32, varint non minimal : refusés.
+    refuse(&[3, 1, 5, 2, 0x80, 0x80, 0x80, 0x80, 0x10]);
+    refuse(&[3, 1, 5, 2, 0x89, 0x00]);
     // Tronqué.
     let b = ClientMessage::Ordre { unites: vec![1, 2], consigne: rejoindre }.encode();
     for n in 0..b.len() {
@@ -464,6 +470,7 @@ fn unites_et_tirs() {
     let m = ServerMessage::Unites {
         tick: 77,
         unites: vec![u(0, None), u(5, Some(BREST.offset([10.0, 10.0]))), UniteVue { drapeaux: U_MORDUE, ..u(6, None) }],
+        aeronefs: vec![],
         tirs: vec![tir, TirVue { abat: false, ..tir }],
     };
     assert_eq!(ServerMessage::decode(&m.encode()), Ok(m.clone()));
@@ -472,13 +479,60 @@ fn unites_et_tirs() {
         assert!(ServerMessage::decode(&b[..n]).is_err());
     }
     // Drapeau inconnu, numéros non croissants (écart au-delà de u32), trop d'unités : refusés.
-    let mut x = ServerMessage::Unites { tick: 1, unites: vec![u(3, None)], tirs: vec![] }.encode();
+    let mut x = ServerMessage::Unites { tick: 1, unites: vec![u(3, None)], aeronefs: vec![], tirs: vec![] }.encode();
     let k = 1 + 8 + 1 + 1 + 2 + 12 + 1;
     x[k] |= 0x40;
     assert!(ServerMessage::decode(&x).is_err());
     let trop = ServerMessage::Unites {
         tick: 1,
         unites: (0..MAX_UNITES_VUES as u32 + 1).map(|n| u(n, None)).collect(),
+        aeronefs: vec![],
+        tirs: vec![],
+    };
+    assert!(ServerMessage::decode(&trop.encode()).is_err());
+}
+
+#[test]
+fn aeronefs_vus() {
+    use beta1_common::protocol::{AeronefVue, MAX_AERONEFS_VUS, PhaseVol};
+    let a = |numero, phase, but| AeronefVue {
+        numero,
+        genre: 0,
+        pos: BREST,
+        hauteur: 1500,
+        cap: 64,
+        phase,
+        carburant: 200,
+        passagers: 8,
+        but,
+    };
+    let m = ServerMessage::Unites {
+        tick: 9,
+        unites: vec![],
+        aeronefs: vec![
+            a(8, PhaseVol::Pose, None),
+            a(9, PhaseVol::Croisiere, Some(BREST.offset([400.0, 0.0]))),
+            a(40, PhaseVol::Panne, None),
+        ],
+        tirs: vec![],
+    };
+    let b = m.encode();
+    assert_eq!(ServerMessage::decode(&b), Ok(m));
+    for n in 0..b.len() {
+        assert!(ServerMessage::decode(&b[..n]).is_err());
+    }
+    // Phase inconnue, trop d'aéronefs : refusés.
+    let mut x =
+        ServerMessage::Unites { tick: 1, unites: vec![], aeronefs: vec![a(3, PhaseVol::Pose, None)], tirs: vec![] }
+            .encode();
+    let k = 1 + 8 + 1 + 1 + 1 + 2 + 12 + 2 + 1;
+    assert_eq!(x[k], 0);
+    x[k] = 5;
+    assert!(ServerMessage::decode(&x).is_err());
+    let trop = ServerMessage::Unites {
+        tick: 1,
+        unites: vec![],
+        aeronefs: (0..MAX_AERONEFS_VUS as u32 + 1).map(|n| a(n, PhaseVol::Pose, None)).collect(),
         tirs: vec![],
     };
     assert!(ServerMessage::decode(&trop.encode()).is_err());

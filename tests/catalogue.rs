@@ -1,8 +1,8 @@
 //! Catalogue compilé : aller-retour, hash, refus du décodage strict.
 
 use beta1_common::catalogue::{
-    Catalogue, ClasseItineraire, Contenu, GroupeInitial, IdArme, IdItineraire, IdUnite, IdZombie, Scenario, Textes,
-    TypeArme, TypeUnite, TypeZombie,
+    AeronefInitial, Catalogue, ClasseItineraire, Contenu, DepotInitial, GroupeInitial, IdAeronef, IdArme, IdItineraire,
+    IdUnite, IdZombie, Scenario, Textes, TypeAeronef, TypeArme, TypeUnite, TypeZombie,
 };
 use beta1_common::geo::{Pos, TileId};
 
@@ -45,6 +45,16 @@ fn contenu() -> Contenu {
                 position: Pos { tile: TileId { ix: 146, iy: 6839 }, local: [12.5, -3.25] },
                 membres: vec![IdUnite(0), IdUnite(1), IdUnite(1)],
                 rayon_degage: 50.0,
+            }],
+            aeronefs: vec![AeronefInitial {
+                genre: IdAeronef(0),
+                position: Pos { tile: TileId { ix: 103, iy: 6848 }, local: [-40.0, 120.0] },
+                carburant: 1.0,
+            }],
+            depots: vec![DepotInitial {
+                position: Pos { tile: TileId { ix: 103, iy: 6848 }, local: [0.0, 100.0] },
+                rayon: 150.0,
+                stocks: vec![("F-34".into(), 20_000.0), ("Rations de combat".into(), 500.0)],
             }],
         }],
         itineraires: vec![ClasseItineraire {
@@ -90,6 +100,18 @@ fn contenu() -> Contenu {
                 dotation: 0,
             },
         ],
+        aeronefs: vec![TypeAeronef {
+            id: "nh90-caiman-tth".into(),
+            vitesse: 72.0,
+            vitesse_verticale: 7.5,
+            hauteur_croisiere: 150.0,
+            places: 20,
+            carburant: "F-34".into(),
+            reservoir: 2500.0,
+            consommation: 0.2,
+            debit_plein: 3.0,
+            portee_bruit: 2000.0,
+        }],
         textes: vec![Textes { module: "base".into(), chemin: "locales/fr/base.ftl".into(), source: "a = b\n".into() }],
     }
 }
@@ -112,6 +134,12 @@ fn aller_retour() {
     assert!(a.probabilite(300.0, false) < 0.02);
     assert_eq!(d.unite(IdUnite(0)).map(|u| u.id.as_str()), Some("chef-de-groupe"));
     assert_eq!(d.scenario("officiel").map(|s| s.groupes[0].membres.len()), Some(3));
+    assert_eq!(d.id_aeronef("nh90-caiman-tth"), Some(IdAeronef(0)));
+    assert_eq!(d.aeronef(IdAeronef(0)).map(|a| a.places), Some(20));
+    assert!(d.aeronef(IdAeronef(1)).is_none());
+    let s = d.scenario("officiel").unwrap();
+    assert_eq!(s.aeronefs.len(), 1);
+    assert_eq!(s.depots[0].stocks[0].0, "F-34");
 }
 
 #[test]
@@ -124,7 +152,15 @@ fn hash_change_avec_le_contenu() {
 
 #[test]
 fn refus() {
-    let cas: [fn(&mut Contenu); 19] = [
+    let cas: [fn(&mut Contenu); 27] = [
+        |c| c.aeronefs[0].vitesse = 0.0,
+        |c| c.aeronefs[0].carburant.clear(),
+        |c| c.aeronefs[0].reservoir = f32::INFINITY,
+        |c| c.aeronefs[0].consommation = -1.0,
+        |c| c.scenarios[0].aeronefs[0].genre = IdAeronef(1),
+        |c| c.scenarios[0].aeronefs[0].carburant = 1.5,
+        |c| c.scenarios[0].depots[0].stocks.reverse(),
+        |c| c.scenarios[0].depots[0].stocks[0].1 = -1.0,
         |c| c.unites[0].arme = Some(IdArme(1)),
         |c| c.armes[0].rafale = [2, 1],
         |c| c.armes[0].touche_pres = 1.5,
