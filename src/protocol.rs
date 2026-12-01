@@ -14,9 +14,10 @@
 //! la densité des zombies par case de 50 m autour de la vue
 //! ([`ServerMessage::Densites`]) : la foule au-delà des zombies individuels.
 //!
-//! Avec l'état, les unités proches de la vue et les tirs récents
-//! ([`ServerMessage::Unites`]) : elles sont peu nombreuses, on les envoie
-//! entières.
+//! Avec l'état, les unités proches de la vue, les aéronefs et les tirs récents
+//! ([`ServerMessage::Unites`]) : ils sont peu nombreux, on les envoie
+//! entiers. Une unité à bord d'un aéronef n'est pas envoyée : l'aéronef
+//! compte ses passagers.
 //!
 //! Au-delà, la population de **chaque tile** de la France : le client la
 //! calcule au départ depuis l'index national de la publication (habitants ×
@@ -73,6 +74,60 @@ pub const U_EN_MARCHE: u8 = 2;
 pub const U_TIRE: u8 = 4;
 const U_TOUS: u8 = U_MORDUE | U_EN_MARCHE | U_TIRE;
 
+/// Aéronefs au plus dans un [`ServerMessage::Unites`].
+pub const MAX_AERONEFS_VUS: usize = 256;
+
+/// Phase du vol d'un aéronef.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PhaseVol {
+    /// Posé, rotor arrêté.
+    Pose = 0,
+    /// Monte à sa hauteur de croisière.
+    Montee = 1,
+    /// Vole à sa hauteur de croisière, ou se tient en vol stationnaire.
+    Croisiere = 2,
+    /// Descend se poser.
+    Descente = 3,
+    /// Panne sèche : descend se poser où il est.
+    Panne = 4,
+}
+
+impl PhaseVol {
+    fn decode(v: u8) -> Result<PhaseVol> {
+        Ok(match v {
+            0 => PhaseVol::Pose,
+            1 => PhaseVol::Montee,
+            2 => PhaseVol::Croisiere,
+            3 => PhaseVol::Descente,
+            4 => PhaseVol::Panne,
+            _ => return Err(Invalid),
+        })
+    }
+}
+
+/// Un aéronef vu par le client.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AeronefVue {
+    /// Numéro (celui des ordres ; même suite que les unités).
+    pub numero: u32,
+    /// Type (indice dans les aéronefs du catalogue).
+    pub genre: u16,
+    /// Position au sol, sous l'aéronef.
+    pub pos: Pos,
+    /// Hauteur au-dessus du sol (dm).
+    pub hauteur: u16,
+    /// Cap, en 1/256 de tour.
+    pub cap: u8,
+    /// Phase du vol.
+    pub phase: PhaseVol,
+    /// Remplissage du réservoir, en 1/255.
+    pub carburant: u8,
+    /// Passagers à bord.
+    pub passagers: u8,
+    /// Point où il va se poser, s'il en a un.
+    pub but: Option<Pos>,
+}
+
 /// Une unité vue par le client.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct UniteVue {
@@ -126,10 +181,18 @@ pub enum Consigne {
     /// Tenir sa position et se défendre.
     Tenir,
     /// Rejoindre un point et y rester ; plusieurs unités s'y placent en formation.
+    /// Un aéronef y vole et se pose sur la case libre la plus proche.
     Rejoindre {
         /// Point à rejoindre.
         but: Pos,
     },
+    /// Monter à bord d'un aéronef posé (son numéro) ; les aéronefs l'ignorent.
+    Embarquer {
+        /// Numéro de l'aéronef.
+        vehicule: u32,
+    },
+    /// Un aéronef posé fait descendre tous ses passagers autour de lui.
+    Debarquer,
 }
 
 /// Météo en un point (A-11), quantifiée : 8 octets.
@@ -477,12 +540,14 @@ pub enum ServerMessage {
         /// Tiles ; une tile absente n'a pas été envoyée (hors portée ou hors budget).
         tiles: Vec<DensiteTile>,
     },
-    /// Unités à moins de [`RAYON_UNITES`] de la vue, et tirs récents à moins de [`RAYON_TIRS`].
+    /// Unités et aéronefs à moins de [`RAYON_UNITES`] de la vue, et tirs récents à moins de [`RAYON_TIRS`].
     Unites {
         /// Tick de ces positions.
         tick: u64,
         /// Unités, numéros strictement croissants.
         unites: Vec<UniteVue>,
+        /// Aéronefs, numéros strictement croissants.
+        aeronefs: Vec<AeronefVue>,
         /// Tirs depuis l'état précédent.
         tirs: Vec<TirVue>,
     },
@@ -509,6 +574,8 @@ const C_VUE: u8 = 2;
 const C_ORDRE: u8 = 3;
 const CONSIGNE_TENIR: u8 = 0;
 const CONSIGNE_REJOINDRE: u8 = 1;
+const CONSIGNE_EMBARQUER: u8 = 2;
+const CONSIGNE_DEBARQUER: u8 = 3;
 const S_WELCOME: u8 = 1;
 const S_REJECTED: u8 = 2;
 const S_STATE: u8 = 3;
@@ -555,6 +622,11 @@ impl ClientMessage {
                         w.u8(CONSIGNE_REJOINDRE);
                         w.pos(*but);
                     }
+                    Consigne::Embarquer { vehicule } => {
+                        w.u8(CONSIGNE_EMBARQUER);
+                        w.varint(u64::from(*vehicule));
+                    }
+                    Consigne::Debarquer => w.u8(CONSIGNE_DEBARQUER),
                 }
             }
         }
@@ -592,6 +664,10 @@ impl ClientMessage {
                 let consigne = match r.u8()? {
                     CONSIGNE_TENIR => Consigne::Tenir,
                     CONSIGNE_REJOINDRE => Consigne::Rejoindre { but: r.pos()? },
+                    CONSIGNE_EMBARQUER => {
+                        Consigne::Embarquer { vehicule: u32::try_from(r.varint()?).map_err(|_| Invalid)? }
+                    }
+                    CONSIGNE_DEBARQUER => Consigne::Debarquer,
                     _ => return Err(Invalid),
                 };
                 ClientMessage::Ordre { unites, consigne }
@@ -678,7 +754,7 @@ impl ServerMessage {
                     }
                 }
             }
-            ServerMessage::Unites { tick, unites, tirs } => {
+            ServerMessage::Unites { tick, unites, aeronefs, tirs } => {
                 w.u8(S_UNITES);
                 w.u64(*tick);
                 w.varint(unites.len() as u64);
@@ -691,6 +767,22 @@ impl ServerMessage {
                     w.u8(u.cap);
                     w.u8(u.drapeaux | if u.but.is_some() { 0x80 } else { 0 });
                     if let Some(b) = u.but {
+                        w.pos(b);
+                    }
+                }
+                w.varint(aeronefs.len() as u64);
+                let mut suivant = 0u64;
+                for a in aeronefs {
+                    w.varint(u64::from(a.numero).saturating_sub(suivant));
+                    suivant = u64::from(a.numero) + 1;
+                    w.u16(a.genre);
+                    w.pos(a.pos);
+                    w.u16(a.hauteur);
+                    w.u8(a.cap);
+                    w.u8(a.phase as u8 | if a.but.is_some() { 0x80 } else { 0 });
+                    w.u8(a.carburant);
+                    w.u8(a.passagers);
+                    if let Some(b) = a.but {
                         w.pos(b);
                     }
                 }
@@ -847,6 +939,27 @@ impl ServerMessage {
                     unites.push(UniteVue { numero, genre, pos, cap, drapeaux: d & 0x7F, but });
                 }
                 let n = r.count()?;
+                if n > MAX_AERONEFS_VUS {
+                    return Err(Invalid);
+                }
+                let mut aeronefs = Vec::with_capacity(n / 8);
+                let mut suivant = 0u64;
+                for _ in 0..n {
+                    let numero = suivant.checked_add(r.varint()?).ok_or(Invalid)?;
+                    suivant = numero + 1;
+                    let numero = u32::try_from(numero).map_err(|_| Invalid)?;
+                    let genre = r.u16()?;
+                    let pos = r.pos()?;
+                    let hauteur = r.u16()?;
+                    let cap = r.u8()?;
+                    let d = r.u8()?;
+                    let phase = PhaseVol::decode(d & 0x7F)?;
+                    let carburant = r.u8()?;
+                    let passagers = r.u8()?;
+                    let but = if d & 0x80 != 0 { Some(r.pos()?) } else { None };
+                    aeronefs.push(AeronefVue { numero, genre, pos, hauteur, cap, phase, carburant, passagers, but });
+                }
+                let n = r.count()?;
                 if n > MAX_TIRS_VUS {
                     return Err(Invalid);
                 }
@@ -864,7 +977,7 @@ impl ServerMessage {
                     };
                     tirs.push(TirVue { de, vers, abat });
                 }
-                ServerMessage::Unites { tick, unites, tirs }
+                ServerMessage::Unites { tick, unites, aeronefs, tirs }
             }
             S_COMPTES => {
                 let tick = r.u64()?;

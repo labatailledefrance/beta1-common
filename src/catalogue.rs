@@ -9,8 +9,8 @@
 //! qu'on distribue, adressé par son hash comme une image par son digest.
 //!
 //! Hors du fingerprint du protocole : il a sa propre version ([`FORMAT`]).
-//! Ordre de l'encodage : mods, zombies, itinéraires, armes, unités, scénarios,
-//! textes ; chaque liste ne renvoie qu'à celles d'avant. Décodage strict :
+//! Ordre de l'encodage : mods, zombies, itinéraires, armes, unités, aéronefs,
+//! scénarios, textes ; chaque liste ne renvoie qu'à celles d'avant. Décodage strict :
 //! identifiants valides et triés, indices dans les bornes, réels finis ; une
 //! seule écriture possible, fuzzée.
 
@@ -18,7 +18,7 @@ use crate::codec::{Invalid, Reader, Result, Writer};
 use crate::geo::{Pos, TileId, ZONES};
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 6;
+pub const FORMAT: u8 = 7;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Identifiant d'objet ou de mod : minuscules ASCII, chiffres, tirets, commence par une lettre.
@@ -165,6 +165,36 @@ pub struct TypeUnite {
     pub dotation: u32,
 }
 
+/// Indice d'un type d'aéronef dans le catalogue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct IdAeronef(pub u16);
+
+/// Type d'aéronef compilé (UNITS.md, aérien) : vol, emport, carburant.
+/// Mètres, secondes, litres.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TypeAeronef {
+    /// Identifiant.
+    pub id: String,
+    /// Vitesse de croisière (m/s).
+    pub vitesse: f32,
+    /// Vitesse de montée et de descente (m/s).
+    pub vitesse_verticale: f32,
+    /// Hauteur de croisière au-dessus du sol (m).
+    pub hauteur_croisiere: f32,
+    /// Passagers au plus.
+    pub places: u16,
+    /// Carburant (nom exact de RESOURCES.md).
+    pub carburant: String,
+    /// Contenance du réservoir (L).
+    pub reservoir: f32,
+    /// Consommation en vol (L/s).
+    pub consommation: f32,
+    /// Débit du plein au sol, depuis un dépôt (L/s).
+    pub debit_plein: f32,
+    /// Portée du bruit du rotor en vol (m) : les zombies qui l'entendent y vont.
+    pub portee_bruit: f32,
+}
+
 /// Groupe placé au départ : une position, des membres (le premier commande, D-01).
 #[derive(Debug, Clone, PartialEq)]
 pub struct GroupeInitial {
@@ -174,6 +204,28 @@ pub struct GroupeInitial {
     pub membres: Vec<IdUnite>,
     /// Rayon dégagé de zombies au départ (m), autour de la position.
     pub rayon_degage: f32,
+}
+
+/// Aéronef placé au départ, posé.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AeronefInitial {
+    /// Type.
+    pub genre: IdAeronef,
+    /// Position (posé sur la case libre la plus proche).
+    pub position: Pos,
+    /// Remplissage du réservoir, dans [0, 1].
+    pub carburant: f32,
+}
+
+/// Dépôt placé au départ : un stock par ressource, puisé dans un rayon (SYSTEMES, logistique).
+#[derive(Debug, Clone, PartialEq)]
+pub struct DepotInitial {
+    /// Position.
+    pub position: Pos,
+    /// Rayon où l'on y puise (m).
+    pub rayon: f32,
+    /// (ressource, quantité), ressources triées sans doublon ; nom exact de RESOURCES.md.
+    pub stocks: Vec<(String, f32)>,
 }
 
 /// Scénario compilé.
@@ -195,6 +247,10 @@ pub struct Scenario {
     pub sans_zombie: Vec<TileId>,
     /// Groupes placés au départ.
     pub groupes: Vec<GroupeInitial>,
+    /// Aéronefs placés au départ.
+    pub aeronefs: Vec<AeronefInitial>,
+    /// Dépôts placés au départ.
+    pub depots: Vec<DepotInitial>,
 }
 
 /// Fichier de textes Fluent d'un mod, tel quel (le client le donne à un
@@ -224,6 +280,8 @@ pub struct Contenu {
     pub armes: Vec<TypeArme>,
     /// Types d'unités, triés par identifiant ; l'indice est un [`IdUnite`].
     pub unites: Vec<TypeUnite>,
+    /// Types d'aéronefs, triés par identifiant ; l'indice est un [`IdAeronef`].
+    pub aeronefs: Vec<TypeAeronef>,
     /// Textes, dans l'ordre des mods.
     pub textes: Vec<Textes>,
 }
@@ -296,6 +354,18 @@ impl Catalogue {
     /// Types d'unités.
     pub fn unites(&self) -> &[TypeUnite] {
         &self.contenu.unites
+    }
+    /// Types d'aéronefs.
+    pub fn aeronefs(&self) -> &[TypeAeronef] {
+        &self.contenu.aeronefs
+    }
+    /// Type d'aéronef par identifiant.
+    pub fn id_aeronef(&self, id: &str) -> Option<IdAeronef> {
+        self.contenu.aeronefs.binary_search_by(|a| a.id.as_str().cmp(id)).ok().map(|i| IdAeronef(i as u16))
+    }
+    /// Type d'aéronef ; l'indice vient du catalogue lui-même.
+    pub fn aeronef(&self, id: IdAeronef) -> Option<&TypeAeronef> {
+        self.contenu.aeronefs.get(id.0 as usize)
     }
     /// Textes Fluent, dans l'ordre des mods.
     pub fn textes(&self) -> &[Textes] {
@@ -402,6 +472,18 @@ fn encode(c: &Contenu) -> Vec<u8> {
         }
         w.u32(u.dotation);
     }
+    w.varint(c.aeronefs.len() as u64);
+    for a in &c.aeronefs {
+        w.string(&a.id);
+        for v in [a.vitesse, a.vitesse_verticale, a.hauteur_croisiere] {
+            w.f32(v);
+        }
+        w.u16(a.places);
+        w.string(&a.carburant);
+        for v in [a.reservoir, a.consommation, a.debit_plein, a.portee_bruit] {
+            w.f32(v);
+        }
+    }
     w.varint(c.scenarios.len() as u64);
     for s in &c.scenarios {
         w.string(&s.id);
@@ -425,6 +507,22 @@ fn encode(c: &Contenu) -> Vec<u8> {
             w.varint(g.membres.len() as u64);
             for m in &g.membres {
                 w.u16(m.0);
+            }
+        }
+        w.varint(s.aeronefs.len() as u64);
+        for a in &s.aeronefs {
+            w.u16(a.genre.0);
+            w.pos(a.position);
+            w.f32(a.carburant);
+        }
+        w.varint(s.depots.len() as u64);
+        for d in &s.depots {
+            w.pos(d.position);
+            w.f32(d.rayon);
+            w.varint(d.stocks.len() as u64);
+            for (ressource, quantite) in &d.stocks {
+                w.string(ressource);
+                w.f32(*quantite);
             }
         }
     }
@@ -583,6 +681,41 @@ fn decode(b: &[u8]) -> Result<Contenu> {
         let dotation = r.u32()?;
         c.unites.push(TypeUnite { id, itineraire, vitesse_marche, vitesse_course, arme, dotation });
     }
+    let n = r.count()?;
+    if n > u16::MAX as usize {
+        return Err(Invalid);
+    }
+    for _ in 0..n {
+        let id = identifiant(&mut r, c.aeronefs.last().map(|a| a.id.as_str()))?;
+        let (vitesse, vitesse_verticale, hauteur_croisiere) = (fini(&mut r)?, fini(&mut r)?, fini(&mut r)?);
+        let places = r.u16()?;
+        let carburant = r.string()?;
+        let (reservoir, consommation) = (fini(&mut r)?, fini(&mut r)?);
+        let (debit_plein, portee_bruit) = (fini(&mut r)?, fini(&mut r)?);
+        let valide = vitesse > 0.0
+            && vitesse_verticale > 0.0
+            && hauteur_croisiere > 0.0
+            && !carburant.is_empty()
+            && reservoir > 0.0
+            && consommation >= 0.0
+            && debit_plein > 0.0
+            && portee_bruit >= 0.0;
+        if !valide {
+            return Err(Invalid);
+        }
+        c.aeronefs.push(TypeAeronef {
+            id,
+            vitesse,
+            vitesse_verticale,
+            hauteur_croisiere,
+            places,
+            carburant,
+            reservoir,
+            consommation,
+            debit_plein,
+            portee_bruit,
+        });
+    }
     for _ in 0..r.count()? {
         let id = identifiant(&mut r, c.scenarios.last().map(|s| s.id.as_str()))?;
         let graine = r.u64()?;
@@ -636,6 +769,35 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             }
             groupes.push(GroupeInitial { position, membres, rayon_degage });
         }
+        let mut aeronefs = Vec::new();
+        for _ in 0..r.count()? {
+            let genre = IdAeronef(r.u16()?);
+            let position = r.pos()?;
+            let carburant = fini(&mut r)?;
+            if genre.0 as usize >= c.aeronefs.len() || !(0.0..=1.0).contains(&carburant) {
+                return Err(Invalid);
+            }
+            aeronefs.push(AeronefInitial { genre, position, carburant });
+        }
+        let mut depots = Vec::new();
+        for _ in 0..r.count()? {
+            let position = r.pos()?;
+            let rayon = fini(&mut r)?;
+            if rayon < 0.0 {
+                return Err(Invalid);
+            }
+            let k = r.count()?;
+            let mut stocks: Vec<(String, f32)> = Vec::with_capacity(k / 8);
+            for _ in 0..k {
+                let ressource = r.string()?;
+                let quantite = fini(&mut r)?;
+                if ressource.is_empty() || quantite < 0.0 || stocks.last().is_some_and(|(p, _)| *p >= ressource) {
+                    return Err(Invalid);
+                }
+                stocks.push((ressource, quantite));
+            }
+            depots.push(DepotInitial { position, rayon, stocks });
+        }
         c.scenarios.push(Scenario {
             id,
             graine,
@@ -645,6 +807,8 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             tiles_actives,
             sans_zombie,
             groupes,
+            aeronefs,
+            depots,
         });
     }
     for _ in 0..r.count()? {
