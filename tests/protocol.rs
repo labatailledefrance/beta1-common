@@ -479,12 +479,13 @@ fn unites_et_tirs() {
         drapeaux: U_EN_MARCHE | U_TIRE,
         but,
         vehicule: None,
-        munitions: None,
+        munitions: [None; 4],
+        tourelle: None,
     };
     let vbci = EtatVehicule { carburant: 180, passagers: 9 };
-    let tir = TirVue::new(BREST, BREST.offset([123.45, -67.8]), true).unwrap();
+    let tir = TirVue::new(BREST, BREST.offset([123.45, -67.8]), true, 3).unwrap();
     assert!((tir.vers().distance(BREST.offset([123.45, -67.8]))) < 0.08);
-    assert!(TirVue::new(BREST, BREST.offset([3300.0, 0.0]), false).is_none());
+    assert!(TirVue::new(BREST, BREST.offset([3300.0, 0.0]), false, 0).is_none());
     let m = ServerMessage::Unites {
         tick: 77,
         unites: vec![
@@ -493,11 +494,19 @@ fn unites_et_tirs() {
             UniteVue { drapeaux: U_MORDUE, ..u(6, None) },
             UniteVue { vehicule: Some(vbci), ..u(7, None) },
             UniteVue { vehicule: Some(vbci), ..u(8, Some(BREST)) },
-            UniteVue { munitions: Some(87), ..u(9, None) },
-            UniteVue { munitions: Some(0), vehicule: Some(vbci), ..u(10, Some(BREST)) },
+            UniteVue { munitions: [Some(87), None, None, None], ..u(9, None) },
+            UniteVue { munitions: [Some(0), None, None, None], vehicule: Some(vbci), ..u(10, Some(BREST)) },
+            // Véhicule à tourelle et quatre armes.
+            UniteVue {
+                munitions: [Some(255), Some(10), Some(0), Some(200)],
+                vehicule: Some(vbci),
+                tourelle: Some(91),
+                ..u(11, None)
+            },
+            UniteVue { tourelle: Some(0), ..u(12, None) },
         ],
         aeronefs: vec![],
-        tirs: vec![tir, TirVue { abat: false, ..tir }],
+        tirs: vec![tir, TirVue { abat: false, arme: 65_535, ..tir }],
         explosions: vec![
             ExplosionVue { pos: BREST, rayon: 80, incendiaire: false },
             ExplosionVue { pos: BREST.offset([50.0, 0.0]), rayon: 60, incendiaire: true },
@@ -520,8 +529,22 @@ fn unites_et_tirs() {
     }
     .encode();
     let k = 1 + 8 + 1 + 1 + 2 + 12 + 1;
-    x[k] |= 0x10;
+    x[k] |= 0x08;
     assert!(ServerMessage::decode(&x).is_err());
+    // Munitions : de 1 à 4 armes, pas 0 ni 5.
+    for n in [0u8, 5] {
+        let mut y = ServerMessage::Unites {
+            tick: 1,
+            unites: vec![UniteVue { munitions: [Some(1), None, None, None], ..u(3, None) }],
+            aeronefs: vec![],
+            tirs: vec![],
+            explosions: vec![],
+            munitions: vec![],
+        }
+        .encode();
+        y[k + 1] = n;
+        assert!(ServerMessage::decode(&y).is_err());
+    }
     let trop = ServerMessage::Unites {
         tick: 1,
         unites: (0..MAX_UNITES_VUES as u32 + 1).map(|n| u(n, None)).collect(),

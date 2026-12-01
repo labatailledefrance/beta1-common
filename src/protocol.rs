@@ -79,6 +79,10 @@ pub const U_TIRE: u8 = 4;
 const U_TOUS: u8 = U_MORDUE | U_EN_MARCHE | U_TIRE;
 /// Bit de l'encodage : l'unité porte ses munitions.
 const U_MUNITIONS: u8 = 0x20;
+/// Bit de l'encodage : l'unité a une tourelle.
+const U_TOURELLE: u8 = 0x10;
+/// Armes d'une unité au plus (celles de son type, [`crate::catalogue::MAX_ARMES_UNITE`]).
+pub const ARMES_VUES: usize = crate::catalogue::MAX_ARMES_UNITE;
 
 /// Aéronefs au plus dans un [`ServerMessage::Unites`].
 pub const MAX_AERONEFS_VUS: usize = 256;
@@ -349,8 +353,11 @@ pub struct UniteVue {
     pub but: Option<Pos>,
     /// Carburant et passagers, si c'est un véhicule.
     pub vehicule: Option<EtatVehicule>,
-    /// Munitions de son arme, en 1/255 de sa dotation, s'il en a une.
-    pub munitions: Option<u8>,
+    /// Munitions de chaque arme de son type (dans l'ordre du catalogue), en 1/255 de
+    /// sa dotation ; `None` au-delà de ses armes.
+    pub munitions: [Option<u8>; ARMES_VUES],
+    /// Cap de sa tourelle, en 1/256 de tour, si elle en a une.
+    pub tourelle: Option<u8>,
 }
 
 /// Un tir vu par le client : du tireur au point visé, au 1/10 m.
@@ -362,17 +369,19 @@ pub struct TirVue {
     pub vers: [i16; 2],
     /// Le coup a abattu un zombie.
     pub abat: bool,
+    /// Arme du tireur (indice dans les armes du catalogue) : son, traceur, éclatement.
+    pub arme: u16,
 }
 
 impl TirVue {
-    /// Tir de `de` vers `vers` ; `None` au-delà de 3,2 km.
-    pub fn new(de: Pos, vers: Pos, abat: bool) -> Option<TirVue> {
+    /// Tir de `de` vers `vers` avec l'arme `arme` ; `None` au-delà de 3,2 km.
+    pub fn new(de: Pos, vers: Pos, abat: bool, arme: u16) -> Option<TirVue> {
         let v = de.vector_to(vers);
         let q = |x: f32| {
             let d = (x * 10.0).round();
             (-32_000.0..=32_000.0).contains(&d).then_some(d as i16)
         };
-        Some(TirVue { de, vers: [q(v[0])?, q(v[1])?], abat })
+        Some(TirVue { de, vers: [q(v[0])?, q(v[1])?], abat, arme })
     }
     /// Point visé.
     pub fn vers(&self) -> Pos {
@@ -1019,8 +1028,11 @@ impl ServerMessage {
                     w.u8(u.cap);
                     let but = if u.but.is_some() { 0x80 } else { 0 };
                     let vehicule = if u.vehicule.is_some() { 0x40 } else { 0 };
-                    let munitions = if u.munitions.is_some() { U_MUNITIONS } else { 0 };
-                    w.u8(u.drapeaux | but | vehicule | munitions);
+                    // Munitions : les armes du type, dans l'ordre ; seules les premières, sans trou.
+                    let n_mun = u.munitions.iter().take_while(|m| m.is_some()).count();
+                    let munitions = if n_mun > 0 { U_MUNITIONS } else { 0 };
+                    let tourelle = if u.tourelle.is_some() { U_TOURELLE } else { 0 };
+                    w.u8(u.drapeaux | but | vehicule | munitions | tourelle);
                     if let Some(b) = u.but {
                         w.pos(b);
                     }
@@ -1028,8 +1040,14 @@ impl ServerMessage {
                         w.u8(v.carburant);
                         w.u8(v.passagers);
                     }
-                    if let Some(m) = u.munitions {
-                        w.u8(m);
+                    if n_mun > 0 {
+                        w.u8(n_mun as u8);
+                        for m in u.munitions.iter().map_while(|m| *m) {
+                            w.u8(m);
+                        }
+                    }
+                    if let Some(t) = u.tourelle {
+                        w.u8(t);
                     }
                 }
                 w.varint(aeronefs.len() as u64);
@@ -1064,6 +1082,7 @@ impl ServerMessage {
                     w.i16(t.vers[0]);
                     w.i16(t.vers[1]);
                     w.u8(u8::from(t.abat));
+                    w.u16(t.arme);
                 }
                 w.varint(explosions.len() as u64);
                 for x in explosions {
@@ -1233,7 +1252,7 @@ impl ServerMessage {
                     let pos = r.pos()?;
                     let cap = r.u8()?;
                     let d = r.u8()?;
-                    if d & 0x3F & !(U_TOUS | U_MUNITIONS) != 0 {
+                    if d & 0x3F & !(U_TOUS | U_MUNITIONS | U_TOURELLE) != 0 {
                         return Err(Invalid);
                     }
                     let but = if d & 0x80 != 0 { Some(r.pos()?) } else { None };
@@ -1242,8 +1261,28 @@ impl ServerMessage {
                     } else {
                         None
                     };
-                    let munitions = if d & U_MUNITIONS != 0 { Some(r.u8()?) } else { None };
-                    unites.push(UniteVue { numero, genre, pos, cap, drapeaux: d & U_TOUS, but, vehicule, munitions });
+                    let mut munitions = [None; ARMES_VUES];
+                    if d & U_MUNITIONS != 0 {
+                        let n = usize::from(r.u8()?);
+                        if !(1..=ARMES_VUES).contains(&n) {
+                            return Err(Invalid);
+                        }
+                        for m in munitions.iter_mut().take(n) {
+                            *m = Some(r.u8()?);
+                        }
+                    }
+                    let tourelle = if d & U_TOURELLE != 0 { Some(r.u8()?) } else { None };
+                    unites.push(UniteVue {
+                        numero,
+                        genre,
+                        pos,
+                        cap,
+                        drapeaux: d & U_TOUS,
+                        but,
+                        vehicule,
+                        munitions,
+                        tourelle,
+                    });
                 }
                 let n = r.count()?;
                 if n > MAX_AERONEFS_VUS {
@@ -1298,7 +1337,8 @@ impl ServerMessage {
                         1 => true,
                         _ => return Err(Invalid),
                     };
-                    tirs.push(TirVue { de, vers, abat });
+                    let arme = r.u16()?;
+                    tirs.push(TirVue { de, vers, abat, arme });
                 }
                 let n = r.count()?;
                 if n > MAX_EXPLOSIONS_VUES {

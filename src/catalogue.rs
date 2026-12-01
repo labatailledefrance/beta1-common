@@ -18,7 +18,7 @@ use crate::codec::{Invalid, Reader, Result, Writer};
 use crate::geo::{Pos, TileId, ZONES};
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 10;
+pub const FORMAT: u8 = 11;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Identifiant d'objet ou de mod : minuscules ASCII, chiffres, tirets, commence par une lettre.
@@ -136,6 +136,13 @@ pub struct TypeArme {
     pub facteur_mouvement: f32,
     /// Portée du bruit d'un tir (m) : les zombies qui l'entendent y vont (ZOMBIES.md).
     pub portee_bruit: f32,
+    /// Rayon d'effet d'un projectile explosif (m) : 0 pour une balle, qui n'atteint que
+    /// le zombie visé ; au-delà, l'obus éclate au point d'impact et tue dans ce rayon.
+    pub rayon_effet: f32,
+    /// Arme en tourelle (canon, coaxiale) : elle ne tire que dans l'axe de la tourelle,
+    /// qui tourne vers la cible à la vitesse du véhicule ; sinon, tout autour (tourelleau,
+    /// arme individuelle).
+    pub tourelle: bool,
 }
 
 impl TypeArme {
@@ -212,12 +219,29 @@ pub struct TypeUnite {
     pub vitesse_marche: f32,
     /// Vitesse de course (m/s).
     pub vitesse_course: f32,
-    /// Arme principale, s'il en a une.
-    pub arme: Option<IdArme>,
-    /// Coups portés au départ (dotation).
-    pub dotation: u32,
+    /// Armes, la principale d'abord ([`MAX_ARMES_UNITE`] au plus, chacune une fois).
+    pub armes: Vec<Dotation>,
     /// Motorisation, pour un véhicule : carburant, passagers.
     pub vehicule: Option<Motorisation>,
+}
+
+/// Armes d'une unité au plus.
+pub const MAX_ARMES_UNITE: usize = 4;
+
+/// Une arme d'une unité et ses coups au départ.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Dotation {
+    /// Arme.
+    pub arme: IdArme,
+    /// Coups portés au départ.
+    pub coups: u32,
+}
+
+impl TypeUnite {
+    /// Arme principale, s'il en a une.
+    pub fn arme(&self) -> Option<IdArme> {
+        self.armes.first().map(|d| d.arme)
+    }
 }
 
 /// Motorisation d'un véhicule terrestre (SYSTEMES, véhicules) : il roule tant
@@ -242,6 +266,8 @@ pub struct Motorisation {
     pub longueur: f32,
     /// Gabarit au sol : largeur hors tout (m), au plus la longueur.
     pub largeur: f32,
+    /// Vitesse de rotation de la tourelle (rad/s) ; 0 : pas de tourelle.
+    pub vitesse_tourelle: f32,
 }
 
 /// Indice d'un type d'aéronef dans le catalogue.
@@ -579,6 +605,8 @@ fn encode(c: &Contenu) -> Vec<u8> {
         w.f32(a.touche_plancher);
         w.f32(a.facteur_mouvement);
         w.f32(a.portee_bruit);
+        w.f32(a.rayon_effet);
+        w.u8(u8::from(a.tourelle));
     }
     w.varint(c.bombes.len() as u64);
     for b in &c.bombes {
@@ -603,14 +631,11 @@ fn encode(c: &Contenu) -> Vec<u8> {
         w.u8(u.itineraire.0);
         w.f32(u.vitesse_marche);
         w.f32(u.vitesse_course);
-        match u.arme {
-            None => w.u8(0),
-            Some(a) => {
-                w.u8(1);
-                w.u16(a.0);
-            }
+        w.u8(u.armes.len() as u8);
+        for d in &u.armes {
+            w.u16(d.arme.0);
+            w.u32(d.coups);
         }
-        w.u32(u.dotation);
         match &u.vehicule {
             None => w.u8(0),
             Some(v) => {
@@ -620,6 +645,7 @@ fn encode(c: &Contenu) -> Vec<u8> {
                 for x in [v.reservoir, v.consommation, v.debit_plein, v.portee_bruit, v.ecart, v.longueur, v.largeur] {
                     w.f32(x);
                 }
+                w.f32(v.vitesse_tourelle);
             }
         }
     }
@@ -794,8 +820,15 @@ fn decode(b: &[u8]) -> Result<Contenu> {
         let (touche_pres, distance_touche, touche_plancher) = (fini(&mut r)?, fini(&mut r)?, fini(&mut r)?);
         let facteur_mouvement = fini(&mut r)?;
         let portee_bruit = fini(&mut r)?;
+        let rayon_effet = fini(&mut r)?;
+        let tourelle = match r.u8()? {
+            0 => false,
+            1 => true,
+            _ => return Err(Invalid),
+        };
         let valide = !munition.is_empty()
             && portee > 0.0
+            && rayon_effet >= 0.0
             && (0.0..=portee).contains(&portee_errants)
             && intervalle > 0.0
             && (1..=rafale[1]).contains(&rafale[0])
@@ -825,6 +858,8 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             touche_plancher,
             facteur_mouvement,
             portee_bruit,
+            rayon_effet,
+            tourelle,
         });
     }
     let n = r.count()?;
@@ -892,15 +927,18 @@ fn decode(b: &[u8]) -> Result<Contenu> {
         if itineraire.0 as usize >= c.itineraires.len() || vitesse_marche <= 0.0 || vitesse_course < vitesse_marche {
             return Err(Invalid);
         }
-        let arme = match r.u8()? {
-            0 => None,
-            1 => Some(IdArme(r.u16()?)),
-            _ => return Err(Invalid),
-        };
-        if arme.is_some_and(|a| a.0 as usize >= c.armes.len()) {
+        let n_armes = usize::from(r.u8()?);
+        if n_armes > MAX_ARMES_UNITE {
             return Err(Invalid);
         }
-        let dotation = r.u32()?;
+        let mut armes: Vec<Dotation> = Vec::with_capacity(n_armes);
+        for _ in 0..n_armes {
+            let d = Dotation { arme: IdArme(r.u16()?), coups: r.u32()? };
+            if d.arme.0 as usize >= c.armes.len() || armes.iter().any(|x| x.arme == d.arme) {
+                return Err(Invalid);
+            }
+            armes.push(d);
+        }
         let vehicule = match r.u8()? {
             0 => None,
             1 => {
@@ -909,7 +947,9 @@ fn decode(b: &[u8]) -> Result<Contenu> {
                 let (reservoir, consommation, debit_plein) = (fini(&mut r)?, fini(&mut r)?, fini(&mut r)?);
                 let (portee_bruit, ecart) = (fini(&mut r)?, fini(&mut r)?);
                 let (longueur, largeur) = (fini(&mut r)?, fini(&mut r)?);
+                let vitesse_tourelle = fini(&mut r)?;
                 let valide = !carburant.is_empty()
+                    && vitesse_tourelle >= 0.0
                     && reservoir > 0.0
                     && consommation >= 0.0
                     && debit_plein > 0.0
@@ -930,11 +970,17 @@ fn decode(b: &[u8]) -> Result<Contenu> {
                     ecart,
                     longueur,
                     largeur,
+                    vitesse_tourelle,
                 })
             }
             _ => return Err(Invalid),
         };
-        c.unites.push(TypeUnite { id, itineraire, vitesse_marche, vitesse_course, arme, dotation, vehicule });
+        // Une arme en tourelle demande un véhicule qui a une tourelle.
+        let tourelle = vehicule.as_ref().is_some_and(|v| v.vitesse_tourelle > 0.0);
+        if armes.iter().any(|d| c.armes[d.arme.0 as usize].tourelle) && !tourelle {
+            return Err(Invalid);
+        }
+        c.unites.push(TypeUnite { id, itineraire, vitesse_marche, vitesse_course, armes, vehicule });
     }
     let n = r.count()?;
     if n > u16::MAX as usize {

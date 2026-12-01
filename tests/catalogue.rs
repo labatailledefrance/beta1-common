@@ -1,9 +1,9 @@
 //! Catalogue compilé : aller-retour, hash, refus du décodage strict.
 
 use beta1_common::catalogue::{
-    AeronefInitial, Catalogue, ClasseItineraire, Contenu, DepotInitial, GroupeInitial, IdAeronef, IdArme, IdBombe,
-    IdCombustible, IdItineraire, IdUnite, IdZombie, Motorisation, Scenario, Textes, TypeAeronef, TypeArme, TypeBombe,
-    TypeCombustible, TypeUnite, TypeZombie, VoilureFixe,
+    AeronefInitial, Catalogue, ClasseItineraire, Contenu, DepotInitial, Dotation, GroupeInitial, IdAeronef, IdArme,
+    IdBombe, IdCombustible, IdItineraire, IdUnite, IdZombie, Motorisation, Scenario, Textes, TypeAeronef, TypeArme,
+    TypeBombe, TypeCombustible, TypeUnite, TypeZombie, VoilureFixe,
 };
 use beta1_common::geo::{Pos, TileId};
 
@@ -67,31 +67,53 @@ fn contenu() -> Contenu {
             chenille: false,
             vmax: [90, 80, 70, 50, 30, 30, 0],
         }],
-        armes: vec![TypeArme {
-            id: "hk416f".into(),
-            munition: "5,56×45 mm OTAN".into(),
-            portee: 250.0,
-            portee_errants: 80.0,
-            intervalle: 60.0 / 850.0,
-            rafale: [1, 1],
-            pause: [0.7, 1.7],
-            chargeur: 30,
-            rechargement: 3.0,
-            reaction: [0.25, 1.6],
-            touche_pres: 0.55,
-            distance_touche: 55.0,
-            touche_plancher: 0.01,
-            facteur_mouvement: 0.5,
-            portee_bruit: 500.0,
-        }],
+        armes: vec![
+            TypeArme {
+                id: "hk416f".into(),
+                munition: "5,56×45 mm OTAN".into(),
+                portee: 250.0,
+                portee_errants: 80.0,
+                intervalle: 60.0 / 850.0,
+                rafale: [1, 1],
+                pause: [0.7, 1.7],
+                chargeur: 30,
+                rechargement: 3.0,
+                reaction: [0.25, 1.6],
+                touche_pres: 0.55,
+                distance_touche: 55.0,
+                touche_plancher: 0.01,
+                facteur_mouvement: 0.5,
+                portee_bruit: 500.0,
+                rayon_effet: 0.0,
+                tourelle: false,
+            },
+            TypeArme {
+                id: "m811".into(),
+                munition: "25×137 mm".into(),
+                portee: 1500.0,
+                portee_errants: 400.0,
+                intervalle: 0.3,
+                rafale: [3, 6],
+                pause: [1.0, 2.0],
+                chargeur: 150,
+                rechargement: 20.0,
+                reaction: [1.0, 2.0],
+                touche_pres: 0.9,
+                distance_touche: 400.0,
+                touche_plancher: 0.05,
+                facteur_mouvement: 0.3,
+                portee_bruit: 2500.0,
+                rayon_effet: 3.0,
+                tourelle: true,
+            },
+        ],
         unites: vec![
             TypeUnite {
                 id: "chef-de-groupe".into(),
                 itineraire: IdItineraire(0),
                 vitesse_marche: 1.4,
                 vitesse_course: 3.5,
-                arme: Some(IdArme(0)),
-                dotation: 300,
+                armes: vec![Dotation { arme: IdArme(0), coups: 300 }],
                 vehicule: None,
             },
             TypeUnite {
@@ -99,8 +121,7 @@ fn contenu() -> Contenu {
                 itineraire: IdItineraire(0),
                 vitesse_marche: 1.4,
                 vitesse_course: 3.5,
-                arme: None,
-                dotation: 0,
+                armes: vec![],
                 vehicule: None,
             },
             TypeUnite {
@@ -108,8 +129,7 @@ fn contenu() -> Contenu {
                 itineraire: IdItineraire(0),
                 vitesse_marche: 8.0,
                 vitesse_course: 25.0,
-                arme: None,
-                dotation: 0,
+                armes: vec![Dotation { arme: IdArme(1), coups: 400 }, Dotation { arme: IdArme(0), coups: 0 }],
                 vehicule: Some(Motorisation {
                     places: 9,
                     carburant: "F-34".into(),
@@ -120,6 +140,7 @@ fn contenu() -> Contenu {
                     ecart: 10.0,
                     longueur: 7.6,
                     largeur: 3.0,
+                    vitesse_tourelle: 0.8,
                 }),
             },
         ],
@@ -231,7 +252,7 @@ fn hash_change_avec_le_contenu() {
 
 #[test]
 fn refus() {
-    let cas: [fn(&mut Contenu); 46] = [
+    let cas: [fn(&mut Contenu); 52] = [
         |c| c.bombes[0].munition.clear(),
         |c| c.bombes[0].portee_largage = 0.0,
         |c| c.bombes[0].rayon_souffle = 10.0,
@@ -259,7 +280,14 @@ fn refus() {
         |c| c.scenarios[0].aeronefs[0].carburant = 1.5,
         |c| c.scenarios[0].depots[0].stocks.reverse(),
         |c| c.scenarios[0].depots[0].stocks[0].1 = -1.0,
-        |c| c.unites[0].arme = Some(IdArme(1)),
+        |c| c.unites[0].armes[0].arme = IdArme(2),
+        // Arme en tourelle sur un fantassin ; véhicule sans tourelle ; deux fois la même arme.
+        |c| c.unites[0].armes[0].arme = IdArme(1),
+        |c| c.unites[2].vehicule.as_mut().unwrap().vitesse_tourelle = 0.0,
+        |c| c.unites[2].vehicule.as_mut().unwrap().vitesse_tourelle = -1.0,
+        |c| c.unites[2].armes[1].arme = IdArme(1),
+        |c| c.unites[0].armes = vec![Dotation { arme: IdArme(0), coups: 1 }; 5],
+        |c| c.armes[1].rayon_effet = -1.0,
         |c| c.armes[0].rafale = [2, 1],
         |c| c.armes[0].touche_pres = 1.5,
         |c| c.armes[0].portee_errants = 300.0,
