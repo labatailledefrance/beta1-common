@@ -882,3 +882,64 @@ fn munitions_en_vol() {
     };
     assert!(ServerMessage::decode(&trop.encode()).is_err());
 }
+
+#[test]
+fn suivre_et_itineraires() {
+    use beta1_common::protocol::{
+        EtatItineraire, ItineraireVue, MAX_POINTS_ITINERAIRE, MAX_SUIVIES, PointItineraire, au_decimetre,
+    };
+    // Suivre : vide permis, borné, strictement croissant.
+    for unites in [vec![], vec![0, 7, 8, u32::MAX]] {
+        let m = ClientMessage::Suivre { unites };
+        assert_eq!(ClientMessage::decode(&m.encode()), Ok(m));
+    }
+    assert!(
+        ClientMessage::decode(&ClientMessage::Suivre { unites: (0..MAX_SUIVIES as u32 + 1).collect() }.encode())
+            .is_err()
+    );
+    assert!(ClientMessage::decode(&[4, 2, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F, 0]).is_err());
+
+    // Points au décimètre, d'une tile à l'autre, d'une vitesse à l'autre.
+    let p = |x: f32, y: f32, v: f32| PointItineraire::new(BREST.offset([x, y]), v);
+    let points = vec![p(3.33, -1.07, 1.5), p(480.0, 260.0, 1.5), p(1520.4, 260.0, 25.0), p(-90_000.0, 3.0, 99.0)];
+    assert_eq!(points[3].vitesse, 255);
+    assert_eq!(points[2].vitesse_ms(), 25.0);
+    assert!(points[1].pos.distance(BREST.offset([480.0, 260.0])) < 0.06);
+    assert_eq!(au_decimetre(points[2].pos), points[2].pos);
+    let it = |numero, etat, points| ItineraireVue { numero, etat, points };
+    let m = ServerMessage::Itineraires {
+        tick: 90,
+        itineraires: vec![
+            it(3, EtatItineraire::Aucun, vec![]),
+            it(4, EtatItineraire::Calcul, vec![]),
+            it(9, EtatItineraire::Pret, points.clone()),
+            it(10, EtatItineraire::Echec, vec![]),
+        ],
+    };
+    let b = m.encode();
+    assert_eq!(ServerMessage::decode(&b), Ok(m.clone()));
+    for n in 0..b.len() {
+        assert!(ServerMessage::decode(&b[..n]).is_err());
+    }
+    // Les points se recalent sur le décimètre sans dériver, même loin.
+    let long: Vec<_> = (0..MAX_POINTS_ITINERAIRE).map(|k| p(k as f32 * 37.77, (k % 7) as f32 * 0.31, 1.0)).collect();
+    let m = ServerMessage::Itineraires { tick: 1, itineraires: vec![it(1, EtatItineraire::Pret, long)] };
+    assert_eq!(ServerMessage::decode(&m.encode()), Ok(m));
+
+    let refuse = |m: ServerMessage| assert!(ServerMessage::decode(&m.encode()).is_err(), "{m:?}");
+    refuse(ServerMessage::Itineraires { tick: 1, itineraires: vec![it(1, EtatItineraire::Pret, vec![])] });
+    refuse(ServerMessage::Itineraires {
+        tick: 1,
+        itineraires: vec![it(1, EtatItineraire::Pret, vec![points[0]; MAX_POINTS_ITINERAIRE + 1])],
+    });
+    refuse(ServerMessage::Itineraires {
+        tick: 1,
+        itineraires: vec![it(1, EtatItineraire::Pret, vec![points[0], p(100_010.0, 0.0, 1.0)])],
+    });
+    refuse(ServerMessage::Itineraires {
+        tick: 1,
+        itineraires: (0..MAX_SUIVIES as u32 + 1).map(|n| it(n, EtatItineraire::Aucun, vec![])).collect(),
+    });
+    // État inconnu.
+    assert!(ServerMessage::decode(&[12, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 4]).is_err());
+}

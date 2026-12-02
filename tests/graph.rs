@@ -117,3 +117,12 @@ fn incoherent() {
     resceller(&mut f);
     assert!(RoadGraph::decode(&f).is_err(), "taille annoncée");
 }
+
+#[test]
+fn csr() {
+    // Arêtes 0 : 0–1 (arcs 0 : 0→1, 1 : 1→0), 1 : 1–2 (arcs 2 : 1→2, 3 : 2→1).
+    let (debut, tete, arcs) = graphe().csr();
+    assert_eq!(debut, vec![0, 1, 3, 4]);
+    assert_eq!(arcs, vec![0, 1, 2, 3]);
+    assert_eq!(tete, vec![1, 0, 2, 1]);
+}

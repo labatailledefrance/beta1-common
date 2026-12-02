@@ -116,6 +116,39 @@ impl RoadGraph {
     pub fn edge_count(&self) -> usize {
         self.u.len()
     }
+    /// Graphe orienté en CSR, entrée de la CCH (même rangement à la chaîne et au serveur) :
+    /// l'arête `e` donne l'arc `2e` (u → v) et l'arc `2e + 1` (v → u) ; les arcs sont rangés
+    /// par nœud de départ, dans l'ordre de leurs numéros. Rend `(debut, tete, arcs)` : arcs
+    /// du nœud `q` aux positions `debut[q]..debut[q + 1]`, nœud d'arrivée `tete[p]` et numéro
+    /// d'arc `arcs[p]` de la position `p` (l'« arc d'entrée » de la CCH est la position).
+    pub fn csr(&self) -> (Vec<u32>, Vec<u32>, Vec<u32>) {
+        let (n, m) = (self.node_count(), self.edge_count());
+        let mut debut = vec![0u32; n + 1];
+        for (&u, &v) in self.u.iter().zip(&self.v) {
+            for q in [u, v] {
+                if let Some(d) = debut.get_mut(q as usize + 1) {
+                    *d += 1;
+                }
+            }
+        }
+        for k in 0..n {
+            debut[k + 1] += debut[k];
+        }
+        let mut curseur = debut.clone();
+        let (mut tete, mut arcs) = (vec![0u32; 2 * m], vec![0u32; 2 * m]);
+        for a in 0..2 * m {
+            let e = a / 2;
+            let (q, t) = if a.is_multiple_of(2) { (self.u[e], self.v[e]) } else { (self.v[e], self.u[e]) };
+            let Some(c) = curseur.get_mut(q as usize) else { continue };
+            let p = *c as usize;
+            *c += 1;
+            if let (Some(x), Some(y)) = (tete.get_mut(p), arcs.get_mut(p)) {
+                *x = t;
+                *y = a as u32;
+            }
+        }
+        (debut, tete, arcs)
+    }
     /// Points de l'arête `e`.
     pub fn edge_points(&self, e: usize) -> &[[i32; 2]] {
         match (self.geometry_start.get(e), self.geometry_start.get(e + 1)) {
