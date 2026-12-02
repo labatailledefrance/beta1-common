@@ -10,7 +10,7 @@
 //!
 //! Hors du fingerprint du protocole : il a sa propre version ([`FORMAT`]).
 //! Ordre de l'encodage : mods, zombies, itinéraires, armes, bombes, combustibles,
-//! unités, aéronefs, scénarios, textes ; chaque liste ne renvoie qu'à celles d'avant. Décodage strict :
+//! unités, aéronefs, constructions, scénarios, textes ; chaque liste ne renvoie qu'à celles d'avant. Décodage strict :
 //! identifiants valides et triés, indices dans les bornes, réels finis ; une
 //! seule écriture possible, fuzzée.
 
@@ -18,7 +18,7 @@ use crate::codec::{Invalid, Reader, Result, Writer};
 use crate::geo::{Pos, TileId, ZONES};
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 11;
+pub const FORMAT: u8 = 12;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Identifiant d'objet ou de mod : minuscules ASCII, chiffres, tirets, commence par une lettre.
@@ -315,6 +315,60 @@ pub struct VoilureFixe {
     pub virage: f32,
 }
 
+/// Indice d'un type de construction dans le catalogue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct IdConstruction(pub u16);
+
+/// Catégorie d'une construction (CONSTRUCTIONS.md) : où le joueur la trouve.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Categorie {
+    /// Obstacles et défenses.
+    Defenses = 0,
+    /// Franchissement et circulation.
+    Franchissement = 1,
+    /// Logistique et soutien.
+    Soutien = 2,
+}
+
+impl Categorie {
+    /// Toutes, dans l'ordre des codes.
+    pub const TOUTES: [Categorie; 3] = [Categorie::Defenses, Categorie::Franchissement, Categorie::Soutien];
+}
+
+/// Type de construction compilé (CONSTRUCTIONS.md) : un élément, posé en chantier,
+/// que des bâtisseurs bâtissent avec des matériaux pris au dépôt. Mètres, secondes.
+///
+/// L'élément est un pavé : `longueur` le long de son axe (son cap), `largeur` en
+/// travers. Bâti, il ferme le passage de ses cases aux piétons, aux véhicules et
+/// aux zombies.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TypeConstruction {
+    /// Identifiant.
+    pub id: String,
+    /// Catégorie.
+    pub categorie: Categorie,
+    /// Longueur (m), le long de son axe.
+    pub longueur: f32,
+    /// Largeur (m), en travers.
+    pub largeur: f32,
+    /// Hauteur (m) : un élément empilé se pose à cette hauteur au-dessus du précédent.
+    pub hauteur: f32,
+    /// Niveaux au plus : 1, on n'empile rien dessus ; 2, un élément du même type peut s'y poser, etc.
+    pub niveaux: u8,
+    /// Matériaux à prendre au dépôt : (ressource, quantité), ressources triées sans doublon ;
+    /// nom exact de RESOURCES.md. La terre, prise sur place, n'en fait pas partie.
+    pub cout: Vec<(String, f32)>,
+    /// Types d'unités qui la bâtissent, triés, sans doublon, au moins un.
+    pub batisseurs: Vec<IdUnite>,
+    /// Bâtisseurs présents au moins pour que le travail avance.
+    pub batisseurs_min: u16,
+    /// Durée du travail (s) ; elle ne dépend pas du nombre de bâtisseurs (CONSTRUCTIONS.md).
+    pub duree: f32,
+}
+
+/// Niveaux d'empilement au plus d'un type de construction.
+pub const MAX_NIVEAUX: u8 = 4;
+
 /// Groupe placé au départ : une position, des membres (le premier commande, D-01).
 #[derive(Debug, Clone, PartialEq)]
 pub struct GroupeInitial {
@@ -406,6 +460,8 @@ pub struct Contenu {
     pub unites: Vec<TypeUnite>,
     /// Types d'aéronefs, triés par identifiant ; l'indice est un [`IdAeronef`].
     pub aeronefs: Vec<TypeAeronef>,
+    /// Types de constructions, triés par identifiant ; l'indice est un [`IdConstruction`].
+    pub constructions: Vec<TypeConstruction>,
     /// Textes, dans l'ordre des mods.
     pub textes: Vec<Textes>,
 }
@@ -514,6 +570,18 @@ impl Catalogue {
     /// Type d'aéronef ; l'indice vient du catalogue lui-même.
     pub fn aeronef(&self, id: IdAeronef) -> Option<&TypeAeronef> {
         self.contenu.aeronefs.get(id.0 as usize)
+    }
+    /// Types de constructions.
+    pub fn constructions(&self) -> &[TypeConstruction] {
+        &self.contenu.constructions
+    }
+    /// Type de construction par identifiant.
+    pub fn id_construction(&self, id: &str) -> Option<IdConstruction> {
+        self.contenu.constructions.binary_search_by(|c| c.id.as_str().cmp(id)).ok().map(|i| IdConstruction(i as u16))
+    }
+    /// Type de construction ; l'indice vient du catalogue lui-même.
+    pub fn construction(&self, id: IdConstruction) -> Option<&TypeConstruction> {
+        self.contenu.constructions.get(id.0 as usize)
     }
     /// Textes Fluent, dans l'ordre des mods.
     pub fn textes(&self) -> &[Textes] {
@@ -677,6 +745,26 @@ fn encode(c: &Contenu) -> Vec<u8> {
                 w.u16(n);
             }
         }
+    }
+    w.varint(c.constructions.len() as u64);
+    for x in &c.constructions {
+        w.string(&x.id);
+        w.u8(x.categorie as u8);
+        for v in [x.longueur, x.largeur, x.hauteur] {
+            w.f32(v);
+        }
+        w.u8(x.niveaux);
+        w.varint(x.cout.len() as u64);
+        for (ressource, quantite) in &x.cout {
+            w.string(ressource);
+            w.f32(*quantite);
+        }
+        w.varint(x.batisseurs.len() as u64);
+        for b in &x.batisseurs {
+            w.u16(b.0);
+        }
+        w.u16(x.batisseurs_min);
+        w.f32(x.duree);
     }
     w.varint(c.scenarios.len() as u64);
     for s in &c.scenarios {
@@ -1039,6 +1127,62 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             portee_bruit,
             voilure_fixe,
             emport,
+        });
+    }
+    let n = r.count()?;
+    if n > u16::MAX as usize {
+        return Err(Invalid);
+    }
+    for _ in 0..n {
+        let id = identifiant(&mut r, c.constructions.last().map(|x| x.id.as_str()))?;
+        let categorie = match r.u8()? {
+            0 => Categorie::Defenses,
+            1 => Categorie::Franchissement,
+            2 => Categorie::Soutien,
+            _ => return Err(Invalid),
+        };
+        let (longueur, largeur, hauteur) = (fini(&mut r)?, fini(&mut r)?, fini(&mut r)?);
+        let niveaux = r.u8()?;
+        let k = r.count()?;
+        let mut cout: Vec<(String, f32)> = Vec::with_capacity(k / 8);
+        for _ in 0..k {
+            let ressource = r.string()?;
+            let quantite = fini(&mut r)?;
+            if ressource.is_empty() || quantite <= 0.0 || cout.last().is_some_and(|(p, _)| *p >= ressource) {
+                return Err(Invalid);
+            }
+            cout.push((ressource, quantite));
+        }
+        let k = r.count()?;
+        let mut batisseurs: Vec<IdUnite> = Vec::with_capacity(k / 2);
+        for _ in 0..k {
+            let b = IdUnite(r.u16()?);
+            if b.0 as usize >= c.unites.len() || batisseurs.last().is_some_and(|p| *p >= b) {
+                return Err(Invalid);
+            }
+            batisseurs.push(b);
+        }
+        let batisseurs_min = r.u16()?;
+        let duree = fini(&mut r)?;
+        let valide = [longueur, largeur, hauteur].iter().all(|v| *v > 0.0)
+            && (1..=MAX_NIVEAUX).contains(&niveaux)
+            && !batisseurs.is_empty()
+            && batisseurs_min >= 1
+            && duree > 0.0;
+        if !valide {
+            return Err(Invalid);
+        }
+        c.constructions.push(TypeConstruction {
+            id,
+            categorie,
+            longueur,
+            largeur,
+            hauteur,
+            niveaux,
+            cout,
+            batisseurs,
+            batisseurs_min,
+            duree,
         });
     }
     for _ in 0..r.count()? {

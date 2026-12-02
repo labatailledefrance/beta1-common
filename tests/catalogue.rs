@@ -1,9 +1,9 @@
 //! Catalogue compilé : aller-retour, hash, refus du décodage strict.
 
 use beta1_common::catalogue::{
-    AeronefInitial, Catalogue, ClasseItineraire, Contenu, DepotInitial, Dotation, GroupeInitial, IdAeronef, IdArme,
-    IdBombe, IdCombustible, IdItineraire, IdUnite, IdZombie, Motorisation, Scenario, Textes, TypeAeronef, TypeArme,
-    TypeBombe, TypeCombustible, TypeUnite, TypeZombie, VoilureFixe,
+    AeronefInitial, Catalogue, Categorie, ClasseItineraire, Contenu, DepotInitial, Dotation, GroupeInitial, IdAeronef,
+    IdArme, IdBombe, IdCombustible, IdConstruction, IdItineraire, IdUnite, IdZombie, Motorisation, Scenario, Textes,
+    TypeAeronef, TypeArme, TypeBombe, TypeCombustible, TypeConstruction, TypeUnite, TypeZombie, VoilureFixe,
 };
 use beta1_common::geo::{Pos, TileId};
 
@@ -203,6 +203,32 @@ fn contenu() -> Contenu {
                 emport: Some((IdBombe(0), 6)),
             },
         ],
+        constructions: vec![
+            TypeConstruction {
+                id: "bremer".into(),
+                categorie: Categorie::Defenses,
+                longueur: 1.2,
+                largeur: 2.5,
+                hauteur: 3.6,
+                niveaux: 1,
+                cout: vec![("Éléments en béton préfabriqués".into(), 1.0)],
+                batisseurs: vec![IdUnite(0), IdUnite(1)],
+                batisseurs_min: 2,
+                duree: 600.0,
+            },
+            TypeConstruction {
+                id: "hesco".into(),
+                categorie: Categorie::Defenses,
+                longueur: 1.06,
+                largeur: 1.06,
+                hauteur: 1.37,
+                niveaux: 2,
+                cout: vec![],
+                batisseurs: vec![IdUnite(1)],
+                batisseurs_min: 1,
+                duree: 900.0,
+            },
+        ],
         textes: vec![Textes { module: "base".into(), chemin: "locales/fr/base.ftl".into(), source: "a = b\n".into() }],
     }
 }
@@ -240,6 +266,10 @@ fn aller_retour() {
     let s = d.scenario("officiel").unwrap();
     assert_eq!(s.aeronefs.len(), 1);
     assert_eq!(s.depots[0].stocks[0].0, "F-34");
+    assert_eq!(d.id_construction("hesco"), Some(IdConstruction(1)));
+    assert_eq!(d.construction(IdConstruction(0)).map(|c| c.batisseurs_min), Some(2));
+    assert!(d.construction(IdConstruction(2)).is_none());
+    assert_eq!(d.constructions()[1].niveaux, 2);
 }
 
 #[test]
@@ -252,7 +282,18 @@ fn hash_change_avec_le_contenu() {
 
 #[test]
 fn refus() {
-    let cas: [fn(&mut Contenu); 52] = [
+    let cas: [fn(&mut Contenu); 63] = [
+        |c| c.constructions.swap(0, 1),
+        |c| c.constructions[0].longueur = 0.0,
+        |c| c.constructions[0].hauteur = f32::NAN,
+        |c| c.constructions[0].niveaux = 0,
+        |c| c.constructions[0].niveaux = 5,
+        |c| c.constructions[0].cout[0].1 = 0.0,
+        |c| c.constructions[0].cout = vec![("b".into(), 1.0), ("a".into(), 1.0)],
+        |c| c.constructions[0].batisseurs = vec![IdUnite(1), IdUnite(0)],
+        |c| c.constructions[0].batisseurs = vec![IdUnite(3)],
+        |c| c.constructions[1].batisseurs.clear(),
+        |c| c.constructions[1].batisseurs_min = 0,
         |c| c.bombes[0].munition.clear(),
         |c| c.bombes[0].portee_largage = 0.0,
         |c| c.bombes[0].rayon_souffle = 10.0,
