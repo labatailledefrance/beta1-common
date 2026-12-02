@@ -4,6 +4,7 @@
 //! - [`astres`] : soleil et lune pour l'heure et le lieu réels (A-11, jour et nuit) ;
 //! - [`catalogue`] : catalogue compilé (types, scénarios, textes), serveur → client au handshake ;
 //! - [`affichage`] : affichage compilé (styles régionaux), hors du hash d'état, serveur → client au handshake ;
+//! - [`emprise`] : emprise au sol d'une construction, recouvrements, cases touchées (serveur et client) ;
 //! - [`carte`] : carte de fond, pyramide de tuiles de 250 × 250 pixels (chaîne → client) ;
 //! - [`geo`] : positions (tile de 1 km + position locale f32 centrée, C-01) ;
 //! - [`codec`] : `Reader` et `Writer` binaires, bornés : une entrée hostile ne
@@ -24,6 +25,7 @@ pub mod astres;
 pub mod carte;
 pub mod catalogue;
 pub mod codec;
+pub mod emprise;
 mod fichier;
 pub mod geo;
 pub mod geodesie;

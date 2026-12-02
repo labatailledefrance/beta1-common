@@ -34,6 +34,13 @@
 //! Le feu (A-06) : toutes les 2 s, l'état des tiles où il y a du feu, proches de
 //! la vue, si elles ont changé depuis le dernier envoi ([`ServerMessage::Feux`]) :
 //! cases en feu et cases brûlées, en plages de cases consécutives.
+//!
+//! Les constructions (CONSTRUCTIONS.md) : un joueur pose un chantier par l'ordre
+//! [`Consigne::Construire`], même sans unité ; des bâtisseurs le bâtissent
+//! ([`Consigne::Batir`]). Toutes les 0,5 s, chaque client reçoit les constructions
+//! (chantiers compris) des tiles proches de sa vue qui ont changé
+//! ([`ServerMessage::Constructions`]), et les dépôts proches quand leurs stocks
+//! changent ([`ServerMessage::Depots`]).
 
 use crate::codec::{Invalid, Reader, Result, Writer};
 use crate::geo::{Pos, TileId};
@@ -261,6 +268,75 @@ impl FeuTile {
     }
 }
 
+/// Tiles au plus dans un [`ServerMessage::Constructions`].
+pub const MAX_TILES_CONSTRUCTIONS: usize = 64;
+/// Octets visés par message [`ServerMessage::Constructions`] (24 ko au plus deux fois par seconde,
+/// seulement quand des constructions changent près de la vue).
+pub const BUDGET_CONSTRUCTIONS: usize = 24_000;
+/// Rayon autour de la vue où le client reçoit les constructions (m).
+pub const RAYON_CONSTRUCTIONS: f32 = 5000.0;
+/// Avancement d'une construction bâtie.
+pub const BATIE: u8 = 255;
+/// Drapeau d'un chantier : il attend des matériaux qu'aucun dépôt à portée n'a.
+pub const C_MATERIAUX: u8 = 1;
+/// Drapeau d'un chantier : il attend des bâtisseurs (moins que le minimum sur place).
+pub const C_BATISSEURS: u8 = 2;
+/// Drapeau d'un chantier : son emprise est occupée (zombies, unités), le travail attend.
+pub const C_OCCUPEE: u8 = 4;
+/// Dépôts au plus dans un [`ServerMessage::Depots`].
+pub const MAX_DEPOTS_VUS: usize = 64;
+/// Ressources au plus d'un dépôt vu.
+pub const MAX_STOCKS_DEPOT: usize = 64;
+
+/// Une construction vue par le client, bâtie ou en chantier.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ConstructionVue {
+    /// Numéro (celui de [`Consigne::Batir`] ne sert pas : on bâtit une zone).
+    pub numero: u32,
+    /// Type (indice dans les constructions du catalogue).
+    pub genre: u16,
+    /// Centre de l'emprise au sol, dans le repère de sa tile (m, au 1/64 m, dans [-500, 500[,
+    /// comme une [`Pos`]).
+    pub local: [f32; 2],
+    /// Cap de son axe (longueur), en 1/256 de tour depuis l'est.
+    pub cap: u8,
+    /// Niveau : 0 au sol, 1 posé sur un élément du même type, etc.
+    pub niveau: u8,
+    /// Avancement du travail, en 1/255 ; [`BATIE`] : bâtie.
+    pub avancement: u8,
+    /// Drapeaux `C_*` d'un chantier (0 pour une construction bâtie).
+    pub drapeaux: u8,
+}
+
+/// Constructions d'une tile, numéros strictement croissants ; une liste vide : il n'y en a plus.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConstructionsTile {
+    /// Tile.
+    pub tile: TileId,
+    /// Constructions.
+    pub liste: Vec<ConstructionVue>,
+}
+
+impl ConstructionsTile {
+    /// Taille encodée (octets), au plus.
+    pub fn taille(&self) -> usize {
+        8 + 3 + self.liste.len() * 15
+    }
+}
+
+/// Un dépôt vu par le client (SYSTEMES, logistique) : ce qu'on y prend dans son rayon.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DepotVue {
+    /// Numéro.
+    pub numero: u32,
+    /// Position.
+    pub pos: Pos,
+    /// Rayon où l'on y puise (m).
+    pub rayon: f32,
+    /// (ressource, quantité), ressources strictement croissantes (nom exact de RESOURCES.md).
+    pub stocks: Vec<(String, f32)>,
+}
+
 /// Forme d'un circuit de patrouille.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Forme {
@@ -422,6 +498,26 @@ pub enum Consigne {
         de: Pos,
         /// Dernier point visé (le même que `de` : toutes les bombes sur un point).
         a: Pos,
+    },
+    /// Poser un chantier (CONSTRUCTIONS.md) : un élément de ce type, centré en `pos`, son axe
+    /// au cap `cap`, au niveau `niveau` ; les unités qui savent le bâtir (le catalogue le dit)
+    /// vont **bâtir** autour de lui ([`Consigne::Batir`]), les autres l'ignorent. Le seul
+    /// ordre qu'on peut donner sans unité.
+    Construire {
+        /// Type (indice dans les constructions du catalogue).
+        construction: u16,
+        /// Centre de l'emprise au sol.
+        pos: Pos,
+        /// Cap de son axe, en 1/256 de tour depuis l'est.
+        cap: u8,
+        /// Niveau : 0 au sol, 1 sur un élément du même type, etc.
+        niveau: u8,
+    },
+    /// Bâtir les chantiers ouverts autour de `zone`, le plus proche d'abord, et ceux qu'on y
+    /// posera ensuite. Seules les unités qui savent bâtir y vont.
+    Batir {
+        /// Centre de la zone.
+        zone: Pos,
     },
 }
 
@@ -811,6 +907,22 @@ pub enum ServerMessage {
         /// Tiles, strictement croissantes.
         tiles: Vec<FeuTile>,
     },
+    /// Constructions des tiles proches de la vue qui ont changé depuis le dernier envoi
+    /// (ou qu'il n'a jamais reçues) ; une tile absente est inchangée.
+    Constructions {
+        /// Tick de cet état.
+        tick: u64,
+        /// Tiles, strictement croissantes.
+        tiles: Vec<ConstructionsTile>,
+    },
+    /// Dépôts à moins de [`RAYON_UNITES`] de la vue, tous, quand l'un d'eux a changé :
+    /// la liste remplace la précédente.
+    Depots {
+        /// Tick de cet état.
+        tick: u64,
+        /// Dépôts, numéros strictement croissants.
+        depots: Vec<DepotVue>,
+    },
 }
 
 const C_HELLO: u8 = 1;
@@ -822,6 +934,8 @@ const CONSIGNE_EMBARQUER: u8 = 2;
 const CONSIGNE_DEBARQUER: u8 = 3;
 const CONSIGNE_PATROUILLER: u8 = 4;
 const CONSIGNE_FRAPPER: u8 = 5;
+const CONSIGNE_CONSTRUIRE: u8 = 6;
+const CONSIGNE_BATIR: u8 = 7;
 const S_WELCOME: u8 = 1;
 const S_REJECTED: u8 = 2;
 const S_STATE: u8 = 3;
@@ -831,6 +945,8 @@ const S_COMPTES: u8 = 6;
 const S_UNITES: u8 = 7;
 const S_METEO: u8 = 8;
 const S_FEUX: u8 = 9;
+const S_CONSTRUCTIONS: u8 = 10;
+const S_DEPOTS: u8 = 11;
 /// Bit des drapeaux d'un aéronef : il suit un axe de frappe.
 const A_FRAPPE: u8 = 0x20;
 /// Zones de projection valides (bits de [`Depart::zones`]).
@@ -885,6 +1001,17 @@ impl ClientMessage {
                         w.pos(*de);
                         w.pos(*a);
                     }
+                    Consigne::Construire { construction, pos, cap, niveau } => {
+                        w.u8(CONSIGNE_CONSTRUIRE);
+                        w.u16(*construction);
+                        w.pos(*pos);
+                        w.u8(*cap);
+                        w.u8(*niveau);
+                    }
+                    Consigne::Batir { zone } => {
+                        w.u8(CONSIGNE_BATIR);
+                        w.pos(*zone);
+                    }
                 }
             }
         }
@@ -909,7 +1036,7 @@ impl ClientMessage {
             }
             C_ORDRE => {
                 let k = r.count()?;
-                if k == 0 || k > MAX_UNITES_ORDRE {
+                if k > MAX_UNITES_ORDRE {
                     return Err(Invalid);
                 }
                 let mut unites = Vec::with_capacity(k);
@@ -928,8 +1055,20 @@ impl ClientMessage {
                     CONSIGNE_DEBARQUER => Consigne::Debarquer,
                     CONSIGNE_PATROUILLER => Consigne::Patrouiller(lire_patrouille(&mut r)?),
                     CONSIGNE_FRAPPER => Consigne::Frapper { de: r.pos()?, a: r.pos()? },
+                    CONSIGNE_CONSTRUIRE => {
+                        let (construction, pos, cap, niveau) = (r.u16()?, r.pos()?, r.u8()?, r.u8()?);
+                        if niveau >= crate::catalogue::MAX_NIVEAUX {
+                            return Err(Invalid);
+                        }
+                        Consigne::Construire { construction, pos, cap, niveau }
+                    }
+                    CONSIGNE_BATIR => Consigne::Batir { zone: r.pos()? },
                     _ => return Err(Invalid),
                 };
+                // Sans unité : seulement pour poser un chantier.
+                if unites.is_empty() && !matches!(consigne, Consigne::Construire { .. }) {
+                    return Err(Invalid);
+                }
                 ClientMessage::Ordre { unites, consigne }
             }
             _ => return Err(Invalid),
@@ -1112,6 +1251,45 @@ impl ServerMessage {
                     w.tile(t.tile);
                     ecrire_plages(&mut w, &t.en_feu);
                     ecrire_plages(&mut w, &t.brulees);
+                }
+            }
+            ServerMessage::Constructions { tick, tiles } => {
+                w.u8(S_CONSTRUCTIONS);
+                w.u64(*tick);
+                w.varint(tiles.len() as u64);
+                for t in tiles {
+                    w.tile(t.tile);
+                    w.varint(t.liste.len() as u64);
+                    let mut suivant = 0u64;
+                    for c in &t.liste {
+                        w.varint(u64::from(c.numero).saturating_sub(suivant));
+                        suivant = u64::from(c.numero) + 1;
+                        w.u16(c.genre);
+                        for v in c.local {
+                            w.i16((v * 64.0).round().clamp(-32_000.0, 31_999.0) as i16);
+                        }
+                        w.u8(c.cap);
+                        w.u8(c.niveau);
+                        w.u8(c.avancement);
+                        w.u8(c.drapeaux);
+                    }
+                }
+            }
+            ServerMessage::Depots { tick, depots } => {
+                w.u8(S_DEPOTS);
+                w.u64(*tick);
+                w.varint(depots.len() as u64);
+                let mut suivant = 0u64;
+                for d in depots {
+                    w.varint(u64::from(d.numero).saturating_sub(suivant));
+                    suivant = u64::from(d.numero) + 1;
+                    w.pos(d.pos);
+                    w.f32(d.rayon);
+                    w.varint(d.stocks.len() as u64);
+                    for (ressource, quantite) in &d.stocks {
+                        w.string(ressource);
+                        w.f32(*quantite);
+                    }
                 }
             }
             ServerMessage::Meteo { tick, meteo } => {
@@ -1388,6 +1566,87 @@ impl ServerMessage {
                     tiles.push(FeuTile { tile, en_feu, brulees });
                 }
                 ServerMessage::Feux { tick, tiles }
+            }
+            S_CONSTRUCTIONS => {
+                let tick = r.u64()?;
+                let n = r.count()?;
+                if n > MAX_TILES_CONSTRUCTIONS {
+                    return Err(Invalid);
+                }
+                let mut tiles: Vec<ConstructionsTile> = Vec::with_capacity(n / 8);
+                for _ in 0..n {
+                    let tile = r.tile()?;
+                    if tiles.last().is_some_and(|p| p.tile >= tile) {
+                        return Err(Invalid);
+                    }
+                    // Une construction tient au moins en 11 octets.
+                    let k = r.count()?;
+                    let mut liste = Vec::with_capacity(k / 11);
+                    let mut suivant = 0u64;
+                    for _ in 0..k {
+                        let numero = suivant.checked_add(r.varint()?).ok_or(Invalid)?;
+                        let numero = u32::try_from(numero).map_err(|_| Invalid)?;
+                        suivant = u64::from(numero) + 1;
+                        let genre = r.u16()?;
+                        let mut local = [0.0; 2];
+                        for l in &mut local {
+                            let v = r.i16()?;
+                            if !(-32_000..=31_999).contains(&v) {
+                                return Err(Invalid);
+                            }
+                            *l = f32::from(v) / 64.0;
+                        }
+                        let (cap, niveau, avancement, drapeaux) = (r.u8()?, r.u8()?, r.u8()?, r.u8()?);
+                        let valide = niveau < crate::catalogue::MAX_NIVEAUX
+                            && drapeaux & !(C_MATERIAUX | C_BATISSEURS | C_OCCUPEE) == 0
+                            && (avancement < BATIE || drapeaux == 0);
+                        if !valide {
+                            return Err(Invalid);
+                        }
+                        liste.push(ConstructionVue { numero, genre, local, cap, niveau, avancement, drapeaux });
+                    }
+                    tiles.push(ConstructionsTile { tile, liste });
+                }
+                ServerMessage::Constructions { tick, tiles }
+            }
+            S_DEPOTS => {
+                let tick = r.u64()?;
+                let n = r.count()?;
+                if n > MAX_DEPOTS_VUS {
+                    return Err(Invalid);
+                }
+                let mut depots: Vec<DepotVue> = Vec::with_capacity(n);
+                let mut suivant = 0u64;
+                for _ in 0..n {
+                    let numero = suivant.checked_add(r.varint()?).ok_or(Invalid)?;
+                    let numero = u32::try_from(numero).map_err(|_| Invalid)?;
+                    suivant = u64::from(numero) + 1;
+                    let pos = r.pos()?;
+                    let rayon = r.f32()?;
+                    if !(rayon.is_finite() && rayon >= 0.0) || rayon.to_bits() == (-0.0f32).to_bits() {
+                        return Err(Invalid);
+                    }
+                    let k = r.count()?;
+                    if k > MAX_STOCKS_DEPOT {
+                        return Err(Invalid);
+                    }
+                    let mut stocks: Vec<(String, f32)> = Vec::with_capacity(k);
+                    for _ in 0..k {
+                        let ressource = r.string()?;
+                        let quantite = r.f32()?;
+                        let valide = !ressource.is_empty()
+                            && quantite.is_finite()
+                            && quantite >= 0.0
+                            && quantite.to_bits() != (-0.0f32).to_bits()
+                            && stocks.last().is_none_or(|(p, _)| *p < ressource);
+                        if !valide {
+                            return Err(Invalid);
+                        }
+                        stocks.push((ressource, quantite));
+                    }
+                    depots.push(DepotVue { numero, pos, rayon, stocks });
+                }
+                ServerMessage::Depots { tick, depots }
             }
             S_COMPTES => {
                 let tick = r.u64()?;

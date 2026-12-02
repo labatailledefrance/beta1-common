@@ -11,7 +11,7 @@
 //! Pour l'instant : les **styles régionaux** des bâtiments, par département
 //! (teintes des murs et des toits selon le matériau de la BD TOPO, façades), et
 //! le **modèle 3D** de chaque type d'unité ou d'aéronef (`modeles/vehicules.p24v`
-//! de beta1-assets). Hors du
+//! de beta1-assets) et de chaque construction (`modeles/constructions.p24v`). Hors du
 //! fingerprint du protocole : format propre ([`FORMAT`]). Décodage strict,
 //! une seule écriture possible, fuzzé.
 
@@ -19,7 +19,7 @@ use crate::catalogue::identifiant_valide;
 use crate::codec::{Invalid, Reader, Result, Writer};
 
 /// Version de l'encodage binaire de l'affichage.
-pub const FORMAT: u8 = 3;
+pub const FORMAT: u8 = 4;
 const MAGIC: &[u8; 4] = b"AFFI";
 
 /// Matériaux des murs, dans l'ordre des codes (premier chiffre du code des
@@ -109,6 +109,18 @@ pub enum GenreModele {
     Unite = 0,
     /// Type d'aéronef.
     Aeronef = 1,
+    /// Type de construction.
+    Construction = 2,
+}
+
+impl GenreModele {
+    /// Fichier de la publication d'assets où sont les modèles de ce genre.
+    pub fn fichier(self) -> &'static str {
+        match self {
+            GenreModele::Unite | GenreModele::Aeronef => "modeles/vehicules.p24v",
+            GenreModele::Construction => "modeles/constructions.p24v",
+        }
+    }
 }
 
 /// Modèle 3D d'un type du catalogue.
@@ -118,7 +130,8 @@ pub struct Modele {
     pub genre: GenreModele,
     /// Identifiant de l'objet dans le catalogue.
     pub id: String,
-    /// Nom du modèle dans `modeles/vehicules.p24v` (identifiant du manifeste de beta1-assets, sans l'auteur).
+    /// Nom du modèle dans le fichier de son genre ([`GenreModele::fichier`]) : identifiant du
+    /// manifeste de beta1-assets, sans l'auteur.
     pub modele: String,
 }
 
@@ -290,6 +303,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
         let genre = match r.u8()? {
             0 => GenreModele::Unite,
             1 => GenreModele::Aeronef,
+            2 => GenreModele::Construction,
             _ => return Err(Invalid),
         };
         let (id, modele) = (r.string()?, r.string()?);
@@ -331,6 +345,7 @@ mod tests {
                 m(GenreModele::Unite, "leclerc", "leclerc-xlr"),
                 m(GenreModele::Unite, "vbci", "vbci"),
                 m(GenreModele::Aeronef, "nh90-caiman-tth", "nh90-caiman"),
+                m(GenreModele::Construction, "hesco", "hesco"),
             ],
         };
         let a = Affichage::new(c.clone()).unwrap_or_else(|_| panic!());
@@ -343,6 +358,8 @@ mod tests {
         assert_eq!(a.modele(GenreModele::Unite, "leclerc"), Some("leclerc-xlr"));
         assert_eq!(a.modele(GenreModele::Aeronef, "nh90-caiman-tth"), Some("nh90-caiman"));
         assert_eq!(a.modele(GenreModele::Unite, "nh90-caiman-tth"), None);
+        assert_eq!(a.modele(GenreModele::Construction, "hesco"), Some("hesco"));
+        assert_eq!(GenreModele::Construction.fichier(), "modeles/constructions.p24v");
         // Modèles non triés, en double, ou nom invalide.
         for modeles in [
             vec![m(GenreModele::Aeronef, "a", "a"), m(GenreModele::Unite, "b", "b")],

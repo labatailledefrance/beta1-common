@@ -444,6 +444,16 @@ fn ordres() {
             unites: vec![8, 9],
             consigne: Consigne::Frapper { de: BREST, a: BREST.offset([800.0, 0.0]) },
         },
+        // Un chantier se pose sans unité, ou avec ses bâtisseurs.
+        ClientMessage::Ordre {
+            unites: vec![],
+            consigne: Consigne::Construire { construction: 2, pos: BREST, cap: 200, niveau: 0 },
+        },
+        ClientMessage::Ordre {
+            unites: vec![4, 5],
+            consigne: Consigne::Construire { construction: u16::MAX, pos: BREST, cap: 0, niveau: 3 },
+        },
+        ClientMessage::Ordre { unites: vec![4, 5], consigne: Consigne::Batir { zone: BREST } },
     ] {
         let b = c.encode();
         assert!(b.len() <= beta1_common::protocol::MAX_CLIENT_MESSAGE);
@@ -459,6 +469,18 @@ fn ordres() {
     // Aéronef au-delà de u32, varint non minimal : refusés.
     refuse(&[3, 1, 5, 2, 0x80, 0x80, 0x80, 0x80, 0x10]);
     refuse(&[3, 1, 5, 2, 0x89, 0x00]);
+    // Bâtir sans unité, chantier au-delà du dernier niveau : refusés.
+    let mut b = ClientMessage::Ordre { unites: vec![1], consigne: Consigne::Batir { zone: BREST } }.encode();
+    b.remove(2);
+    b[1] = 0;
+    refuse(&b);
+    let mut b = ClientMessage::Ordre {
+        unites: vec![],
+        consigne: Consigne::Construire { construction: 0, pos: BREST, cap: 0, niveau: 3 },
+    }
+    .encode();
+    *b.last_mut().unwrap() = beta1_common::catalogue::MAX_NIVEAUX;
+    refuse(&b);
     // Tronqué.
     let b = ClientMessage::Ordre { unites: vec![1, 2], consigne: rejoindre }.encode();
     for n in 0..b.len() {
@@ -754,6 +776,73 @@ fn feux() {
             _ => 0,
         }
     }
+}
+
+#[test]
+fn constructions_et_depots() {
+    use beta1_common::protocol::{
+        BATIE, C_BATISSEURS, C_MATERIAUX, ConstructionVue, ConstructionsTile, DepotVue, MAX_DEPOTS_VUS,
+        MAX_TILES_CONSTRUCTIONS,
+    };
+    let c = |numero, avancement, drapeaux| ConstructionVue {
+        numero,
+        genre: 1,
+        local: [-500.0, 31_999.0 / 64.0],
+        cap: 77,
+        niveau: 1,
+        avancement,
+        drapeaux,
+    };
+    let t = |ix, liste| ConstructionsTile { tile: TileId { ix, iy: 6839 }, liste };
+    let m = ServerMessage::Constructions {
+        tick: 80,
+        tiles: vec![
+            t(145, vec![c(3, BATIE, 0), c(4, 12, C_MATERIAUX | C_BATISSEURS), c(u32::MAX, 0, 0)]),
+            t(146, vec![]),
+        ],
+    };
+    let b = m.encode();
+    assert!(b.len() <= 1 + 8 + 1 + 2 * 11 + 3 * 15);
+    assert_eq!(ServerMessage::decode(&b), Ok(m.clone()));
+    for n in 0..b.len() {
+        assert!(ServerMessage::decode(&b[..n]).is_err());
+    }
+    // Tiles non croissantes, trop de tiles, drapeaux inconnus,
+    // construction bâtie avec drapeaux, niveau au-delà du dernier : refusés.
+    let refuse = |m: ServerMessage| assert!(ServerMessage::decode(&m.encode()).is_err(), "{m:?}");
+    refuse(ServerMessage::Constructions { tick: 1, tiles: vec![t(146, vec![]), t(145, vec![])] });
+    refuse(ServerMessage::Constructions {
+        tick: 1,
+        tiles: (0..MAX_TILES_CONSTRUCTIONS as i32 + 1).map(|ix| t(ix, vec![])).collect(),
+    });
+    refuse(ServerMessage::Constructions { tick: 1, tiles: vec![t(1, vec![c(5, 0, 8)])] });
+    refuse(ServerMessage::Constructions { tick: 1, tiles: vec![t(1, vec![c(5, BATIE, C_MATERIAUX)])] });
+    refuse(ServerMessage::Constructions {
+        tick: 1,
+        tiles: vec![t(1, vec![ConstructionVue { niveau: beta1_common::catalogue::MAX_NIVEAUX, ..c(5, 0, 0) }])],
+    });
+
+    let d = |numero| DepotVue {
+        numero,
+        pos: BREST,
+        rayon: 600.0,
+        stocks: vec![("F-34".into(), 30_000.0), ("Gabions HESCO".into(), 0.0)],
+    };
+    let m = ServerMessage::Depots { tick: 81, depots: vec![d(0), d(7), DepotVue { stocks: vec![], ..d(8) }] };
+    let b = m.encode();
+    assert_eq!(ServerMessage::decode(&b), Ok(m.clone()));
+    for n in 0..b.len() {
+        assert!(ServerMessage::decode(&b[..n]).is_err());
+    }
+    refuse(ServerMessage::Depots { tick: 1, depots: (0..MAX_DEPOTS_VUS as u32 + 1).map(d).collect() });
+    refuse(ServerMessage::Depots { tick: 1, depots: vec![DepotVue { rayon: -0.0, ..d(1) }] });
+    refuse(ServerMessage::Depots { tick: 1, depots: vec![DepotVue { rayon: f32::NAN, ..d(1) }] });
+    refuse(ServerMessage::Depots {
+        tick: 1,
+        depots: vec![DepotVue { stocks: vec![("b".into(), 1.0), ("a".into(), 1.0)], ..d(1) }],
+    });
+    refuse(ServerMessage::Depots { tick: 1, depots: vec![DepotVue { stocks: vec![("a".into(), -1.0)], ..d(1) }] });
+    refuse(ServerMessage::Depots { tick: 1, depots: vec![DepotVue { stocks: vec![("".into(), 1.0)], ..d(1) }] });
 }
 
 #[test]
