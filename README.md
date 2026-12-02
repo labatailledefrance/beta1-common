@@ -20,6 +20,7 @@ Code partagé de la beta 1 de **La Bataille de France** : le serveur ([beta1-ser
 | `meteo` | Prévisions météo (`meteo.bin`, chaîne → serveur) : modèle ARPEGE de Météo-France (Licence Ouverte 2.0), une grille en latitude et longitude par territoire, une échéance par heure, 8 octets par point ; interpolation bilinéaire et dans le temps (A-11). Décodage strict, fuzzé |
 | `monde` | Masque des terres du monde (`monde.bin`, Natural Earth, 1 bit par pixel en équirectangulaire) : le globe du client, terres étrangères en gris |
 | `lieux` | Lieux d'intérêt de la carte (`lieux.bin`) : catégorie, position, nom ; affichés par le client sur la carte et le globe, un bouton par catégorie |
+| `communes` | Communes (`communes.bin`) : mairie, centrale (CNPE ou barrage) et usine d'eau potable qui l'alimentent, voisines (symétriques) ; lues par le serveur et le client |
 | `paquets` | Liste des paquets de tiles de chaque département (`paquets.bin`) : le client y trouve où lire une tile par plages HTTP |
 
 ## Fingerprint du protocole
