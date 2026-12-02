@@ -46,6 +46,12 @@
 //! chaque client reçoit le compte des tiles proches de sa vue qui ont changé
 //! ([`ServerMessage::Corps`]) ; il dessine les tas lui-même, avec une graine,
 //! comme les bâtiments.
+//!
+//! La logistique (G-03, D-03, D-05) : un véhicule qui a du fret reçoit l'ordre
+//! [`Consigne::Charger`] (charger à un dépôt, décharger à un dépôt, en un point
+//! ou auprès d'une unité). Le client reçoit la cargaison des unités qu'il suit
+//! quand elle change ([`ServerMessage::Cargaisons`]) et, comme tous les autres,
+//! les alertes communes ([`ServerMessage::Alertes`], D-04).
 
 use crate::codec::{Invalid, Reader, Result, Writer};
 use crate::geo::{Pos, TileId};
@@ -378,6 +384,55 @@ pub struct DepotVue {
     pub stocks: Vec<(u16, f32)>,
 }
 
+/// Lots au plus d'une [`CargaisonVue`].
+pub const MAX_LOTS: usize = 64;
+/// Alertes au plus dans un [`ServerMessage::Alertes`].
+pub const MAX_ALERTES: usize = 256;
+
+/// Cargaison d'un véhicule suivi : ses lots, en vrac sur son plateau ou dans sa citerne.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CargaisonVue {
+    /// Numéro du véhicule.
+    pub numero: u32,
+    /// (ressource, quantité dans son unité de compte), ressources strictement croissantes
+    /// (indices dans les ressources du catalogue) ; vide : il ne porte rien.
+    pub lots: Vec<(u16, f32)>,
+}
+
+/// Genre d'une alerte commune (D-04).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum GenreAlerte {
+    /// Une arme de l'unité est sous son seuil d'alerte (catalogue).
+    MunitionsBasses = 0,
+    /// Le réservoir du véhicule est sous son seuil d'alerte (catalogue).
+    CarburantBas = 1,
+}
+
+/// Une alerte commune : la même pour tous les joueurs (D-04).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AlerteVue {
+    /// Unité concernée.
+    pub unite: u32,
+    /// Genre.
+    pub genre: GenreAlerte,
+    /// Position de l'unité quand l'alerte est apparue.
+    pub pos: Pos,
+    /// Tick où elle est apparue.
+    pub depuis: u64,
+}
+
+/// Où décharger, dans un [`Consigne::Charger`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Destination {
+    /// Dans un dépôt (son numéro).
+    Depot(u32),
+    /// Au sol en ce point : un dépôt au sol y naît, commun à tous, et disparaît une fois vide.
+    Point(Pos),
+    /// Auprès d'une unité (son numéro) : le véhicule s'arrête près d'elle et la ravitaille,
+    /// en dépôt mobile, elle et celles qui l'entourent.
+    Unite(u32),
+}
+
 /// Unités suivies au plus dans un [`ClientMessage::Suivre`].
 pub const MAX_SUIVIES: usize = 32;
 /// Points au plus d'un [`ItineraireVue`] : au-delà, le serveur simplifie davantage.
@@ -637,6 +692,19 @@ pub enum Consigne {
     Batir {
         /// Centre de la zone.
         zone: Pos,
+    },
+    /// Ordre ponctuel d'un véhicule qui a du fret (D-03) : aller au dépôt `depot`, y charger
+    /// `quantite` de la ressource `ressource` (0 : autant qu'il en tient), la porter à
+    /// `vers` et l'y décharger, puis tenir sur place. Les autres l'ignorent.
+    Charger {
+        /// Dépôt où charger (son numéro).
+        depot: u32,
+        /// Ressource (indice dans les ressources du catalogue).
+        ressource: u16,
+        /// Quantité dans son unité de compte ; 0 : le plein.
+        quantite: f32,
+        /// Où décharger.
+        vers: Destination,
     },
 }
 
@@ -1065,6 +1133,22 @@ pub enum ServerMessage {
         /// Itinéraires, numéros strictement croissants, [`MAX_SUIVIES`] au plus.
         itineraires: Vec<ItineraireVue>,
     },
+    /// Cargaisons des véhicules suivis qui ont changé depuis le dernier envoi, ou qui viennent
+    /// d'être suivis ; un véhicule absent est inchangé.
+    Cargaisons {
+        /// Tick de cet état.
+        tick: u64,
+        /// Cargaisons, numéros strictement croissants, [`MAX_SUIVIES`] au plus.
+        cargaisons: Vec<CargaisonVue>,
+    },
+    /// Alertes communes (D-04), toutes, quand la liste change (et à la connexion) : elle
+    /// remplace la précédente.
+    Alertes {
+        /// Tick de cet état.
+        tick: u64,
+        /// Alertes, (unité, genre) strictement croissants, [`MAX_ALERTES`] au plus.
+        alertes: Vec<AlerteVue>,
+    },
 }
 
 const C_HELLO: u8 = 1;
@@ -1079,6 +1163,10 @@ const CONSIGNE_PATROUILLER: u8 = 4;
 const CONSIGNE_FRAPPER: u8 = 5;
 const CONSIGNE_CONSTRUIRE: u8 = 6;
 const CONSIGNE_BATIR: u8 = 7;
+const CONSIGNE_CHARGER: u8 = 8;
+const VERS_DEPOT: u8 = 0;
+const VERS_POINT: u8 = 1;
+const VERS_UNITE: u8 = 2;
 const S_WELCOME: u8 = 1;
 const S_REJECTED: u8 = 2;
 const S_STATE: u8 = 3;
@@ -1092,6 +1180,8 @@ const S_CONSTRUCTIONS: u8 = 10;
 const S_DEPOTS: u8 = 11;
 const S_ITINERAIRES: u8 = 12;
 const S_CORPS: u8 = 13;
+const S_CARGAISONS: u8 = 14;
+const S_ALERTES: u8 = 15;
 /// Bit des drapeaux d'un aéronef : il suit un axe de frappe.
 const A_FRAPPE: u8 = 0x20;
 /// Zones de projection valides (bits de [`Depart::zones`]).
@@ -1157,6 +1247,26 @@ impl ClientMessage {
                         w.u8(CONSIGNE_BATIR);
                         w.pos(*zone);
                     }
+                    Consigne::Charger { depot, ressource, quantite, vers } => {
+                        w.u8(CONSIGNE_CHARGER);
+                        w.varint(u64::from(*depot));
+                        w.u16(*ressource);
+                        w.f32(*quantite);
+                        match vers {
+                            Destination::Depot(n) => {
+                                w.u8(VERS_DEPOT);
+                                w.varint(u64::from(*n));
+                            }
+                            Destination::Point(p) => {
+                                w.u8(VERS_POINT);
+                                w.pos(*p);
+                            }
+                            Destination::Unite(n) => {
+                                w.u8(VERS_UNITE);
+                                w.varint(u64::from(*n));
+                            }
+                        }
+                    }
                 }
             }
             ClientMessage::Suivre { unites } => {
@@ -1212,6 +1322,18 @@ impl ClientMessage {
                         Consigne::Construire { construction, pos, cap, niveau }
                     }
                     CONSIGNE_BATIR => Consigne::Batir { zone: r.pos()? },
+                    CONSIGNE_CHARGER => {
+                        let depot = u32::try_from(r.varint()?).map_err(|_| Invalid)?;
+                        let ressource = r.u16()?;
+                        let quantite = quantite(&mut r)?;
+                        let vers = match r.u8()? {
+                            VERS_DEPOT => Destination::Depot(u32::try_from(r.varint()?).map_err(|_| Invalid)?),
+                            VERS_POINT => Destination::Point(r.pos()?),
+                            VERS_UNITE => Destination::Unite(u32::try_from(r.varint()?).map_err(|_| Invalid)?),
+                            _ => return Err(Invalid),
+                        };
+                        Consigne::Charger { depot, ressource, quantite, vers }
+                    }
                     _ => return Err(Invalid),
                 };
                 // Sans unité : seulement pour poser un chantier.
@@ -1461,6 +1583,32 @@ impl ServerMessage {
                         suivant = u64::from(k) + 1;
                         w.varint(u64::from(c).saturating_sub(1));
                     }
+                }
+            }
+            ServerMessage::Cargaisons { tick, cargaisons } => {
+                w.u8(S_CARGAISONS);
+                w.u64(*tick);
+                w.varint(cargaisons.len() as u64);
+                let mut suivant = 0u64;
+                for c in cargaisons {
+                    w.varint(u64::from(c.numero).saturating_sub(suivant));
+                    suivant = u64::from(c.numero) + 1;
+                    w.varint(c.lots.len() as u64);
+                    for &(ressource, q) in &c.lots {
+                        w.u16(ressource);
+                        w.f32(q);
+                    }
+                }
+            }
+            ServerMessage::Alertes { tick, alertes } => {
+                w.u8(S_ALERTES);
+                w.u64(*tick);
+                w.varint(alertes.len() as u64);
+                for a in alertes {
+                    w.varint(u64::from(a.unite));
+                    w.u8(a.genre as u8);
+                    w.pos(a.pos);
+                    w.u64(a.depuis);
                 }
             }
             ServerMessage::Itineraires { tick, itineraires } => {
@@ -1873,6 +2021,57 @@ impl ServerMessage {
                 }
                 ServerMessage::Corps { tick, tiles }
             }
+            S_CARGAISONS => {
+                let tick = r.u64()?;
+                let n = r.count()?;
+                if n > MAX_SUIVIES {
+                    return Err(Invalid);
+                }
+                let mut cargaisons = Vec::with_capacity(n);
+                let mut suivant = 0u64;
+                for _ in 0..n {
+                    let numero = suivant.checked_add(r.varint()?).ok_or(Invalid)?;
+                    let numero = u32::try_from(numero).map_err(|_| Invalid)?;
+                    suivant = u64::from(numero) + 1;
+                    let k = r.count()?;
+                    if k > MAX_LOTS {
+                        return Err(Invalid);
+                    }
+                    let mut lots: Vec<(u16, f32)> = Vec::with_capacity(k);
+                    for _ in 0..k {
+                        let ressource = r.u16()?;
+                        let q = quantite(&mut r)?;
+                        if lots.last().is_some_and(|(p, _)| *p >= ressource) {
+                            return Err(Invalid);
+                        }
+                        lots.push((ressource, q));
+                    }
+                    cargaisons.push(CargaisonVue { numero, lots });
+                }
+                ServerMessage::Cargaisons { tick, cargaisons }
+            }
+            S_ALERTES => {
+                let tick = r.u64()?;
+                let n = r.count()?;
+                if n > MAX_ALERTES {
+                    return Err(Invalid);
+                }
+                let mut alertes: Vec<AlerteVue> = Vec::with_capacity(n);
+                for _ in 0..n {
+                    let unite = u32::try_from(r.varint()?).map_err(|_| Invalid)?;
+                    let genre = match r.u8()? {
+                        0 => GenreAlerte::MunitionsBasses,
+                        1 => GenreAlerte::CarburantBas,
+                        _ => return Err(Invalid),
+                    };
+                    let (pos, depuis) = (r.pos()?, r.u64()?);
+                    if alertes.last().is_some_and(|p| (p.unite, p.genre) >= (unite, genre)) {
+                        return Err(Invalid);
+                    }
+                    alertes.push(AlerteVue { unite, genre, pos, depuis });
+                }
+                ServerMessage::Alertes { tick, alertes }
+            }
             S_ITINERAIRES => {
                 let tick = r.u64()?;
                 let n = r.count()?;
@@ -1961,6 +2160,12 @@ fn ecrire_suite(w: &mut Writer, numeros: impl ExactSizeIterator<Item = u32>) {
         w.varint(u64::from(n).saturating_sub(suivant));
         suivant = u64::from(n) + 1;
     }
+}
+
+/// Quantité d'une ressource : finie, positive ou nulle, jamais −0.
+fn quantite(r: &mut Reader) -> Result<f32> {
+    let q = r.f32()?;
+    if q.is_finite() && q >= 0.0 && q.to_bits() != (-0.0f32).to_bits() { Ok(q) } else { Err(Invalid) }
 }
 
 /// Lit `k` numéros écrits par [`ecrire_suite`].
