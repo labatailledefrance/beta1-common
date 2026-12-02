@@ -41,6 +41,11 @@
 //! (chantiers compris) des tiles proches de sa vue qui ont changé
 //! ([`ServerMessage::Constructions`]), et les dépôts proches quand leurs stocks
 //! changent ([`ServerMessage::Depots`]).
+//!
+//! Les corps (A-16) : comptés par case de 10 m, pas des entités. Toutes les 2 s,
+//! chaque client reçoit le compte des tiles proches de sa vue qui ont changé
+//! ([`ServerMessage::Corps`]) ; il dessine les tas lui-même, avec une graine,
+//! comme les bâtiments.
 
 use crate::codec::{Invalid, Reader, Result, Writer};
 use crate::geo::{Pos, TileId};
@@ -106,6 +111,18 @@ pub const RAYON_FEUX: f32 = 5000.0;
 pub const MAX_TILES_FEUX: usize = 128;
 /// Octets visés par message [`ServerMessage::Feux`] (16 ko toutes les 2 s : 8 ko/s).
 pub const BUDGET_FEUX: usize = 16_000;
+
+/// Côté d'une case de corps (m, A-16).
+pub const CASE_CORPS: f32 = 10.0;
+/// Cases de corps par côté de tile (100 × 100 = 10 000), indice `j * 100 + i`, j = 0 au sud.
+pub const CASES_CORPS: usize = 100;
+/// Portée des corps envoyés autour de la vue du client (m) : ils ne se voient que de près.
+pub const RAYON_CORPS: f32 = 2000.0;
+/// Tiles au plus dans un [`ServerMessage::Corps`].
+pub const MAX_TILES_CORPS: usize = 64;
+/// Octets visés par message [`ServerMessage::Corps`] (16 ko toutes les 2 s, seulement
+/// quand des corps tombent ou sont enlevés près de la vue).
+pub const BUDGET_CORPS: usize = 16_000;
 
 /// Phase du vol d'un aéronef.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -268,6 +285,29 @@ impl FeuTile {
     }
 }
 
+/// Corps d'une tile (A-16) : nombre de corps des cases de 10 m qui en ont.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CorpsTile {
+    /// Tile.
+    pub tile: TileId,
+    /// (case, nombre) : cases strictement croissantes (indice `j * 100 + i`), nombres d'au
+    /// moins 1 ; une liste vide : la tile n'a plus de corps.
+    pub cases: Vec<(u16, u16)>,
+}
+
+impl CorpsTile {
+    /// Taille encodée (octets).
+    pub fn taille(&self) -> usize {
+        let mut n = 8 + varint_len(self.cases.len() as u64);
+        let mut suivant = 0u64;
+        for &(k, c) in &self.cases {
+            n += varint_len(u64::from(k).saturating_sub(suivant)) + varint_len(u64::from(c).saturating_sub(1));
+            suivant = u64::from(k) + 1;
+        }
+        n
+    }
+}
+
 /// Tiles au plus dans un [`ServerMessage::Constructions`].
 pub const MAX_TILES_CONSTRUCTIONS: usize = 64;
 /// Octets visés par message [`ServerMessage::Constructions`] (24 ko au plus deux fois par seconde,
@@ -281,7 +321,7 @@ pub const BATIE: u8 = 255;
 pub const C_MATERIAUX: u8 = 1;
 /// Drapeau d'un chantier : il attend des bâtisseurs (moins que le minimum sur place).
 pub const C_BATISSEURS: u8 = 2;
-/// Drapeau d'un chantier : son emprise est occupée (zombies, unités), le travail attend.
+/// Drapeau d'un chantier : son emprise est occupée (zombies, unités, corps), le travail attend.
 pub const C_OCCUPEE: u8 = 4;
 /// Dépôts au plus dans un [`ServerMessage::Depots`].
 pub const MAX_DEPOTS_VUS: usize = 64;
@@ -1007,6 +1047,14 @@ pub enum ServerMessage {
         /// Dépôts, numéros strictement croissants.
         depots: Vec<DepotVue>,
     },
+    /// Corps des tiles proches de la vue qui ont changé depuis le dernier envoi (ou qu'il
+    /// n'a jamais reçues) ; une tile absente est inchangée.
+    Corps {
+        /// Tick de cet état.
+        tick: u64,
+        /// Tiles, strictement croissantes.
+        tiles: Vec<CorpsTile>,
+    },
     /// Itinéraires des unités suivies qui ont changé depuis le dernier envoi (nouveau
     /// trajet, détour, échec, arrivée) ou qui viennent d'être suivies ; une unité absente
     /// est inchangée. Le client retire lui-même les pas franchis.
@@ -1042,6 +1090,7 @@ const S_FEUX: u8 = 9;
 const S_CONSTRUCTIONS: u8 = 10;
 const S_DEPOTS: u8 = 11;
 const S_ITINERAIRES: u8 = 12;
+const S_CORPS: u8 = 13;
 /// Bit des drapeaux d'un aéronef : il suit un axe de frappe.
 const A_FRAPPE: u8 = 0x20;
 /// Zones de projection valides (bits de [`Depart::zones`]).
@@ -1395,6 +1444,21 @@ impl ServerMessage {
                     for (ressource, quantite) in &d.stocks {
                         w.string(ressource);
                         w.f32(*quantite);
+                    }
+                }
+            }
+            ServerMessage::Corps { tick, tiles } => {
+                w.u8(S_CORPS);
+                w.u64(*tick);
+                w.varint(tiles.len() as u64);
+                for t in tiles {
+                    w.tile(t.tile);
+                    w.varint(t.cases.len() as u64);
+                    let mut suivant = 0u64;
+                    for &(k, c) in &t.cases {
+                        w.varint(u64::from(k).saturating_sub(suivant));
+                        suivant = u64::from(k) + 1;
+                        w.varint(u64::from(c).saturating_sub(1));
                     }
                 }
             }
@@ -1776,6 +1840,38 @@ impl ServerMessage {
                     depots.push(DepotVue { numero, pos, rayon, stocks });
                 }
                 ServerMessage::Depots { tick, depots }
+            }
+            S_CORPS => {
+                let tick = r.u64()?;
+                let n = r.count()?;
+                if n > MAX_TILES_CORPS {
+                    return Err(Invalid);
+                }
+                let mut tiles: Vec<CorpsTile> = Vec::with_capacity(n / 8);
+                for _ in 0..n {
+                    let tile = r.tile()?;
+                    if tiles.last().is_some_and(|p| p.tile >= tile) {
+                        return Err(Invalid);
+                    }
+                    // Une case tient au moins en deux octets.
+                    let k = r.count()?;
+                    if k > CASES_CORPS * CASES_CORPS {
+                        return Err(Invalid);
+                    }
+                    let mut cases = Vec::with_capacity(k / 2);
+                    let mut suivant = 0u64;
+                    for _ in 0..k {
+                        let case = suivant.checked_add(r.varint()?).ok_or(Invalid)?;
+                        if case >= (CASES_CORPS * CASES_CORPS) as u64 {
+                            return Err(Invalid);
+                        }
+                        suivant = case + 1;
+                        let nombre = r.varint()?.checked_add(1).and_then(|c| u16::try_from(c).ok()).ok_or(Invalid)?;
+                        cases.push((case as u16, nombre));
+                    }
+                    tiles.push(CorpsTile { tile, cases });
+                }
+                ServerMessage::Corps { tick, tiles }
             }
             S_ITINERAIRES => {
                 let tick = r.u64()?;

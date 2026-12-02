@@ -103,6 +103,9 @@ pub const PLACE_KINDS: &[&str] = &[
     "Enceinte militaire",
     "Centrale éolienne",
     "Écluse",
+    "Hôpital",
+    "Usine de production d'eau potable",
+    "Dépôt d'hydrocarbures",
 ];
 
 /// Occupation : eau douce (bit).

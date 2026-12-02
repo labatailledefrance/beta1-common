@@ -16,6 +16,7 @@
 //! - [`index`] : index national des tiles (habitants, drapeaux), chaîne → serveur et client ;
 //! - [`geodesie`] : GRS80, ECEF, projections des territoires (globe, passage d'une zone à l'autre) ;
 //! - [`lieux`] : lieux d'intérêt de la carte, par catégorie (chaîne → client) ;
+//! - [`communes`] : communes, mairies, centrales et usines d'eau qui les alimentent, voisines (chaîne → serveur et client) ;
 //! - [`monde`] : masque des terres du monde, pour le globe (chaîne → client) ;
 //! - [`meteo`] : prévisions météo réelles d'ARPEGE (`meteo.bin`), chaîne → serveur (A-11) ;
 //! - [`paquets`] : liste des paquets de tiles de chaque département (chaîne → client).
@@ -25,6 +26,7 @@ pub mod astres;
 pub mod carte;
 pub mod catalogue;
 pub mod codec;
+pub mod communes;
 pub mod emprise;
 mod fichier;
 pub mod geo;

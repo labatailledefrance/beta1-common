@@ -779,6 +779,38 @@ fn feux() {
 }
 
 #[test]
+fn corps() {
+    use beta1_common::protocol::{CASES_CORPS, CorpsTile, MAX_TILES_CORPS};
+    let t = |ix| CorpsTile { tile: TileId { ix, iy: 6825 }, cases: vec![(0, 1), (1, 300), (128, 65_535), (9_999, 2)] };
+    let m = ServerMessage::Corps { tick: 40, tiles: vec![t(174), CorpsTile { cases: Vec::new(), ..t(175) }] };
+    let b = m.encode();
+    let taille: usize = match &m {
+        ServerMessage::Corps { tiles, .. } => tiles.iter().map(CorpsTile::taille).sum(),
+        _ => 0,
+    };
+    assert_eq!(b.len(), 1 + 8 + 1 + taille);
+    assert_eq!(ServerMessage::decode(&b), Ok(m.clone()));
+    for n in 0..b.len() {
+        assert!(ServerMessage::decode(&b[..n]).is_err());
+    }
+    // Tiles non croissantes, trop de tiles, case hors de la tile, nombre trop grand : refusés.
+    // (Cases croissantes et nombres d'au moins 1 : par construction de l'encodage, en écarts.)
+    let refuse = |m: ServerMessage| assert!(ServerMessage::decode(&m.encode()).is_err());
+    refuse(ServerMessage::Corps { tick: 1, tiles: vec![t(175), t(174)] });
+    refuse(ServerMessage::Corps { tick: 1, tiles: (0..MAX_TILES_CORPS as i32 + 1).map(t).collect() });
+    refuse(ServerMessage::Corps {
+        tick: 1,
+        tiles: vec![CorpsTile { cases: vec![((CASES_CORPS * CASES_CORPS) as u16, 1)], ..t(1) }],
+    });
+    // Nombre encodé moins 1 : 65 535 encodé donne 65 536, hors d'un u16.
+    let mut b = ServerMessage::Corps { tick: 1, tiles: vec![CorpsTile { cases: vec![(0, 1)], ..t(1) }] }.encode();
+    let fin = b.len() - 1;
+    b[fin] = 0xff;
+    b.extend_from_slice(&[0xff, 0x03]);
+    assert!(ServerMessage::decode(&b).is_err());
+}
+
+#[test]
 fn constructions_et_depots() {
     use beta1_common::protocol::{
         BATIE, C_BATISSEURS, C_MATERIAUX, ConstructionVue, ConstructionsTile, DepotVue, MAX_DEPOTS_VUS,
