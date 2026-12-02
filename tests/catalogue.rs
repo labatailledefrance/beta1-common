@@ -1,10 +1,10 @@
 //! Catalogue compilé : aller-retour, hash, refus du décodage strict.
 
 use beta1_common::catalogue::{
-    AeronefInitial, Catalogue, Categorie, ClasseItineraire, Contenu, DepotInitial, Dotation, GroupeInitial, IdAeronef,
-    IdArme, IdBombe, IdCombustible, IdConstruction, IdItineraire, IdRessource, IdUnite, IdZombie, Motorisation,
-    Scenario, Textes, TypeAeronef, TypeArme, TypeBombe, TypeCombustible, TypeConstruction, TypeRessource, TypeUnite,
-    TypeZombie, UniteCompte, VoilureFixe,
+    AeronefInitial, Catalogue, Categorie, ClasseItineraire, Contenu, DepotInitial, Dotation, Fret, GroupeInitial,
+    IdAeronef, IdArme, IdBombe, IdCombustible, IdConstruction, IdItineraire, IdRessource, IdUnite, IdZombie,
+    Motorisation, Scenario, Textes, TypeAeronef, TypeArme, TypeBombe, TypeCombustible, TypeConstruction, TypeRessource,
+    TypeUnite, TypeZombie, UniteCompte, VoilureFixe,
 };
 use beta1_common::geo::{Pos, TileId};
 
@@ -124,6 +124,7 @@ fn contenu() -> Contenu {
                 itineraire: IdItineraire(0),
                 vitesse_marche: 1.4,
                 vitesse_course: 3.5,
+                seuil_alerte: 0.25,
                 armes: vec![Dotation { arme: IdArme(0), coups: 300 }],
                 vehicule: None,
             },
@@ -132,6 +133,7 @@ fn contenu() -> Contenu {
                 itineraire: IdItineraire(0),
                 vitesse_marche: 1.4,
                 vitesse_course: 3.5,
+                seuil_alerte: 0.25,
                 armes: vec![],
                 vehicule: None,
             },
@@ -140,6 +142,7 @@ fn contenu() -> Contenu {
                 itineraire: IdItineraire(0),
                 vitesse_marche: 8.0,
                 vitesse_course: 25.0,
+                seuil_alerte: 0.25,
                 armes: vec![Dotation { arme: IdArme(1), coups: 400 }, Dotation { arme: IdArme(0), coups: 0 }],
                 vehicule: Some(Motorisation {
                     places: 9,
@@ -152,6 +155,8 @@ fn contenu() -> Contenu {
                     longueur: 7.6,
                     largeur: 3.0,
                     vitesse_tourelle: 0.8,
+                    seuil_alerte: 0.25,
+                    fret: Some(Fret { masse: 2000.0, volume: 6000.0, citerne: 0.0, debit: 50.0 }),
                 }),
             },
         ],
@@ -296,7 +301,7 @@ fn hash_change_avec_le_contenu() {
 
 #[test]
 fn refus() {
-    let cas: [fn(&mut Contenu); 67] = [
+    let cas: [fn(&mut Contenu); 72] = [
         |c| c.constructions.swap(0, 1),
         |c| c.constructions[0].longueur = 0.0,
         |c| c.constructions[0].hauteur = f32::NAN,
@@ -330,6 +335,11 @@ fn refus() {
         |c| c.aeronefs[0].vitesse = 0.0,
         |c| c.aeronefs[0].carburant = IdRessource(6),
         |c| c.ressources.swap(0, 1),
+        |c| c.unites[0].seuil_alerte = 1.5,
+        |c| c.unites[2].vehicule.as_mut().unwrap().seuil_alerte = -0.1,
+        |c| c.unites[2].vehicule.as_mut().unwrap().fret.as_mut().unwrap().masse = 0.0,
+        |c| c.unites[2].vehicule.as_mut().unwrap().fret.as_mut().unwrap().debit = 0.0,
+        |c| c.unites[2].vehicule.as_mut().unwrap().fret.as_mut().unwrap().citerne = f32::NAN,
         |c| c.ressources[0].masse = -1.0,
         |c| c.ressources[0].volume = f32::NAN,
         |c| c.ressources[0].id = "F-34".into(),

@@ -3,8 +3,8 @@
 use beta1_common::codec::{Reader, Writer};
 use beta1_common::geo::{Pos, TileId};
 use beta1_common::protocol::{
-    ClientMessage, Correction, Depart, Estime, FINGERPRINT, MeteoLocale, Pose, RAYON_MAX, RejectReason, ServerMessage,
-    cap_octet, handshake, vitesse_etat,
+    ClientMessage, Correction, Depart, Destination, Estime, FINGERPRINT, MeteoLocale, Pose, RAYON_MAX, RejectReason,
+    ServerMessage, cap_octet, handshake, vitesse_etat,
 };
 
 /// Brest, position exacte au 1/64 m.
@@ -454,6 +454,18 @@ fn ordres() {
             consigne: Consigne::Construire { construction: u16::MAX, pos: BREST, cap: 0, niveau: 3 },
         },
         ClientMessage::Ordre { unites: vec![4, 5], consigne: Consigne::Batir { zone: BREST } },
+        ClientMessage::Ordre {
+            unites: vec![7],
+            consigne: Consigne::Charger { depot: 1, ressource: 12, quantite: 0.0, vers: Destination::Unite(3) },
+        },
+        ClientMessage::Ordre {
+            unites: vec![7, 9],
+            consigne: Consigne::Charger { depot: 0, ressource: 2, quantite: 2500.0, vers: Destination::Depot(4) },
+        },
+        ClientMessage::Ordre {
+            unites: vec![7],
+            consigne: Consigne::Charger { depot: 0, ressource: 0, quantite: 1.0, vers: Destination::Point(BREST) },
+        },
     ] {
         let b = c.encode();
         assert!(b.len() <= beta1_common::protocol::MAX_CLIENT_MESSAGE);
@@ -480,6 +492,19 @@ fn ordres() {
     }
     .encode();
     *b.last_mut().unwrap() = beta1_common::catalogue::MAX_NIVEAUX;
+    refuse(&b);
+    // Quantité négative, −0 ou non finie, destination inconnue : refusées.
+    for quantite in [-1.0, -0.0, f32::NAN, f32::INFINITY] {
+        let c = Consigne::Charger { depot: 0, ressource: 0, quantite, vers: Destination::Unite(1) };
+        refuse(&ClientMessage::Ordre { unites: vec![1], consigne: c }.encode());
+    }
+    let mut b = ClientMessage::Ordre {
+        unites: vec![1],
+        consigne: Consigne::Charger { depot: 0, ressource: 0, quantite: 1.0, vers: Destination::Unite(1) },
+    }
+    .encode();
+    let k = b.len() - 2;
+    b[k] = 3;
     refuse(&b);
     // Tronqué.
     let b = ClientMessage::Ordre { unites: vec![1, 2], consigne: rejoindre }.encode();
@@ -867,6 +892,56 @@ fn constructions_et_depots() {
     refuse(ServerMessage::Depots { tick: 1, depots: vec![DepotVue { stocks: vec![(2, 1.0), (1, 1.0)], ..d(1) }] });
     refuse(ServerMessage::Depots { tick: 1, depots: vec![DepotVue { stocks: vec![(1, -1.0)], ..d(1) }] });
     refuse(ServerMessage::Depots { tick: 1, depots: vec![DepotVue { stocks: vec![(1, 1.0), (1, 1.0)], ..d(1) }] });
+}
+
+#[test]
+fn cargaisons_et_alertes() {
+    use beta1_common::protocol::{AlerteVue, CargaisonVue, GenreAlerte, MAX_ALERTES, MAX_LOTS, MAX_SUIVIES};
+    let refuse = |m: ServerMessage| assert!(ServerMessage::decode(&m.encode()).is_err(), "{m:?}");
+    let c = |numero, lots: Vec<(u16, f32)>| CargaisonVue { numero, lots };
+    let m = ServerMessage::Cargaisons { tick: 9, cargaisons: vec![c(3, vec![(1, 40.0), (7, 2000.0)]), c(12, vec![])] };
+    let b = m.encode();
+    assert_eq!(ServerMessage::decode(&b), Ok(m.clone()));
+    for n in 0..b.len() {
+        assert!(ServerMessage::decode(&b[..n]).is_err());
+    }
+    refuse(ServerMessage::Cargaisons { tick: 1, cargaisons: vec![c(3, vec![(2, 1.0), (1, 1.0)])] });
+    refuse(ServerMessage::Cargaisons { tick: 1, cargaisons: vec![c(3, vec![(1, -0.0)])] });
+    refuse(ServerMessage::Cargaisons {
+        tick: 1,
+        cargaisons: vec![c(3, (0..MAX_LOTS as u16 + 1).map(|r| (r, 1.0)).collect())],
+    });
+    refuse(ServerMessage::Cargaisons {
+        tick: 1,
+        cargaisons: (0..MAX_SUIVIES as u32 + 1).map(|n| c(n, vec![])).collect(),
+    });
+
+    let a = |unite, genre| AlerteVue { unite, genre, pos: BREST, depuis: 4000 };
+    let m = ServerMessage::Alertes {
+        tick: 9,
+        alertes: vec![
+            a(3, GenreAlerte::MunitionsBasses),
+            a(3, GenreAlerte::CarburantBas),
+            a(40, GenreAlerte::MunitionsBasses),
+        ],
+    };
+    let b = m.encode();
+    assert_eq!(ServerMessage::decode(&b), Ok(m.clone()));
+    for n in 0..b.len() {
+        assert!(ServerMessage::decode(&b[..n]).is_err());
+    }
+    refuse(ServerMessage::Alertes {
+        tick: 1,
+        alertes: vec![a(3, GenreAlerte::CarburantBas), a(3, GenreAlerte::MunitionsBasses)],
+    });
+    refuse(ServerMessage::Alertes {
+        tick: 1,
+        alertes: vec![a(3, GenreAlerte::CarburantBas), a(3, GenreAlerte::CarburantBas)],
+    });
+    refuse(ServerMessage::Alertes {
+        tick: 1,
+        alertes: (0..MAX_ALERTES as u32 + 1).map(|n| a(n, GenreAlerte::MunitionsBasses)).collect(),
+    });
 }
 
 #[test]

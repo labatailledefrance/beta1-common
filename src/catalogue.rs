@@ -18,7 +18,7 @@ use crate::codec::{Invalid, Reader, Result, Writer};
 use crate::geo::{Pos, TileId, ZONES};
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 13;
+pub const FORMAT: u8 = 14;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Identifiant d'objet ou de mod : minuscules ASCII, chiffres, tirets, commence par une lettre.
@@ -252,6 +252,9 @@ pub struct TypeUnite {
     pub armes: Vec<Dotation>,
     /// Motorisation, pour un véhicule : carburant, passagers.
     pub vehicule: Option<Motorisation>,
+    /// Seuil de l'alerte « munitions basses » (D-04) : part de la dotation, dans [0, 1],
+    /// comparée arme par arme.
+    pub seuil_alerte: f32,
 }
 
 /// Armes d'une unité au plus.
@@ -297,6 +300,26 @@ pub struct Motorisation {
     pub largeur: f32,
     /// Vitesse de rotation de la tourelle (rad/s) ; 0 : pas de tourelle.
     pub vitesse_tourelle: f32,
+    /// Seuil de l'alerte « carburant bas » (D-04) : part du réservoir, dans [0, 1].
+    pub seuil_alerte: f32,
+    /// Fret : ce qu'il emporte en plus de ses passagers et des munitions de ses armes ;
+    /// `None` : rien (un blindé). Un véhicule qui a du fret est un véhicule logistique.
+    pub fret: Option<Fret>,
+}
+
+/// Fret d'un véhicule logistique (SYSTEMES, cargaison ; D-05) : des lots de ressources,
+/// limités par la masse et le volume, et une citerne pour un liquide à la fois.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Fret {
+    /// Charge utile (kg) : masse au plus des lots, citerne comprise.
+    pub masse: f32,
+    /// Volume utile du plateau (L), hors citerne.
+    pub volume: f32,
+    /// Contenance de la citerne (L), pour une ressource comptée au litre ; 0 : pas de citerne
+    /// (un liquide voyage alors en jerricans ou en fûts sur le plateau).
+    pub citerne: f32,
+    /// Débit du chargement et du déchargement (kg/s) : grue, hayon, équipage.
+    pub debit: f32,
 }
 
 /// Indice d'un type d'aéronef dans le catalogue.
@@ -749,6 +772,7 @@ fn encode(c: &Contenu) -> Vec<u8> {
         w.u8(u.itineraire.0);
         w.f32(u.vitesse_marche);
         w.f32(u.vitesse_course);
+        w.f32(u.seuil_alerte);
         w.u8(u.armes.len() as u8);
         for d in &u.armes {
             w.u16(d.arme.0);
@@ -764,6 +788,16 @@ fn encode(c: &Contenu) -> Vec<u8> {
                     w.f32(x);
                 }
                 w.f32(v.vitesse_tourelle);
+                w.f32(v.seuil_alerte);
+                match &v.fret {
+                    None => w.u8(0),
+                    Some(f) => {
+                        w.u8(1);
+                        for x in [f.masse, f.volume, f.citerne, f.debit] {
+                            w.f32(x);
+                        }
+                    }
+                }
             }
         }
     }
@@ -1084,7 +1118,12 @@ fn decode(b: &[u8]) -> Result<Contenu> {
         let itineraire = IdItineraire(r.u8()?);
         let vitesse_marche = fini(&mut r)?;
         let vitesse_course = fini(&mut r)?;
-        if itineraire.0 as usize >= c.itineraires.len() || vitesse_marche <= 0.0 || vitesse_course < vitesse_marche {
+        let seuil_alerte = fini(&mut r)?;
+        if itineraire.0 as usize >= c.itineraires.len()
+            || vitesse_marche <= 0.0
+            || vitesse_course < vitesse_marche
+            || !(0.0..=1.0).contains(&seuil_alerte)
+        {
             return Err(Invalid);
         }
         let n_armes = usize::from(r.u8()?);
@@ -1108,7 +1147,25 @@ fn decode(b: &[u8]) -> Result<Contenu> {
                 let (portee_bruit, ecart) = (fini(&mut r)?, fini(&mut r)?);
                 let (longueur, largeur) = (fini(&mut r)?, fini(&mut r)?);
                 let vitesse_tourelle = fini(&mut r)?;
+                let seuil_alerte = fini(&mut r)?;
+                let fret = match r.u8()? {
+                    0 => None,
+                    1 => {
+                        let f = Fret {
+                            masse: fini(&mut r)?,
+                            volume: fini(&mut r)?,
+                            citerne: fini(&mut r)?,
+                            debit: fini(&mut r)?,
+                        };
+                        if !(f.masse > 0.0 && f.volume >= 0.0 && f.citerne >= 0.0 && f.debit > 0.0) {
+                            return Err(Invalid);
+                        }
+                        Some(f)
+                    }
+                    _ => return Err(Invalid),
+                };
                 let valide = vitesse_tourelle >= 0.0
+                    && (0.0..=1.0).contains(&seuil_alerte)
                     && reservoir > 0.0
                     && consommation >= 0.0
                     && debit_plein > 0.0
@@ -1130,6 +1187,8 @@ fn decode(b: &[u8]) -> Result<Contenu> {
                     longueur,
                     largeur,
                     vitesse_tourelle,
+                    seuil_alerte,
+                    fret,
                 })
             }
             _ => return Err(Invalid),
@@ -1139,7 +1198,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
         if armes.iter().any(|d| c.armes[d.arme.0 as usize].tourelle) && !tourelle {
             return Err(Invalid);
         }
-        c.unites.push(TypeUnite { id, itineraire, vitesse_marche, vitesse_course, armes, vehicule });
+        c.unites.push(TypeUnite { id, itineraire, vitesse_marche, vitesse_course, armes, vehicule, seuil_alerte });
     }
     let n = r.count()?;
     if n > u16::MAX as usize {
