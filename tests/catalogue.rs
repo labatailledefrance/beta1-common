@@ -2,8 +2,9 @@
 
 use beta1_common::catalogue::{
     AeronefInitial, Catalogue, Categorie, ClasseItineraire, Contenu, DepotInitial, Dotation, GroupeInitial, IdAeronef,
-    IdArme, IdBombe, IdCombustible, IdConstruction, IdItineraire, IdUnite, IdZombie, Motorisation, Scenario, Textes,
-    TypeAeronef, TypeArme, TypeBombe, TypeCombustible, TypeConstruction, TypeUnite, TypeZombie, VoilureFixe,
+    IdArme, IdBombe, IdCombustible, IdConstruction, IdItineraire, IdRessource, IdUnite, IdZombie, Motorisation,
+    Scenario, Textes, TypeAeronef, TypeArme, TypeBombe, TypeCombustible, TypeConstruction, TypeRessource, TypeUnite,
+    TypeZombie, UniteCompte, VoilureFixe,
 };
 use beta1_common::geo::{Pos, TileId};
 
@@ -34,6 +35,16 @@ fn zombie(id: &str) -> TypeZombie {
 fn contenu() -> Contenu {
     Contenu {
         mods: vec![("base".into(), "0.1.0".into())],
+        ressources: [
+            ("aasm-hammer", UniteCompte::Piece, 340.0, 400.0),
+            ("elements-beton", UniteCompte::Piece, 3500.0, 1500.0),
+            ("f-34", UniteCompte::Litre, 0.8, 1.0),
+            ("munition-25x137", UniteCompte::Piece, 0.5, 0.3),
+            ("munition-5-56x45", UniteCompte::Piece, 0.012, 0.01),
+            ("rations-de-combat", UniteCompte::Piece, 1.5, 3.0),
+        ]
+        .map(|(id, unite, masse, volume)| TypeRessource { id: id.into(), unite, masse, volume })
+        .to_vec(),
         zombies: vec![zombie("coureur"), zombie("ordinaire")],
         scenarios: vec![Scenario {
             id: "officiel".into(),
@@ -56,7 +67,7 @@ fn contenu() -> Contenu {
             depots: vec![DepotInitial {
                 position: Pos { tile: TileId { ix: 103, iy: 6848 }, local: [0.0, 100.0] },
                 rayon: 150.0,
-                stocks: vec![("F-34".into(), 20_000.0), ("Rations de combat".into(), 500.0)],
+                stocks: vec![(IdRessource(2), 20_000.0), (IdRessource(5), 500.0)],
             }],
         }],
         itineraires: vec![ClasseItineraire {
@@ -70,7 +81,7 @@ fn contenu() -> Contenu {
         armes: vec![
             TypeArme {
                 id: "hk416f".into(),
-                munition: "5,56×45 mm OTAN".into(),
+                munition: IdRessource(4),
                 portee: 250.0,
                 portee_errants: 80.0,
                 intervalle: 60.0 / 850.0,
@@ -89,7 +100,7 @@ fn contenu() -> Contenu {
             },
             TypeArme {
                 id: "m811".into(),
-                munition: "25×137 mm".into(),
+                munition: IdRessource(3),
                 portee: 1500.0,
                 portee_errants: 400.0,
                 intervalle: 0.3,
@@ -132,7 +143,7 @@ fn contenu() -> Contenu {
                 armes: vec![Dotation { arme: IdArme(1), coups: 400 }, Dotation { arme: IdArme(0), coups: 0 }],
                 vehicule: Some(Motorisation {
                     places: 9,
-                    carburant: "F-34".into(),
+                    carburant: IdRessource(2),
                     reservoir: 500.0,
                     consommation: 0.005,
                     debit_plein: 1.0,
@@ -146,7 +157,7 @@ fn contenu() -> Contenu {
         ],
         bombes: vec![TypeBombe {
             id: "aasm-hammer".into(),
-            munition: "AASM Hammer".into(),
+            munition: IdRessource(0),
             portee_largage: 5000.0,
             vitesse: 250.0,
             precision: 10.0,
@@ -180,7 +191,7 @@ fn contenu() -> Contenu {
                 vitesse_verticale: 7.5,
                 hauteur_croisiere: 150.0,
                 places: 20,
-                carburant: "F-34".into(),
+                carburant: IdRessource(2),
                 reservoir: 2500.0,
                 consommation: 0.2,
                 debit_plein: 3.0,
@@ -194,7 +205,7 @@ fn contenu() -> Contenu {
                 vitesse_verticale: 50.0,
                 hauteur_croisiere: 6000.0,
                 places: 0,
-                carburant: "F-34".into(),
+                carburant: IdRessource(2),
                 reservoir: 5900.0,
                 consommation: 1.5,
                 debit_plein: 20.0,
@@ -211,7 +222,7 @@ fn contenu() -> Contenu {
                 largeur: 2.5,
                 hauteur: 3.6,
                 niveaux: 1,
-                cout: vec![("Éléments en béton préfabriqués".into(), 1.0)],
+                cout: vec![(IdRessource(1), 1.0)],
                 batisseurs: vec![IdUnite(0), IdUnite(1)],
                 batisseurs_min: 2,
                 duree: 600.0,
@@ -257,7 +268,7 @@ fn aller_retour() {
     assert_eq!(d.aeronef(IdAeronef(1)).and_then(|a| a.emport), Some((IdBombe(0), 6)));
     assert!(d.aeronef(IdAeronef(2)).is_none());
     assert_eq!(d.id_bombe("aasm-hammer"), Some(IdBombe(0)));
-    assert_eq!(d.bombe(IdBombe(0)).map(|b| b.munition.as_str()), Some("AASM Hammer"));
+    assert_eq!(d.bombe(IdBombe(0)).map(|b| b.munition), Some(IdRessource(0)));
     assert_eq!(d.combustible_de(6), Some(IdCombustible(1)));
     assert!(d.combustible_de(4).is_none());
     assert_eq!(d.combustible(IdCombustible(0)).map(|c| c.vegetation), Some(1));
@@ -265,7 +276,10 @@ fn aller_retour() {
     assert!(d.unite(IdUnite(1)).is_some_and(|u| u.vehicule.is_none()));
     let s = d.scenario("officiel").unwrap();
     assert_eq!(s.aeronefs.len(), 1);
-    assert_eq!(s.depots[0].stocks[0].0, "F-34");
+    assert_eq!(s.depots[0].stocks[0].0, IdRessource(2));
+    assert_eq!(d.id_ressource("f-34"), Some(IdRessource(2)));
+    assert_eq!(d.ressource(IdRessource(5)).map(|x| x.unite), Some(UniteCompte::Piece));
+    assert!(d.ressource(IdRessource(6)).is_none());
     assert_eq!(d.id_construction("hesco"), Some(IdConstruction(1)));
     assert_eq!(d.construction(IdConstruction(0)).map(|c| c.batisseurs_min), Some(2));
     assert!(d.construction(IdConstruction(2)).is_none());
@@ -282,19 +296,19 @@ fn hash_change_avec_le_contenu() {
 
 #[test]
 fn refus() {
-    let cas: [fn(&mut Contenu); 63] = [
+    let cas: [fn(&mut Contenu); 67] = [
         |c| c.constructions.swap(0, 1),
         |c| c.constructions[0].longueur = 0.0,
         |c| c.constructions[0].hauteur = f32::NAN,
         |c| c.constructions[0].niveaux = 0,
         |c| c.constructions[0].niveaux = 5,
         |c| c.constructions[0].cout[0].1 = 0.0,
-        |c| c.constructions[0].cout = vec![("b".into(), 1.0), ("a".into(), 1.0)],
+        |c| c.constructions[0].cout = vec![(IdRessource(1), 1.0), (IdRessource(0), 1.0)],
         |c| c.constructions[0].batisseurs = vec![IdUnite(1), IdUnite(0)],
         |c| c.constructions[0].batisseurs = vec![IdUnite(3)],
         |c| c.constructions[1].batisseurs.clear(),
         |c| c.constructions[1].batisseurs_min = 0,
-        |c| c.bombes[0].munition.clear(),
+        |c| c.bombes[0].munition = IdRessource(6),
         |c| c.bombes[0].portee_largage = 0.0,
         |c| c.bombes[0].rayon_souffle = 10.0,
         |c| c.bombes[0].rayon_feu = -1.0,
@@ -307,14 +321,18 @@ fn refus() {
         |c| c.combustibles.swap(0, 1),
         |c| c.aeronefs[1].emport = Some((IdBombe(1), 6)),
         |c| c.aeronefs[1].voilure_fixe.as_mut().unwrap().vitesse_min = 300.0,
-        |c| c.unites[2].vehicule.as_mut().unwrap().carburant.clear(),
+        |c| c.unites[2].vehicule.as_mut().unwrap().carburant = IdRessource(6),
         |c| c.unites[2].vehicule.as_mut().unwrap().reservoir = 0.0,
         |c| c.unites[2].vehicule.as_mut().unwrap().consommation = f32::NAN,
         |c| c.unites[2].vehicule.as_mut().unwrap().ecart = 0.0,
         |c| c.unites[2].vehicule.as_mut().unwrap().largeur = 0.0,
         |c| c.unites[2].vehicule.as_mut().unwrap().largeur = 8.0,
         |c| c.aeronefs[0].vitesse = 0.0,
-        |c| c.aeronefs[0].carburant.clear(),
+        |c| c.aeronefs[0].carburant = IdRessource(6),
+        |c| c.ressources.swap(0, 1),
+        |c| c.ressources[0].masse = -1.0,
+        |c| c.ressources[0].volume = f32::NAN,
+        |c| c.ressources[0].id = "F-34".into(),
         |c| c.aeronefs[0].reservoir = f32::INFINITY,
         |c| c.aeronefs[0].consommation = -1.0,
         |c| c.scenarios[0].aeronefs[0].genre = IdAeronef(2),

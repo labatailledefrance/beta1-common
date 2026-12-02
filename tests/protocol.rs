@@ -854,12 +854,7 @@ fn constructions_et_depots() {
         tiles: vec![t(1, vec![ConstructionVue { niveau: beta1_common::catalogue::MAX_NIVEAUX, ..c(5, 0, 0) }])],
     });
 
-    let d = |numero| DepotVue {
-        numero,
-        pos: BREST,
-        rayon: 600.0,
-        stocks: vec![("F-34".into(), 30_000.0), ("Gabions HESCO".into(), 0.0)],
-    };
+    let d = |numero| DepotVue { numero, pos: BREST, rayon: 600.0, stocks: vec![(3, 30_000.0), (12, 0.0)] };
     let m = ServerMessage::Depots { tick: 81, depots: vec![d(0), d(7), DepotVue { stocks: vec![], ..d(8) }] };
     let b = m.encode();
     assert_eq!(ServerMessage::decode(&b), Ok(m.clone()));
@@ -869,12 +864,9 @@ fn constructions_et_depots() {
     refuse(ServerMessage::Depots { tick: 1, depots: (0..MAX_DEPOTS_VUS as u32 + 1).map(d).collect() });
     refuse(ServerMessage::Depots { tick: 1, depots: vec![DepotVue { rayon: -0.0, ..d(1) }] });
     refuse(ServerMessage::Depots { tick: 1, depots: vec![DepotVue { rayon: f32::NAN, ..d(1) }] });
-    refuse(ServerMessage::Depots {
-        tick: 1,
-        depots: vec![DepotVue { stocks: vec![("b".into(), 1.0), ("a".into(), 1.0)], ..d(1) }],
-    });
-    refuse(ServerMessage::Depots { tick: 1, depots: vec![DepotVue { stocks: vec![("a".into(), -1.0)], ..d(1) }] });
-    refuse(ServerMessage::Depots { tick: 1, depots: vec![DepotVue { stocks: vec![("".into(), 1.0)], ..d(1) }] });
+    refuse(ServerMessage::Depots { tick: 1, depots: vec![DepotVue { stocks: vec![(2, 1.0), (1, 1.0)], ..d(1) }] });
+    refuse(ServerMessage::Depots { tick: 1, depots: vec![DepotVue { stocks: vec![(1, -1.0)], ..d(1) }] });
+    refuse(ServerMessage::Depots { tick: 1, depots: vec![DepotVue { stocks: vec![(1, 1.0), (1, 1.0)], ..d(1) }] });
 }
 
 #[test]
