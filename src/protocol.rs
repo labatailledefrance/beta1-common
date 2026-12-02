@@ -337,6 +337,84 @@ pub struct DepotVue {
     pub stocks: Vec<(String, f32)>,
 }
 
+/// Unités suivies au plus dans un [`ClientMessage::Suivre`].
+pub const MAX_SUIVIES: usize = 32;
+/// Points au plus d'un [`ItineraireVue`] : au-delà, le serveur simplifie davantage.
+pub const MAX_POINTS_ITINERAIRE: usize = 2048;
+/// Écart au plus entre deux points d'un itinéraire, sur chaque axe (dm) : 100 km.
+pub const MAX_ECART_ITINERAIRE: i64 = 1_000_000;
+/// Octets visés par message [`ServerMessage::Itineraires`] ; le reste part avec l'état suivant.
+pub const BUDGET_ITINERAIRES: usize = 16_000;
+
+/// Où en est l'itinéraire d'une unité suivie.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EtatItineraire {
+    /// Pas de but : elle tient sa position.
+    Aucun = 0,
+    /// But reçu, itinéraire en calcul.
+    Calcul = 1,
+    /// Itinéraire prêt : ses points.
+    Pret = 2,
+    /// Aucun chemin vers ce but : elle attend un autre ordre.
+    Echec = 3,
+}
+
+/// Un point d'un itinéraire, au 1/10 m.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PointItineraire {
+    /// Point, sur la grille du décimètre ([`au_decimetre`]).
+    pub pos: Pos,
+    /// Vitesse sur le segment qui mène à ce point (depuis la position de l'unité pour le
+    /// premier), en 1/4 m/s.
+    pub vitesse: u8,
+}
+
+impl PointItineraire {
+    /// Point `pos` ramené au décimètre, vitesse en m/s ramenée au 1/4 m/s (63,75 m/s au plus).
+    pub fn new(pos: Pos, vitesse: f32) -> PointItineraire {
+        let v = if vitesse.is_finite() { (vitesse * 4.0).round().clamp(0.0, 255.0) as u8 } else { 0 };
+        PointItineraire { pos: au_decimetre(pos), vitesse: v }
+    }
+    /// Vitesse (m/s).
+    pub fn vitesse_ms(&self) -> f32 {
+        f32::from(self.vitesse) / 4.0
+    }
+}
+
+/// Itinéraire d'une unité suivie ([`ClientMessage::Suivre`]) : ses pas restants, le
+/// prochain en tête, le point d'arrivée en dernier.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ItineraireVue {
+    /// Numéro de l'unité.
+    pub numero: u32,
+    /// État.
+    pub etat: EtatItineraire,
+    /// Points, de 1 à [`MAX_POINTS_ITINERAIRE`] si [`EtatItineraire::Pret`], aucun sinon.
+    pub points: Vec<PointItineraire>,
+}
+
+/// Coordonnées au décimètre de `p` dans le quadrillage de sa zone.
+fn decimetres(p: Pos) -> [i64; 2] {
+    let p = p.normalized();
+    let q = |t: i32, l: f32| i64::from(t) * 10_000 + (l * 10.0).round() as i64;
+    [q(p.tile.ix, p.local[0]), q(p.tile.iy, p.local[1])]
+}
+
+/// Position aux coordonnées au décimètre `d` ; `None` hors des tiles.
+fn depuis_decimetres(d: [i64; 2]) -> Option<Pos> {
+    let axe = |x: i64| -> Option<(i32, f32)> {
+        let t = (x.checked_add(5_000)?).div_euclid(10_000);
+        Some((i32::try_from(t).ok()?, (x - t * 10_000) as f32 / 10.0))
+    };
+    let ((ix, x), (iy, y)) = (axe(d[0])?, axe(d[1])?);
+    Some(Pos { tile: TileId { ix, iy }, local: [x, y] })
+}
+
+/// `p` ramenée sur la grille du décimètre (celle des [`PointItineraire`]).
+pub fn au_decimetre(p: Pos) -> Pos {
+    depuis_decimetres(decimetres(p)).unwrap_or(p)
+}
+
 /// Forme d'un circuit de patrouille.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Forme {
@@ -811,6 +889,12 @@ pub enum ClientMessage {
         /// Consigne.
         consigne: Consigne,
     },
+    /// Unités dont le client veut l'itinéraire ([`ServerMessage::Itineraires`]) : la liste
+    /// remplace la précédente.
+    Suivre {
+        /// Numéros, strictement croissants, de 0 à [`MAX_SUIVIES`] (vide : aucune).
+        unites: Vec<u32>,
+    },
 }
 
 /// Message du serveur.
@@ -923,11 +1007,21 @@ pub enum ServerMessage {
         /// Dépôts, numéros strictement croissants.
         depots: Vec<DepotVue>,
     },
+    /// Itinéraires des unités suivies qui ont changé depuis le dernier envoi (nouveau
+    /// trajet, détour, échec, arrivée) ou qui viennent d'être suivies ; une unité absente
+    /// est inchangée. Le client retire lui-même les pas franchis.
+    Itineraires {
+        /// Tick de cet état.
+        tick: u64,
+        /// Itinéraires, numéros strictement croissants, [`MAX_SUIVIES`] au plus.
+        itineraires: Vec<ItineraireVue>,
+    },
 }
 
 const C_HELLO: u8 = 1;
 const C_VUE: u8 = 2;
 const C_ORDRE: u8 = 3;
+const C_SUIVRE: u8 = 4;
 const CONSIGNE_TENIR: u8 = 0;
 const CONSIGNE_REJOINDRE: u8 = 1;
 const CONSIGNE_EMBARQUER: u8 = 2;
@@ -947,6 +1041,7 @@ const S_METEO: u8 = 8;
 const S_FEUX: u8 = 9;
 const S_CONSTRUCTIONS: u8 = 10;
 const S_DEPOTS: u8 = 11;
+const S_ITINERAIRES: u8 = 12;
 /// Bit des drapeaux d'un aéronef : il suit un axe de frappe.
 const A_FRAPPE: u8 = 0x20;
 /// Zones de projection valides (bits de [`Depart::zones`]).
@@ -1014,6 +1109,10 @@ impl ClientMessage {
                     }
                 }
             }
+            ClientMessage::Suivre { unites } => {
+                w.u8(C_SUIVRE);
+                ecrire_suite(&mut w, unites.iter().copied());
+            }
         }
         w.buf
     }
@@ -1070,6 +1169,13 @@ impl ClientMessage {
                     return Err(Invalid);
                 }
                 ClientMessage::Ordre { unites, consigne }
+            }
+            C_SUIVRE => {
+                let k = r.count()?;
+                if k > MAX_SUIVIES {
+                    return Err(Invalid);
+                }
+                ClientMessage::Suivre { unites: lire_suite(&mut r, k)? }
             }
             _ => return Err(Invalid),
         };
@@ -1289,6 +1395,29 @@ impl ServerMessage {
                     for (ressource, quantite) in &d.stocks {
                         w.string(ressource);
                         w.f32(*quantite);
+                    }
+                }
+            }
+            ServerMessage::Itineraires { tick, itineraires } => {
+                w.u8(S_ITINERAIRES);
+                w.u64(*tick);
+                w.varint(itineraires.len() as u64);
+                let mut suivant = 0u64;
+                for it in itineraires {
+                    w.varint(u64::from(it.numero).saturating_sub(suivant));
+                    suivant = u64::from(it.numero) + 1;
+                    w.u8(it.etat as u8);
+                    if it.etat == EtatItineraire::Pret {
+                        w.varint(it.points.len() as u64);
+                        let mut prec: Option<[i64; 2]> = None;
+                        for p in &it.points {
+                            let d = decimetres(p.pos);
+                            let o = prec.unwrap_or([0, 0]);
+                            w.svarint(d[0] - o[0]);
+                            w.svarint(d[1] - o[1]);
+                            w.u8(p.vitesse);
+                            prec = Some(d);
+                        }
                     }
                 }
             }
@@ -1648,6 +1777,54 @@ impl ServerMessage {
                 }
                 ServerMessage::Depots { tick, depots }
             }
+            S_ITINERAIRES => {
+                let tick = r.u64()?;
+                let n = r.count()?;
+                if n > MAX_SUIVIES {
+                    return Err(Invalid);
+                }
+                let mut itineraires = Vec::with_capacity(n);
+                let mut suivant = 0u64;
+                for _ in 0..n {
+                    let numero = suivant.checked_add(r.varint()?).ok_or(Invalid)?;
+                    let numero = u32::try_from(numero).map_err(|_| Invalid)?;
+                    suivant = u64::from(numero) + 1;
+                    let etat = match r.u8()? {
+                        0 => EtatItineraire::Aucun,
+                        1 => EtatItineraire::Calcul,
+                        2 => EtatItineraire::Pret,
+                        3 => EtatItineraire::Echec,
+                        _ => return Err(Invalid),
+                    };
+                    let mut points = Vec::new();
+                    if etat == EtatItineraire::Pret {
+                        // Un point tient au moins en trois octets.
+                        let k = r.count()?;
+                        if k == 0 || k > MAX_POINTS_ITINERAIRE {
+                            return Err(Invalid);
+                        }
+                        points.reserve(k / 3);
+                        let mut prec: Option<[i64; 2]> = None;
+                        for _ in 0..k {
+                            let e = [r.svarint()?, r.svarint()?];
+                            let d = match prec {
+                                None => e,
+                                Some(o) => {
+                                    if e.iter().any(|x| x.unsigned_abs() > MAX_ECART_ITINERAIRE.unsigned_abs()) {
+                                        return Err(Invalid);
+                                    }
+                                    [o[0] + e[0], o[1] + e[1]]
+                                }
+                            };
+                            let pos = depuis_decimetres(d).ok_or(Invalid)?;
+                            points.push(PointItineraire { pos, vitesse: r.u8()? });
+                            prec = Some(d);
+                        }
+                    }
+                    itineraires.push(ItineraireVue { numero, etat, points });
+                }
+                ServerMessage::Itineraires { tick, itineraires }
+            }
             S_COMPTES => {
                 let tick = r.u64()?;
                 // Une entrée tient au moins en trois octets (écart de colonne, de ligne, niveau).
@@ -1677,6 +1854,29 @@ impl ServerMessage {
         r.finish()?;
         Ok(m)
     }
+}
+
+/// Numéros strictement croissants : nombre, puis l'écart de chacun au numéro suivant
+/// le précédent (une seule écriture possible).
+fn ecrire_suite(w: &mut Writer, numeros: impl ExactSizeIterator<Item = u32>) {
+    w.varint(numeros.len() as u64);
+    let mut suivant = 0u64;
+    for n in numeros {
+        w.varint(u64::from(n).saturating_sub(suivant));
+        suivant = u64::from(n) + 1;
+    }
+}
+
+/// Lit `k` numéros écrits par [`ecrire_suite`].
+fn lire_suite(r: &mut Reader, k: usize) -> Result<Vec<u32>> {
+    let mut v = Vec::with_capacity(k);
+    let mut suivant = 0u64;
+    for _ in 0..k {
+        let n = suivant.checked_add(r.varint()?).ok_or(Invalid)?;
+        v.push(u32::try_from(n).map_err(|_| Invalid)?);
+        suivant = n + 1;
+    }
+    Ok(v)
 }
 
 /// Liste à numéros croissants : nombre, puis pour chaque élément l'écart au
