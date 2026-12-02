@@ -9,7 +9,7 @@
 //! qu'on distribue, adressé par son hash comme une image par son digest.
 //!
 //! Hors du fingerprint du protocole : il a sa propre version ([`FORMAT`]).
-//! Ordre de l'encodage : mods, zombies, itinéraires, armes, bombes, combustibles,
+//! Ordre de l'encodage : mods, ressources, zombies, itinéraires, armes, bombes, combustibles,
 //! unités, aéronefs, constructions, scénarios, textes ; chaque liste ne renvoie qu'à celles d'avant. Décodage strict :
 //! identifiants valides et triés, indices dans les bornes, réels finis ; une
 //! seule écriture possible, fuzzée.
@@ -18,7 +18,7 @@ use crate::codec::{Invalid, Reader, Result, Writer};
 use crate::geo::{Pos, TileId, ZONES};
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 12;
+pub const FORMAT: u8 = 13;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Identifiant d'objet ou de mod : minuscules ASCII, chiffres, tirets, commence par une lettre.
@@ -29,6 +29,35 @@ pub fn identifiant_valide(id: &str) -> bool {
         && id.bytes().all(|b| matches!(b, b'a'..=b'z' | b'0'..=b'9' | b'-'))
         && !id.ends_with('-')
         && !id.contains("--")
+}
+
+/// Indice d'une ressource dans le catalogue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct IdRessource(pub u16);
+
+/// Unité de compte d'une ressource : celle des stocks, des cargaisons et des consommations.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum UniteCompte {
+    /// Litres (carburants, eau, liquides).
+    Litre = 0,
+    /// Kilogrammes (vrac).
+    Kilogramme = 1,
+    /// Pièces : une cartouche, un obus, un missile, une ration, un sac…
+    Piece = 2,
+}
+
+/// Ressource compilée (RESOURCES.md) : tout ce qui se stocke, se transporte et se consomme.
+/// Son nom affiché, nom exact de RESOURCES.md, est le texte `ressource-<id>`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TypeRessource {
+    /// Identifiant.
+    pub id: String,
+    /// Unité de compte.
+    pub unite: UniteCompte,
+    /// Masse d'une unité de compte (kg), emballage compris.
+    pub masse: f32,
+    /// Volume d'une unité de compte (L), emballage compris.
+    pub volume: f32,
 }
 
 /// Indice d'un type de zombie dans le catalogue.
@@ -108,8 +137,8 @@ pub struct IdArme(pub u16);
 pub struct TypeArme {
     /// Identifiant.
     pub id: String,
-    /// Munition (nom exact de RESOURCES.md).
-    pub munition: String,
+    /// Munition.
+    pub munition: IdRessource,
     /// Portée de tir (m).
     pub portee: f32,
     /// Portée sur un zombie qui erre (m) : on ne réveille pas la horde de loin.
@@ -163,8 +192,8 @@ pub struct IdBombe(pub u16);
 pub struct TypeBombe {
     /// Identifiant.
     pub id: String,
-    /// Munition (nom exact de RESOURCES.md).
-    pub munition: String,
+    /// Munition.
+    pub munition: IdRessource,
     /// Distance au point visé sous laquelle l'aéronef la largue (m).
     pub portee_largage: f32,
     /// Vitesse moyenne de son vol, du largage à l'impact (m/s).
@@ -250,8 +279,8 @@ impl TypeUnite {
 pub struct Motorisation {
     /// Passagers au plus (l'équipage n'en fait pas partie).
     pub places: u16,
-    /// Carburant (nom exact de RESOURCES.md).
-    pub carburant: String,
+    /// Carburant.
+    pub carburant: IdRessource,
     /// Contenance du réservoir (L).
     pub reservoir: f32,
     /// Consommation en roulant (L/m).
@@ -288,8 +317,8 @@ pub struct TypeAeronef {
     pub hauteur_croisiere: f32,
     /// Passagers au plus.
     pub places: u16,
-    /// Carburant (nom exact de RESOURCES.md).
-    pub carburant: String,
+    /// Carburant.
+    pub carburant: IdRessource,
     /// Contenance du réservoir (L).
     pub reservoir: f32,
     /// Consommation en vol (L/s).
@@ -355,9 +384,9 @@ pub struct TypeConstruction {
     pub hauteur: f32,
     /// Niveaux au plus : 1, on n'empile rien dessus ; 2, un élément du même type peut s'y poser, etc.
     pub niveaux: u8,
-    /// Matériaux à prendre au dépôt : (ressource, quantité), ressources triées sans doublon ;
-    /// nom exact de RESOURCES.md. La terre, prise sur place, n'en fait pas partie.
-    pub cout: Vec<(String, f32)>,
+    /// Matériaux à prendre au dépôt : (ressource, quantité), ressources strictement croissantes.
+    /// La terre, prise sur place, n'en fait pas partie.
+    pub cout: Vec<(IdRessource, f32)>,
     /// Types d'unités qui la bâtissent, triés, sans doublon, au moins un.
     pub batisseurs: Vec<IdUnite>,
     /// Bâtisseurs présents au moins pour que le travail avance.
@@ -398,8 +427,8 @@ pub struct DepotInitial {
     pub position: Pos,
     /// Rayon où l'on y puise (m).
     pub rayon: f32,
-    /// (ressource, quantité), ressources triées sans doublon ; nom exact de RESOURCES.md.
-    pub stocks: Vec<(String, f32)>,
+    /// (ressource, quantité), ressources strictement croissantes.
+    pub stocks: Vec<(IdRessource, f32)>,
 }
 
 /// Scénario compilé.
@@ -444,6 +473,8 @@ pub struct Textes {
 pub struct Contenu {
     /// Mods chargés, dans l'ordre : (identifiant, version).
     pub mods: Vec<(String, String)>,
+    /// Ressources, triées par identifiant ; l'indice est un [`IdRessource`].
+    pub ressources: Vec<TypeRessource>,
     /// Types de zombies, triés par identifiant ; l'indice est un [`IdZombie`].
     pub zombies: Vec<TypeZombie>,
     /// Scénarios, triés par identifiant.
@@ -510,6 +541,18 @@ impl Catalogue {
     /// Mods chargés, dans l'ordre.
     pub fn mods(&self) -> &[(String, String)] {
         &self.contenu.mods
+    }
+    /// Ressources.
+    pub fn ressources(&self) -> &[TypeRessource] {
+        &self.contenu.ressources
+    }
+    /// Ressource par identifiant (chargement, pas la boucle de simulation).
+    pub fn id_ressource(&self, id: &str) -> Option<IdRessource> {
+        self.contenu.ressources.binary_search_by(|x| x.id.as_str().cmp(id)).ok().map(|i| IdRessource(i as u16))
+    }
+    /// Ressource ; l'indice vient du catalogue lui-même.
+    pub fn ressource(&self, id: IdRessource) -> Option<&TypeRessource> {
+        self.contenu.ressources.get(id.0 as usize)
     }
     /// Types de zombies.
     pub fn zombies(&self) -> &[TypeZombie] {
@@ -623,6 +666,13 @@ fn encode(c: &Contenu) -> Vec<u8> {
         w.string(id);
         w.string(version);
     }
+    w.varint(c.ressources.len() as u64);
+    for x in &c.ressources {
+        w.string(&x.id);
+        w.u8(x.unite as u8);
+        w.f32(x.masse);
+        w.f32(x.volume);
+    }
     w.varint(c.zombies.len() as u64);
     for z in &c.zombies {
         w.string(&z.id);
@@ -658,7 +708,7 @@ fn encode(c: &Contenu) -> Vec<u8> {
     w.varint(c.armes.len() as u64);
     for a in &c.armes {
         w.string(&a.id);
-        w.string(&a.munition);
+        w.u16(a.munition.0);
         for v in [a.portee, a.portee_errants, a.intervalle] {
             w.f32(v);
         }
@@ -679,7 +729,7 @@ fn encode(c: &Contenu) -> Vec<u8> {
     w.varint(c.bombes.len() as u64);
     for b in &c.bombes {
         w.string(&b.id);
-        w.string(&b.munition);
+        w.u16(b.munition.0);
         for v in [b.portee_largage, b.vitesse, b.precision, b.rayon_letal, b.rayon_souffle, b.rayon_feu, b.portee_bruit]
         {
             w.f32(v);
@@ -709,7 +759,7 @@ fn encode(c: &Contenu) -> Vec<u8> {
             Some(v) => {
                 w.u8(1);
                 w.u16(v.places);
-                w.string(&v.carburant);
+                w.u16(v.carburant.0);
                 for x in [v.reservoir, v.consommation, v.debit_plein, v.portee_bruit, v.ecart, v.longueur, v.largeur] {
                     w.f32(x);
                 }
@@ -724,7 +774,7 @@ fn encode(c: &Contenu) -> Vec<u8> {
             w.f32(v);
         }
         w.u16(a.places);
-        w.string(&a.carburant);
+        w.u16(a.carburant.0);
         for v in [a.reservoir, a.consommation, a.debit_plein, a.portee_bruit] {
             w.f32(v);
         }
@@ -756,7 +806,7 @@ fn encode(c: &Contenu) -> Vec<u8> {
         w.u8(x.niveaux);
         w.varint(x.cout.len() as u64);
         for (ressource, quantite) in &x.cout {
-            w.string(ressource);
+            w.u16(ressource.0);
             w.f32(*quantite);
         }
         w.varint(x.batisseurs.len() as u64);
@@ -803,7 +853,7 @@ fn encode(c: &Contenu) -> Vec<u8> {
             w.f32(d.rayon);
             w.varint(d.stocks.len() as u64);
             for (ressource, quantite) in &d.stocks {
-                w.string(ressource);
+                w.u16(ressource.0);
                 w.f32(*quantite);
             }
         }
@@ -832,6 +882,12 @@ fn identifiant(r: &mut Reader<'_>, precedent: Option<&str>) -> Result<String> {
     Ok(id)
 }
 
+/// Indice d'une ressource déjà décodée.
+fn ressource(r: &mut Reader<'_>, c: &Contenu) -> Result<IdRessource> {
+    let x = IdRessource(r.u16()?);
+    if (x.0 as usize) < c.ressources.len() { Ok(x) } else { Err(Invalid) }
+}
+
 fn decode(b: &[u8]) -> Result<Contenu> {
     let mut r = Reader::new(b);
     if &r.bytes::<4>()? != MAGIC || r.u8()? != FORMAT {
@@ -845,6 +901,24 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             return Err(Invalid);
         }
         c.mods.push((id, version));
+    }
+    let n = r.count()?;
+    if n > u16::MAX as usize {
+        return Err(Invalid);
+    }
+    for _ in 0..n {
+        let id = identifiant(&mut r, c.ressources.last().map(|x| x.id.as_str()))?;
+        let unite = match r.u8()? {
+            0 => UniteCompte::Litre,
+            1 => UniteCompte::Kilogramme,
+            2 => UniteCompte::Piece,
+            _ => return Err(Invalid),
+        };
+        let (masse, volume) = (fini(&mut r)?, fini(&mut r)?);
+        if masse < 0.0 || volume < 0.0 {
+            return Err(Invalid);
+        }
+        c.ressources.push(TypeRessource { id, unite, masse, volume });
     }
     let n = r.count()?;
     if n > u16::MAX as usize {
@@ -898,7 +972,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
     }
     for _ in 0..n {
         let id = identifiant(&mut r, c.armes.last().map(|a| a.id.as_str()))?;
-        let munition = r.string()?;
+        let munition = ressource(&mut r, &c)?;
         let (portee, portee_errants, intervalle) = (fini(&mut r)?, fini(&mut r)?, fini(&mut r)?);
         let rafale = [r.u16()?, r.u16()?];
         let pause = [fini(&mut r)?, fini(&mut r)?];
@@ -914,8 +988,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             1 => true,
             _ => return Err(Invalid),
         };
-        let valide = !munition.is_empty()
-            && portee > 0.0
+        let valide = portee > 0.0
             && rayon_effet >= 0.0
             && (0.0..=portee).contains(&portee_errants)
             && intervalle > 0.0
@@ -956,12 +1029,11 @@ fn decode(b: &[u8]) -> Result<Contenu> {
     }
     for _ in 0..n {
         let id = identifiant(&mut r, c.bombes.last().map(|b| b.id.as_str()))?;
-        let munition = r.string()?;
+        let munition = ressource(&mut r, &c)?;
         let (portee_largage, vitesse, precision) = (fini(&mut r)?, fini(&mut r)?, fini(&mut r)?);
         let (rayon_letal, rayon_souffle, rayon_feu, portee_bruit) =
             (fini(&mut r)?, fini(&mut r)?, fini(&mut r)?, fini(&mut r)?);
-        let valide = !munition.is_empty()
-            && portee_largage > 0.0
+        let valide = portee_largage > 0.0
             && vitesse > 0.0
             && precision >= 0.0
             && rayon_letal >= 0.0
@@ -1031,13 +1103,12 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             0 => None,
             1 => {
                 let places = r.u16()?;
-                let carburant = r.string()?;
+                let carburant = ressource(&mut r, &c)?;
                 let (reservoir, consommation, debit_plein) = (fini(&mut r)?, fini(&mut r)?, fini(&mut r)?);
                 let (portee_bruit, ecart) = (fini(&mut r)?, fini(&mut r)?);
                 let (longueur, largeur) = (fini(&mut r)?, fini(&mut r)?);
                 let vitesse_tourelle = fini(&mut r)?;
-                let valide = !carburant.is_empty()
-                    && vitesse_tourelle >= 0.0
+                let valide = vitesse_tourelle >= 0.0
                     && reservoir > 0.0
                     && consommation >= 0.0
                     && debit_plein > 0.0
@@ -1078,13 +1149,12 @@ fn decode(b: &[u8]) -> Result<Contenu> {
         let id = identifiant(&mut r, c.aeronefs.last().map(|a| a.id.as_str()))?;
         let (vitesse, vitesse_verticale, hauteur_croisiere) = (fini(&mut r)?, fini(&mut r)?, fini(&mut r)?);
         let places = r.u16()?;
-        let carburant = r.string()?;
+        let carburant = ressource(&mut r, &c)?;
         let (reservoir, consommation) = (fini(&mut r)?, fini(&mut r)?);
         let (debit_plein, portee_bruit) = (fini(&mut r)?, fini(&mut r)?);
         let valide = vitesse > 0.0
             && vitesse_verticale > 0.0
             && hauteur_croisiere > 0.0
-            && !carburant.is_empty()
             && reservoir > 0.0
             && consommation >= 0.0
             && debit_plein > 0.0
@@ -1144,14 +1214,14 @@ fn decode(b: &[u8]) -> Result<Contenu> {
         let (longueur, largeur, hauteur) = (fini(&mut r)?, fini(&mut r)?, fini(&mut r)?);
         let niveaux = r.u8()?;
         let k = r.count()?;
-        let mut cout: Vec<(String, f32)> = Vec::with_capacity(k / 8);
+        let mut cout: Vec<(IdRessource, f32)> = Vec::with_capacity(k / 8);
         for _ in 0..k {
-            let ressource = r.string()?;
+            let x = ressource(&mut r, &c)?;
             let quantite = fini(&mut r)?;
-            if ressource.is_empty() || quantite <= 0.0 || cout.last().is_some_and(|(p, _)| *p >= ressource) {
+            if quantite <= 0.0 || cout.last().is_some_and(|(p, _)| *p >= x) {
                 return Err(Invalid);
             }
-            cout.push((ressource, quantite));
+            cout.push((x, quantite));
         }
         let k = r.count()?;
         let mut batisseurs: Vec<IdUnite> = Vec::with_capacity(k / 2);
@@ -1256,14 +1326,14 @@ fn decode(b: &[u8]) -> Result<Contenu> {
                 return Err(Invalid);
             }
             let k = r.count()?;
-            let mut stocks: Vec<(String, f32)> = Vec::with_capacity(k / 8);
+            let mut stocks: Vec<(IdRessource, f32)> = Vec::with_capacity(k / 8);
             for _ in 0..k {
-                let ressource = r.string()?;
+                let x = ressource(&mut r, &c)?;
                 let quantite = fini(&mut r)?;
-                if ressource.is_empty() || quantite < 0.0 || stocks.last().is_some_and(|(p, _)| *p >= ressource) {
+                if quantite < 0.0 || stocks.last().is_some_and(|(p, _)| *p >= x) {
                     return Err(Invalid);
                 }
-                stocks.push((ressource, quantite));
+                stocks.push((x, quantite));
             }
             depots.push(DepotInitial { position, rayon, stocks });
         }

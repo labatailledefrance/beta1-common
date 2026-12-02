@@ -373,8 +373,9 @@ pub struct DepotVue {
     pub pos: Pos,
     /// Rayon où l'on y puise (m).
     pub rayon: f32,
-    /// (ressource, quantité), ressources strictement croissantes (nom exact de RESOURCES.md).
-    pub stocks: Vec<(String, f32)>,
+    /// (ressource, quantité), ressources strictement croissantes (indices dans les ressources
+    /// du catalogue).
+    pub stocks: Vec<(u16, f32)>,
 }
 
 /// Unités suivies au plus dans un [`ClientMessage::Suivre`].
@@ -1442,7 +1443,7 @@ impl ServerMessage {
                     w.f32(d.rayon);
                     w.varint(d.stocks.len() as u64);
                     for (ressource, quantite) in &d.stocks {
-                        w.string(ressource);
+                        w.u16(*ressource);
                         w.f32(*quantite);
                     }
                 }
@@ -1823,12 +1824,11 @@ impl ServerMessage {
                     if k > MAX_STOCKS_DEPOT {
                         return Err(Invalid);
                     }
-                    let mut stocks: Vec<(String, f32)> = Vec::with_capacity(k);
+                    let mut stocks: Vec<(u16, f32)> = Vec::with_capacity(k);
                     for _ in 0..k {
-                        let ressource = r.string()?;
+                        let ressource = r.u16()?;
                         let quantite = r.f32()?;
-                        let valide = !ressource.is_empty()
-                            && quantite.is_finite()
+                        let valide = quantite.is_finite()
                             && quantite >= 0.0
                             && quantite.to_bits() != (-0.0f32).to_bits()
                             && stocks.last().is_none_or(|(p, _)| *p < ressource);

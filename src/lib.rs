@@ -34,6 +34,7 @@ pub mod geodesie;
 pub mod graph;
 pub mod index;
 pub mod lieux;
+pub mod marees;
 pub mod meteo;
 pub mod monde;
 pub mod paquets;
