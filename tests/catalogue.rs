@@ -3,8 +3,8 @@
 use beta1_common::catalogue::{
     AeronefInitial, Catalogue, Categorie, ClasseItineraire, Contenu, DepotInitial, Dotation, Fret, GroupeInitial,
     IdAeronef, IdArme, IdBombe, IdCombustible, IdConstruction, IdItineraire, IdRessource, IdUnite, IdZombie,
-    Motorisation, Scenario, Textes, TypeAeronef, TypeArme, TypeBombe, TypeCombustible, TypeConstruction, TypeRessource,
-    TypeUnite, TypeZombie, UniteCompte, VoilureFixe,
+    Motorisation, MunitionArme, Scenario, Textes, TypeAeronef, TypeArme, TypeBombe, TypeCombustible, TypeConstruction,
+    TypeRessource, TypeUnite, TypeZombie, UniteCompte, VoilureFixe,
 };
 use beta1_common::geo::{Pos, TileId};
 
@@ -81,7 +81,7 @@ fn contenu() -> Contenu {
         armes: vec![
             TypeArme {
                 id: "hk416f".into(),
-                munition: IdRessource(4),
+                munitions: vec![MunitionArme { ressource: IdRessource(4), rayon_effet: 0.0, efficacite: 1.0 }],
                 portee: 250.0,
                 portee_errants: 80.0,
                 intervalle: 60.0 / 850.0,
@@ -95,12 +95,14 @@ fn contenu() -> Contenu {
                 touche_plancher: 0.01,
                 facteur_mouvement: 0.5,
                 portee_bruit: 500.0,
-                rayon_effet: 0.0,
                 tourelle: false,
             },
             TypeArme {
                 id: "m811".into(),
-                munition: IdRessource(3),
+                munitions: vec![
+                    MunitionArme { ressource: IdRessource(3), rayon_effet: 3.0, efficacite: 1.0 },
+                    MunitionArme { ressource: IdRessource(2), rayon_effet: 0.0, efficacite: 0.2 },
+                ],
                 portee: 1500.0,
                 portee_errants: 400.0,
                 intervalle: 0.3,
@@ -114,7 +116,6 @@ fn contenu() -> Contenu {
                 touche_plancher: 0.05,
                 facteur_mouvement: 0.3,
                 portee_bruit: 2500.0,
-                rayon_effet: 3.0,
                 tourelle: true,
             },
         ],
@@ -125,7 +126,7 @@ fn contenu() -> Contenu {
                 vitesse_marche: 1.4,
                 vitesse_course: 3.5,
                 seuil_alerte: 0.25,
-                armes: vec![Dotation { arme: IdArme(0), coups: 300 }],
+                armes: vec![Dotation { arme: IdArme(0), coups: [300, 0, 0, 0] }],
                 vehicule: None,
             },
             TypeUnite {
@@ -143,7 +144,10 @@ fn contenu() -> Contenu {
                 vitesse_marche: 8.0,
                 vitesse_course: 25.0,
                 seuil_alerte: 0.25,
-                armes: vec![Dotation { arme: IdArme(1), coups: 400 }, Dotation { arme: IdArme(0), coups: 0 }],
+                armes: vec![
+                    Dotation { arme: IdArme(1), coups: [400, 50, 0, 0] },
+                    Dotation { arme: IdArme(0), coups: [0; 4] },
+                ],
                 vehicule: Some(Motorisation {
                     places: 9,
                     carburant: IdRessource(2),
@@ -262,9 +266,9 @@ fn aller_retour() {
     assert!(d.id_itineraire("char").is_none());
     assert_eq!(d.id_unite("fusilier"), Some(IdUnite(1)));
     let a = d.arme(IdArme(0)).unwrap();
-    assert!((a.probabilite(0.0, false) - 0.56).abs() < 1e-6);
-    assert!((a.probabilite(0.0, true) - 0.28).abs() < 1e-6);
-    assert!(a.probabilite(300.0, false) < 0.02);
+    assert!((a.probabilite(0, 0.0, false) - 0.56).abs() < 1e-6);
+    assert!((a.probabilite(0, 0.0, true) - 0.28).abs() < 1e-6);
+    assert!(a.probabilite(0, 300.0, false) < 0.02);
     assert_eq!(d.unite(IdUnite(0)).map(|u| u.id.as_str()), Some("chef-de-groupe"));
     assert_eq!(d.scenario("officiel").map(|s| s.groupes[0].membres.len()), Some(3));
     assert_eq!(d.id_aeronef("nh90-caiman-tth"), Some(IdAeronef(0)));
@@ -301,7 +305,7 @@ fn hash_change_avec_le_contenu() {
 
 #[test]
 fn refus() {
-    let cas: [fn(&mut Contenu); 72] = [
+    let cas: [fn(&mut Contenu); 76] = [
         |c| c.constructions.swap(0, 1),
         |c| c.constructions[0].longueur = 0.0,
         |c| c.constructions[0].hauteur = f32::NAN,
@@ -355,8 +359,12 @@ fn refus() {
         |c| c.unites[2].vehicule.as_mut().unwrap().vitesse_tourelle = 0.0,
         |c| c.unites[2].vehicule.as_mut().unwrap().vitesse_tourelle = -1.0,
         |c| c.unites[2].armes[1].arme = IdArme(1),
-        |c| c.unites[0].armes = vec![Dotation { arme: IdArme(0), coups: 1 }; 5],
-        |c| c.armes[1].rayon_effet = -1.0,
+        |c| c.unites[0].armes = vec![Dotation { arme: IdArme(0), coups: [1, 0, 0, 0] }; 5],
+        |c| c.armes[1].munitions[0].rayon_effet = -1.0,
+        |c| c.armes[1].munitions[1].efficacite = 1.5,
+        |c| c.armes[1].munitions[1].ressource = IdRessource(3),
+        |c| c.armes[1].munitions.clear(),
+        |c| c.armes[1].munitions = vec![c.armes[1].munitions[0]; 5],
         |c| c.armes[0].rafale = [2, 1],
         |c| c.armes[0].touche_pres = 1.5,
         |c| c.armes[0].portee_errants = 300.0,
