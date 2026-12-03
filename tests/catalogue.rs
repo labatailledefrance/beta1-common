@@ -3,8 +3,8 @@
 use beta1_common::catalogue::{
     AeronefInitial, Catalogue, Categorie, ClasseItineraire, Contenu, DepotInitial, Dotation, Fret, GroupeInitial,
     IdAeronef, IdArme, IdBombe, IdCombustible, IdConstruction, IdItineraire, IdRessource, IdUnite, IdZombie,
-    Motorisation, MunitionArme, Scenario, Textes, TypeAeronef, TypeArme, TypeBombe, TypeCombustible, TypeConstruction,
-    TypeRessource, TypeUnite, TypeZombie, UniteCompte, VoilureFixe,
+    Motorisation, MunitionArme, Scenario, StocksLieux, Textes, TypeAeronef, TypeArme, TypeBombe, TypeCombustible,
+    TypeConstruction, TypeRessource, TypeUnite, TypeZombie, UniteCompte, VoilureFixe,
 };
 use beta1_common::geo::{Pos, TileId};
 
@@ -69,6 +69,14 @@ fn contenu() -> Contenu {
                 rayon: 150.0,
                 stocks: vec![(IdRessource(2), 20_000.0), (IdRessource(5), 500.0)],
             }],
+            stocks_lieux: vec![
+                StocksLieux {
+                    categorie: 9,
+                    rayon: 200.0,
+                    stocks: vec![(IdRessource(2), 5000.0), (IdRessource(4), 20_000.0)],
+                },
+                StocksLieux { categorie: 10, rayon: 300.0, stocks: vec![(IdRessource(2), 100_000.0)] },
+            ],
         }],
         itineraires: vec![ClasseItineraire {
             id: "camion".into(),
@@ -305,7 +313,7 @@ fn hash_change_avec_le_contenu() {
 
 #[test]
 fn refus() {
-    let cas: [fn(&mut Contenu); 76] = [
+    let cas: [fn(&mut Contenu); 80] = [
         |c| c.constructions.swap(0, 1),
         |c| c.constructions[0].longueur = 0.0,
         |c| c.constructions[0].hauteur = f32::NAN,
@@ -339,6 +347,10 @@ fn refus() {
         |c| c.aeronefs[0].vitesse = 0.0,
         |c| c.aeronefs[0].carburant = IdRessource(6),
         |c| c.ressources.swap(0, 1),
+        |c| c.scenarios[0].stocks_lieux.swap(0, 1),
+        |c| c.scenarios[0].stocks_lieux[0].categorie = 14,
+        |c| c.scenarios[0].stocks_lieux[0].rayon = -1.0,
+        |c| c.scenarios[0].stocks_lieux[0].stocks.reverse(),
         |c| c.unites[0].seuil_alerte = 1.5,
         |c| c.unites[2].vehicule.as_mut().unwrap().seuil_alerte = -0.1,
         |c| c.unites[2].vehicule.as_mut().unwrap().fret.as_mut().unwrap().masse = 0.0,

@@ -499,6 +499,21 @@ pub struct Scenario {
     pub aeronefs: Vec<AeronefInitial>,
     /// Dépôts placés au départ.
     pub depots: Vec<DepotInitial>,
+    /// Stocks partiels des lieux d'une catégorie (G-06) : un dépôt par lieu de `lieux.bin`.
+    /// Catégories strictement croissantes.
+    pub stocks_lieux: Vec<StocksLieux>,
+}
+
+/// Stocks partiels des lieux d'une catégorie (bases militaires, dépôts pétroliers, hôpitaux…) :
+/// le serveur pose un dépôt sur chaque lieu de cette catégorie de la publication (G-06).
+#[derive(Debug, Clone, PartialEq)]
+pub struct StocksLieux {
+    /// Catégorie (indice dans [`crate::lieux::CATEGORIES`]).
+    pub categorie: u8,
+    /// Rayon où l'on y puise (m).
+    pub rayon: f32,
+    /// (ressource, quantité), ressources strictement croissantes.
+    pub stocks: Vec<(IdRessource, f32)>,
 }
 
 /// Fichier de textes Fluent d'un mod, tel quel (le client le donne à un
@@ -916,6 +931,16 @@ fn encode(c: &Contenu) -> Vec<u8> {
             w.f32(d.rayon);
             w.varint(d.stocks.len() as u64);
             for (ressource, quantite) in &d.stocks {
+                w.u16(ressource.0);
+                w.f32(*quantite);
+            }
+        }
+        w.varint(s.stocks_lieux.len() as u64);
+        for x in &s.stocks_lieux {
+            w.u8(x.categorie);
+            w.f32(x.rayon);
+            w.varint(x.stocks.len() as u64);
+            for (ressource, quantite) in &x.stocks {
                 w.u16(ressource.0);
                 w.f32(*quantite);
             }
@@ -1445,6 +1470,28 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             }
             depots.push(DepotInitial { position, rayon, stocks });
         }
+        let mut stocks_lieux: Vec<StocksLieux> = Vec::new();
+        for _ in 0..r.count()? {
+            let categorie = r.u8()?;
+            let rayon = fini(&mut r)?;
+            if usize::from(categorie) >= crate::lieux::CATEGORIES.len()
+                || rayon < 0.0
+                || stocks_lieux.last().is_some_and(|p| p.categorie >= categorie)
+            {
+                return Err(Invalid);
+            }
+            let k = r.count()?;
+            let mut stocks: Vec<(IdRessource, f32)> = Vec::with_capacity(k / 8);
+            for _ in 0..k {
+                let x = ressource(&mut r, &c)?;
+                let quantite = fini(&mut r)?;
+                if quantite < 0.0 || stocks.last().is_some_and(|(p, _)| *p >= x) {
+                    return Err(Invalid);
+                }
+                stocks.push((x, quantite));
+            }
+            stocks_lieux.push(StocksLieux { categorie, rayon, stocks });
+        }
         c.scenarios.push(Scenario {
             id,
             graine,
@@ -1456,6 +1503,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             groupes,
             aeronefs,
             depots,
+            stocks_lieux,
         });
     }
     for _ in 0..r.count()? {
