@@ -52,6 +52,11 @@
 //! ou auprès d'une unité). Le client reçoit la cargaison des unités qu'il suit
 //! quand elle change ([`ServerMessage::Cargaisons`]) et, comme tous les autres,
 //! les alertes communes ([`ServerMessage::Alertes`], D-04).
+//!
+//! La carte et le globe (C-02) montrent toutes les unités, en permanence : toutes
+//! les 2 s, chaque client reçoit la position de toutes les unités et de tous les
+//! aéronefs du monde, à la case de 3,9 m près ([`ServerMessage::Positions`]). Le
+//! message est le même pour tous : le serveur l'encode une fois.
 
 use crate::codec::{Invalid, Reader, Result, Writer};
 use crate::geo::{Pos, TileId};
@@ -419,6 +424,46 @@ pub struct AlerteVue {
     pub pos: Pos,
     /// Tick où elle est apparue.
     pub depuis: u64,
+}
+
+/// Unités et aéronefs au plus dans un [`ServerMessage::Positions`] : environ 6 octets
+/// chacun, soit 100 ko toutes les 2 s au plus ; au-delà de quelques milliers
+/// d'unités, n'envoyer que ce qui a bougé (H-05).
+pub const MAX_POSITIONS: usize = 16_384;
+/// Cases d'une [`PositionVue`] par côté de tile : 256 cases de 3,9 m.
+pub const CASES_POSITION: usize = 256;
+
+/// Une unité ou un aéronef, où qu'il soit : de quoi le montrer sur la carte et le
+/// globe (C-02), à la case de 3,9 m près.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PositionVue {
+    /// Numéro (même suite que les unités et les aéronefs).
+    pub numero: u32,
+    /// Type : indice dans les unités du catalogue, ou dans ses aéronefs.
+    pub genre: u16,
+    /// C'est un aéronef.
+    pub aeronef: bool,
+    /// Tile.
+    pub tile: TileId,
+    /// Case dans la tile, sur chaque axe (de -500 m à +500 m).
+    pub case: [u8; 2],
+}
+
+impl PositionVue {
+    /// Position `pos` ramenée à sa case.
+    pub fn new(numero: u32, genre: u16, aeronef: bool, pos: Pos) -> PositionVue {
+        let p = pos.normalized();
+        let n = CASES_POSITION as f32;
+        let case = |x: f32| ((x + 500.0) / 1000.0 * n).floor().clamp(0.0, n - 1.0) as u8;
+        PositionVue { numero, genre, aeronef, tile: p.tile, case: [case(p.local[0]), case(p.local[1])] }
+    }
+
+    /// Centre de sa case.
+    pub fn pos(&self) -> Pos {
+        let cote = 1000.0 / CASES_POSITION as f32;
+        let x = |c: u8| (f32::from(c) + 0.5) * cote - 500.0;
+        Pos { tile: self.tile, local: [x(self.case[0]), x(self.case[1])] }
+    }
 }
 
 /// Où décharger, dans un [`Consigne::Charger`].
@@ -1165,6 +1210,15 @@ pub enum ServerMessage {
         /// Alertes, (unité, genre) strictement croissants, [`MAX_ALERTES`] au plus.
         alertes: Vec<AlerteVue>,
     },
+    /// Toutes les unités et tous les aéronefs du monde, toutes les 2 s, le même message
+    /// pour tous les clients : la carte et le globe les montrent en permanence (C-02),
+    /// au-delà des unités proches de la vue ([`ServerMessage::Unites`]).
+    Positions {
+        /// Tick de cet état.
+        tick: u64,
+        /// Positions, (tile, numéro) strictement croissants, [`MAX_POSITIONS`] au plus.
+        positions: Vec<PositionVue>,
+    },
 }
 
 const C_HELLO: u8 = 1;
@@ -1200,6 +1254,7 @@ const S_ITINERAIRES: u8 = 12;
 const S_CORPS: u8 = 13;
 const S_CARGAISONS: u8 = 14;
 const S_ALERTES: u8 = 15;
+const S_POSITIONS: u8 = 16;
 /// Bit des drapeaux d'un aéronef : il suit un axe de frappe.
 const A_FRAPPE: u8 = 0x20;
 /// Zones de projection valides (bits de [`Depart::zones`]).
@@ -1637,6 +1692,25 @@ impl ServerMessage {
                     w.u8(a.genre as u8);
                     w.pos(a.pos);
                     w.u64(a.depuis);
+                }
+            }
+            // Par tile : la tile, puis ses unités (écart de numéro, genre et nature, case).
+            ServerMessage::Positions { tick, positions } => {
+                w.u8(S_POSITIONS);
+                w.u64(*tick);
+                let groupes: Vec<&[PositionVue]> = positions.chunk_by(|a, b| a.tile == b.tile).collect();
+                w.varint(groupes.len() as u64);
+                for g in groupes {
+                    w.tile(g[0].tile);
+                    w.varint(g.len() as u64 - 1);
+                    let mut suivant = 0u64;
+                    for p in g {
+                        w.varint(u64::from(p.numero).saturating_sub(suivant));
+                        suivant = u64::from(p.numero) + 1;
+                        w.varint(u64::from(p.genre) << 1 | u64::from(p.aeronef));
+                        w.u8(p.case[0]);
+                        w.u8(p.case[1]);
+                    }
                 }
             }
             ServerMessage::Itineraires { tick, itineraires } => {
@@ -2103,6 +2177,37 @@ impl ServerMessage {
                     alertes.push(AlerteVue { unite, genre, pos, depuis });
                 }
                 ServerMessage::Alertes { tick, alertes }
+            }
+            S_POSITIONS => {
+                let tick = r.u64()?;
+                let groupes = r.count()?;
+                if groupes > MAX_POSITIONS {
+                    return Err(Invalid);
+                }
+                let mut positions: Vec<PositionVue> = Vec::new();
+                let mut prec: Option<TileId> = None;
+                for _ in 0..groupes {
+                    let tile = r.tile()?;
+                    if prec.is_some_and(|t| t >= tile) {
+                        return Err(Invalid);
+                    }
+                    prec = Some(tile);
+                    let n = usize::try_from(r.varint()?).map_err(|_| Invalid)?.checked_add(1).ok_or(Invalid)?;
+                    if positions.len().saturating_add(n) > MAX_POSITIONS {
+                        return Err(Invalid);
+                    }
+                    let mut suivant = 0u64;
+                    for _ in 0..n {
+                        let numero = suivant.checked_add(r.varint()?).ok_or(Invalid)?;
+                        let numero = u32::try_from(numero).map_err(|_| Invalid)?;
+                        suivant = u64::from(numero) + 1;
+                        let g = r.varint()?;
+                        let genre = u16::try_from(g >> 1).map_err(|_| Invalid)?;
+                        let case = [r.u8()?, r.u8()?];
+                        positions.push(PositionVue { numero, genre, aeronef: g & 1 == 1, tile, case });
+                    }
+                }
+                ServerMessage::Positions { tick, positions }
             }
             S_ITINERAIRES => {
                 let tick = r.u64()?;
