@@ -18,7 +18,7 @@ use crate::codec::{Invalid, Reader, Result, Writer};
 use crate::geo::{Pos, TileId, ZONES};
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 15;
+pub const FORMAT: u8 = 16;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Identifiant d'objet ou de mod : minuscules ASCII, chiffres, tirets, commence par une lettre.
@@ -443,11 +443,25 @@ pub struct TypeConstruction {
 /// Niveaux d'empilement au plus d'un type de construction.
 pub const MAX_NIVEAUX: u8 = 4;
 
+/// Cap d'un objet du scénario, du fichier (degrés, 0 = nord, sens horaire, comme une
+/// boussole) au jeu (1/256 de tour depuis l'est, sens direct, comme [`crate::emprise`] et
+/// le protocole). Le serveur et l'éditeur de scénario arrondissent de la même façon.
+pub fn cap_scenario(degres: f64) -> u8 {
+    ((90.0 - degres) / 360.0 * 256.0).round().rem_euclid(256.0) as u8
+}
+
+/// Cap du jeu en degrés du fichier du scénario (0 = nord, sens horaire), dans [0, 360[.
+pub fn degres_scenario(cap: u8) -> f64 {
+    (90.0 - f64::from(cap) * 360.0 / 256.0).rem_euclid(360.0)
+}
+
 /// Groupe placé au départ : une position, des membres (le premier commande, D-01).
 #[derive(Debug, Clone, PartialEq)]
 pub struct GroupeInitial {
     /// Position du groupe (au 1/64 m).
     pub position: Pos,
+    /// Cap du groupe ([`cap_scenario`]) : sa formation tourne avec lui, ses membres le prennent.
+    pub cap: u8,
     /// Types des membres, dans l'ordre de commandement.
     pub membres: Vec<IdUnite>,
     /// Rayon dégagé de zombies au départ (m), autour de la position.
@@ -461,8 +475,24 @@ pub struct AeronefInitial {
     pub genre: IdAeronef,
     /// Position (posé sur la case libre la plus proche).
     pub position: Pos,
+    /// Cap ([`cap_scenario`]).
+    pub cap: u8,
     /// Remplissage du réservoir, dans [0, 1].
     pub carburant: f32,
+}
+
+/// Construction déjà bâtie au départ (G-06), sans coût ni chantier ; le serveur la refuse
+/// au démarrage si elle ne tient pas (case occupée, rien dessous).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConstructionInitiale {
+    /// Type.
+    pub genre: IdConstruction,
+    /// Centre de l'emprise.
+    pub position: Pos,
+    /// Cap de son axe ([`cap_scenario`]).
+    pub cap: u8,
+    /// Niveau : 0 au sol, 1 sur un élément du même type, etc. (moins que ses `niveaux`).
+    pub niveau: u8,
 }
 
 /// Dépôt placé au départ : un stock par ressource, puisé dans un rayon (SYSTEMES, logistique).
@@ -499,6 +529,8 @@ pub struct Scenario {
     pub aeronefs: Vec<AeronefInitial>,
     /// Dépôts placés au départ.
     pub depots: Vec<DepotInitial>,
+    /// Constructions bâties au départ, dans l'ordre du fichier (un élément empilé après celui du dessous).
+    pub constructions: Vec<ConstructionInitiale>,
     /// Stocks partiels des lieux d'une catégorie (G-06) : un dépôt par lieu de `lieux.bin`.
     /// Catégories strictement croissantes.
     pub stocks_lieux: Vec<StocksLieux>,
@@ -913,6 +945,7 @@ fn encode(c: &Contenu) -> Vec<u8> {
         w.varint(s.groupes.len() as u64);
         for g in &s.groupes {
             w.pos(g.position);
+            w.u8(g.cap);
             w.f32(g.rayon_degage);
             w.varint(g.membres.len() as u64);
             for m in &g.membres {
@@ -923,6 +956,7 @@ fn encode(c: &Contenu) -> Vec<u8> {
         for a in &s.aeronefs {
             w.u16(a.genre.0);
             w.pos(a.position);
+            w.u8(a.cap);
             w.f32(a.carburant);
         }
         w.varint(s.depots.len() as u64);
@@ -934,6 +968,13 @@ fn encode(c: &Contenu) -> Vec<u8> {
                 w.u16(ressource.0);
                 w.f32(*quantite);
             }
+        }
+        w.varint(s.constructions.len() as u64);
+        for x in &s.constructions {
+            w.u16(x.genre.0);
+            w.pos(x.position);
+            w.u8(x.cap);
+            w.u8(x.niveau);
         }
         w.varint(s.stocks_lieux.len() as u64);
         for x in &s.stocks_lieux {
@@ -1423,6 +1464,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
         let mut groupes = Vec::new();
         for _ in 0..r.count()? {
             let position = r.pos()?;
+            let cap = r.u8()?;
             let rayon_degage = fini(&mut r)?;
             if rayon_degage < 0.0 {
                 return Err(Invalid);
@@ -1439,17 +1481,18 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             if membres.is_empty() {
                 return Err(Invalid);
             }
-            groupes.push(GroupeInitial { position, membres, rayon_degage });
+            groupes.push(GroupeInitial { position, cap, membres, rayon_degage });
         }
         let mut aeronefs = Vec::new();
         for _ in 0..r.count()? {
             let genre = IdAeronef(r.u16()?);
             let position = r.pos()?;
+            let cap = r.u8()?;
             let carburant = fini(&mut r)?;
             if genre.0 as usize >= c.aeronefs.len() || !(0.0..=1.0).contains(&carburant) {
                 return Err(Invalid);
             }
-            aeronefs.push(AeronefInitial { genre, position, carburant });
+            aeronefs.push(AeronefInitial { genre, position, cap, carburant });
         }
         let mut depots = Vec::new();
         for _ in 0..r.count()? {
@@ -1469,6 +1512,16 @@ fn decode(b: &[u8]) -> Result<Contenu> {
                 stocks.push((x, quantite));
             }
             depots.push(DepotInitial { position, rayon, stocks });
+        }
+        let mut constructions = Vec::new();
+        for _ in 0..r.count()? {
+            let genre = IdConstruction(r.u16()?);
+            let position = r.pos()?;
+            let (cap, niveau) = (r.u8()?, r.u8()?);
+            if c.constructions.get(genre.0 as usize).is_none_or(|t| niveau >= t.niveaux) {
+                return Err(Invalid);
+            }
+            constructions.push(ConstructionInitiale { genre, position, cap, niveau });
         }
         let mut stocks_lieux: Vec<StocksLieux> = Vec::new();
         for _ in 0..r.count()? {
@@ -1503,6 +1556,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             groupes,
             aeronefs,
             depots,
+            constructions,
             stocks_lieux,
         });
     }
@@ -1520,6 +1574,20 @@ fn decode(b: &[u8]) -> Result<Contenu> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn caps_du_scenario() {
+        // Nord, est, sud, ouest : un quart de tour, 0, trois quarts, une moitié depuis l'est.
+        assert_eq!([0.0, 90.0, 180.0, 270.0, 360.0].map(cap_scenario), [64, 0, 192, 128, 64]);
+        assert_eq!(cap_scenario(-90.0), 128);
+        // Un seizième de tour (22,5°) : 16 pas de 1/256.
+        assert_eq!(cap_scenario(22.5), 48);
+        for cap in 0..=255u8 {
+            assert_eq!(cap_scenario(degres_scenario(cap)), cap);
+        }
+        assert_eq!(degres_scenario(64), 0.0);
+        assert_eq!(degres_scenario(0), 90.0);
+    }
 
     #[test]
     fn identifiants() {

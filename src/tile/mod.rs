@@ -13,9 +13,10 @@
 //!
 //! Le décodage ne panique jamais : une tile vient d'Internet (client) ou d'un
 //! disque (serveur), et toute entrée invalide rend [`Invalid`]. Il est en Rust
-//! pur (zstd par `ruzstd`) pour compiler en WebAssembly.
+//! pur (zstd par `ruzstd`), sans bibliothèque système.
 
 pub mod codes;
+pub mod passage;
 pub mod relief;
 pub mod sections;
 

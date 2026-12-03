@@ -1,6 +1,6 @@
 [package]
 name = "beta1-common"
-version = "0.38.0"
+version = "0.39.0"
 edition = "2024"
 rust-version = "1.100"
 license = "AGPL-3.0-or-later"
@@ -9,11 +9,11 @@ repository = "https://github.com/labatailledefrance/beta1-common"
 publish = false
 build = "build.rs"
 
-# Versions exactes, publiées depuis au moins deux semaines.
+# Versions exactes (dernière version publiée).
 [dependencies]
 # Empreinte des tiles.
 blake3 = "=1.8.9"
-# Décompression zstd en Rust pur : le client est en WebAssembly.
+# Décompression zstd en Rust pur : aucune bibliothèque système.
 ruzstd = "=0.9.1"
 
 [build-dependencies]

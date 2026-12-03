@@ -1,10 +1,10 @@
 //! Catalogue compilé : aller-retour, hash, refus du décodage strict.
 
 use beta1_common::catalogue::{
-    AeronefInitial, Catalogue, Categorie, ClasseItineraire, Contenu, DepotInitial, Dotation, Fret, GroupeInitial,
-    IdAeronef, IdArme, IdBombe, IdCombustible, IdConstruction, IdItineraire, IdRessource, IdUnite, IdZombie,
-    Motorisation, MunitionArme, Scenario, StocksLieux, Textes, TypeAeronef, TypeArme, TypeBombe, TypeCombustible,
-    TypeConstruction, TypeRessource, TypeUnite, TypeZombie, UniteCompte, VoilureFixe,
+    AeronefInitial, Catalogue, Categorie, ClasseItineraire, ConstructionInitiale, Contenu, DepotInitial, Dotation,
+    Fret, GroupeInitial, IdAeronef, IdArme, IdBombe, IdCombustible, IdConstruction, IdItineraire, IdRessource, IdUnite,
+    IdZombie, Motorisation, MunitionArme, Scenario, StocksLieux, Textes, TypeAeronef, TypeArme, TypeBombe,
+    TypeCombustible, TypeConstruction, TypeRessource, TypeUnite, TypeZombie, UniteCompte, VoilureFixe,
 };
 use beta1_common::geo::{Pos, TileId};
 
@@ -56,12 +56,14 @@ fn contenu() -> Contenu {
             sans_zombie: vec![TileId { ix: 102, iy: 6847 }],
             groupes: vec![GroupeInitial {
                 position: Pos { tile: TileId { ix: 146, iy: 6839 }, local: [12.5, -3.25] },
+                cap: 48,
                 membres: vec![IdUnite(0), IdUnite(1), IdUnite(1)],
                 rayon_degage: 50.0,
             }],
             aeronefs: vec![AeronefInitial {
                 genre: IdAeronef(0),
                 position: Pos { tile: TileId { ix: 103, iy: 6848 }, local: [-40.0, 120.0] },
+                cap: 200,
                 carburant: 1.0,
             }],
             depots: vec![DepotInitial {
@@ -69,6 +71,20 @@ fn contenu() -> Contenu {
                 rayon: 150.0,
                 stocks: vec![(IdRessource(2), 20_000.0), (IdRessource(5), 500.0)],
             }],
+            constructions: vec![
+                ConstructionInitiale {
+                    genre: IdConstruction(1),
+                    position: Pos { tile: TileId { ix: 103, iy: 6848 }, local: [10.0, 90.0] },
+                    cap: 64,
+                    niveau: 0,
+                },
+                ConstructionInitiale {
+                    genre: IdConstruction(1),
+                    position: Pos { tile: TileId { ix: 103, iy: 6848 }, local: [10.0, 90.0] },
+                    cap: 64,
+                    niveau: 1,
+                },
+            ],
             stocks_lieux: vec![
                 StocksLieux {
                     categorie: 9,
@@ -313,7 +329,7 @@ fn hash_change_avec_le_contenu() {
 
 #[test]
 fn refus() {
-    let cas: [fn(&mut Contenu); 80] = [
+    let cas: [fn(&mut Contenu); 83] = [
         |c| c.constructions.swap(0, 1),
         |c| c.constructions[0].longueur = 0.0,
         |c| c.constructions[0].hauteur = f32::NAN,
@@ -364,6 +380,10 @@ fn refus() {
         |c| c.scenarios[0].aeronefs[0].genre = IdAeronef(2),
         |c| c.scenarios[0].aeronefs[0].carburant = 1.5,
         |c| c.scenarios[0].depots[0].stocks.reverse(),
+        |c| c.scenarios[0].constructions[0].genre = IdConstruction(2),
+        // Le Bremer n'a qu'un niveau, le HESCO deux.
+        |c| c.scenarios[0].constructions[1].genre = IdConstruction(0),
+        |c| c.scenarios[0].constructions[1].niveau = 2,
         |c| c.scenarios[0].depots[0].stocks[0].1 = -1.0,
         |c| c.unites[0].armes[0].arme = IdArme(2),
         // Arme en tourelle sur un fantassin ; véhicule sans tourelle ; deux fois la même arme.

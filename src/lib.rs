@@ -29,6 +29,7 @@ pub mod codec;
 pub mod communes;
 pub mod emprise;
 mod fichier;
+pub mod formation;
 pub mod geo;
 pub mod geodesie;
 pub mod graph;
