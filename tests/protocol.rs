@@ -456,16 +456,35 @@ fn ordres() {
         ClientMessage::Ordre { unites: vec![4, 5], consigne: Consigne::Batir { zone: BREST } },
         ClientMessage::Ordre {
             unites: vec![7],
-            consigne: Consigne::Charger { depot: 1, ressource: 12, quantite: 0.0, vers: Destination::Unite(3) },
+            consigne: Consigne::Charger {
+                depot: 1,
+                ressource: 12,
+                quantite: 0.0,
+                vers: Destination::Unite(3),
+                navette: false,
+            },
         },
         ClientMessage::Ordre {
             unites: vec![7, 9],
-            consigne: Consigne::Charger { depot: 0, ressource: 2, quantite: 2500.0, vers: Destination::Depot(4) },
+            consigne: Consigne::Charger {
+                depot: 0,
+                ressource: 2,
+                quantite: 2500.0,
+                vers: Destination::Depot(4),
+                navette: true,
+            },
         },
         ClientMessage::Ordre {
             unites: vec![7],
-            consigne: Consigne::Charger { depot: 0, ressource: 0, quantite: 1.0, vers: Destination::Point(BREST) },
+            consigne: Consigne::Charger {
+                depot: 0,
+                ressource: 0,
+                quantite: 1.0,
+                vers: Destination::Point(BREST),
+                navette: false,
+            },
         },
+        ClientMessage::Ordre { unites: vec![7], consigne: Consigne::Ravitailler { unite: 30, depot: 1 } },
     ] {
         let b = c.encode();
         assert!(b.len() <= beta1_common::protocol::MAX_CLIENT_MESSAGE);
@@ -495,12 +514,18 @@ fn ordres() {
     refuse(&b);
     // Quantité négative, −0 ou non finie, destination inconnue : refusées.
     for quantite in [-1.0, -0.0, f32::NAN, f32::INFINITY] {
-        let c = Consigne::Charger { depot: 0, ressource: 0, quantite, vers: Destination::Unite(1) };
+        let c = Consigne::Charger { depot: 0, ressource: 0, quantite, vers: Destination::Unite(1), navette: false };
         refuse(&ClientMessage::Ordre { unites: vec![1], consigne: c }.encode());
     }
     let mut b = ClientMessage::Ordre {
         unites: vec![1],
-        consigne: Consigne::Charger { depot: 0, ressource: 0, quantite: 1.0, vers: Destination::Unite(1) },
+        consigne: Consigne::Charger {
+            depot: 0,
+            ressource: 0,
+            quantite: 1.0,
+            vers: Destination::Unite(1),
+            navette: false,
+        },
     }
     .encode();
     let k = b.len() - 2;
@@ -530,9 +555,9 @@ fn unites_et_tirs() {
         tourelle: None,
     };
     let vbci = EtatVehicule { carburant: 180, passagers: 9 };
-    let tir = TirVue::new(BREST, BREST.offset([123.45, -67.8]), true, 3).unwrap();
+    let tir = TirVue::new(BREST, BREST.offset([123.45, -67.8]), true, 3, 1).unwrap();
     assert!((tir.vers().distance(BREST.offset([123.45, -67.8]))) < 0.08);
-    assert!(TirVue::new(BREST, BREST.offset([3300.0, 0.0]), false, 0).is_none());
+    assert!(TirVue::new(BREST, BREST.offset([3300.0, 0.0]), false, 0, 0).is_none());
     let m = ServerMessage::Unites {
         tick: 77,
         unites: vec![

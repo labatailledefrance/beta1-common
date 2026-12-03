@@ -18,7 +18,7 @@ use crate::codec::{Invalid, Reader, Result, Writer};
 use crate::geo::{Pos, TileId, ZONES};
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 14;
+pub const FORMAT: u8 = 15;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Identifiant d'objet ou de mod : minuscules ASCII, chiffres, tirets, commence par une lettre.
@@ -137,8 +137,9 @@ pub struct IdArme(pub u16);
 pub struct TypeArme {
     /// Identifiant.
     pub id: String,
-    /// Munition.
-    pub munition: IdRessource,
+    /// Munitions qu'elle tire, dans l'ordre de préférence : elle tire la première qu'elle a
+    /// (1 à [`MAX_MUNITIONS_ARME`], ressources différentes).
+    pub munitions: Vec<MunitionArme>,
     /// Portée de tir (m).
     pub portee: f32,
     /// Portée sur un zombie qui erre (m) : on ne réveille pas la horde de loin.
@@ -165,20 +166,34 @@ pub struct TypeArme {
     pub facteur_mouvement: f32,
     /// Portée du bruit d'un tir (m) : les zombies qui l'entendent y vont (ZOMBIES.md).
     pub portee_bruit: f32,
-    /// Rayon d'effet d'un projectile explosif (m) : 0 pour une balle, qui n'atteint que
-    /// le zombie visé ; au-delà, l'obus éclate au point d'impact et tue dans ce rayon.
-    pub rayon_effet: f32,
     /// Arme en tourelle (canon, coaxiale) : elle ne tire que dans l'axe de la tourelle,
     /// qui tourne vers la cible à la vitesse du véhicule ; sinon, tout autour (tourelleau,
     /// arme individuelle).
     pub tourelle: bool,
 }
 
+/// Munitions au plus d'une arme.
+pub const MAX_MUNITIONS_ARME: usize = 4;
+
+/// Une munition d'une arme et son effet (RESOURCES.md : une ressource par variante).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MunitionArme {
+    /// Ressource.
+    pub ressource: IdRessource,
+    /// Rayon d'effet d'un projectile explosif (m) : 0 pour une balle ou un obus flèche, qui
+    /// n'atteint que le zombie visé ; au-delà, l'obus éclate au point d'impact et tue dans ce rayon.
+    pub rayon_effet: f32,
+    /// Efficacité sur un zombie, dans [0, 1] : facteur de la probabilité d'abattre (un obus
+    /// flèche traverse le zombie sans l'arrêter : faible).
+    pub efficacite: f32,
+}
+
 impl TypeArme {
-    /// Probabilité qu'un coup abatte un zombie à `distance` m.
-    pub fn probabilite(&self, distance: f32, en_mouvement: bool) -> f32 {
+    /// Probabilité qu'un coup de la munition `m` abatte un zombie à `distance` m.
+    pub fn probabilite(&self, m: usize, distance: f32, en_mouvement: bool) -> f32 {
         let p = self.touche_pres * (-distance / self.distance_touche).exp() + self.touche_plancher;
-        (if en_mouvement { p * self.facteur_mouvement } else { p }).clamp(0.0, 1.0)
+        let e = self.munitions.get(m).map_or(0.0, |x| x.efficacite);
+        (if en_mouvement { p * self.facteur_mouvement } else { p } * e).clamp(0.0, 1.0)
     }
 }
 
@@ -260,13 +275,20 @@ pub struct TypeUnite {
 /// Armes d'une unité au plus.
 pub const MAX_ARMES_UNITE: usize = 4;
 
-/// Une arme d'une unité et ses coups au départ.
+/// Une arme d'une unité et ses coups au départ, munition par munition.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Dotation {
     /// Arme.
     pub arme: IdArme,
-    /// Coups portés au départ.
-    pub coups: u32,
+    /// Coups portés au départ, par munition de l'arme (dans son ordre) ; 0 au-delà.
+    pub coups: [u32; MAX_MUNITIONS_ARME],
+}
+
+impl Dotation {
+    /// Coups au départ, toutes munitions.
+    pub fn total(&self) -> u32 {
+        self.coups.iter().sum()
+    }
 }
 
 impl TypeUnite {
@@ -477,6 +499,21 @@ pub struct Scenario {
     pub aeronefs: Vec<AeronefInitial>,
     /// Dépôts placés au départ.
     pub depots: Vec<DepotInitial>,
+    /// Stocks partiels des lieux d'une catégorie (G-06) : un dépôt par lieu de `lieux.bin`.
+    /// Catégories strictement croissantes.
+    pub stocks_lieux: Vec<StocksLieux>,
+}
+
+/// Stocks partiels des lieux d'une catégorie (bases militaires, dépôts pétroliers, hôpitaux…) :
+/// le serveur pose un dépôt sur chaque lieu de cette catégorie de la publication (G-06).
+#[derive(Debug, Clone, PartialEq)]
+pub struct StocksLieux {
+    /// Catégorie (indice dans [`crate::lieux::CATEGORIES`]).
+    pub categorie: u8,
+    /// Rayon où l'on y puise (m).
+    pub rayon: f32,
+    /// (ressource, quantité), ressources strictement croissantes.
+    pub stocks: Vec<(IdRessource, f32)>,
 }
 
 /// Fichier de textes Fluent d'un mod, tel quel (le client le donne à un
@@ -731,7 +768,12 @@ fn encode(c: &Contenu) -> Vec<u8> {
     w.varint(c.armes.len() as u64);
     for a in &c.armes {
         w.string(&a.id);
-        w.u16(a.munition.0);
+        w.u8(a.munitions.len() as u8);
+        for m in &a.munitions {
+            w.u16(m.ressource.0);
+            w.f32(m.rayon_effet);
+            w.f32(m.efficacite);
+        }
         for v in [a.portee, a.portee_errants, a.intervalle] {
             w.f32(v);
         }
@@ -746,7 +788,6 @@ fn encode(c: &Contenu) -> Vec<u8> {
         w.f32(a.touche_plancher);
         w.f32(a.facteur_mouvement);
         w.f32(a.portee_bruit);
-        w.f32(a.rayon_effet);
         w.u8(u8::from(a.tourelle));
     }
     w.varint(c.bombes.len() as u64);
@@ -776,7 +817,10 @@ fn encode(c: &Contenu) -> Vec<u8> {
         w.u8(u.armes.len() as u8);
         for d in &u.armes {
             w.u16(d.arme.0);
-            w.u32(d.coups);
+            let n = c.armes.get(d.arme.0 as usize).map_or(0, |a| a.munitions.len());
+            for &k in d.coups.iter().take(n) {
+                w.u32(k);
+            }
         }
         match &u.vehicule {
             None => w.u8(0),
@@ -887,6 +931,16 @@ fn encode(c: &Contenu) -> Vec<u8> {
             w.f32(d.rayon);
             w.varint(d.stocks.len() as u64);
             for (ressource, quantite) in &d.stocks {
+                w.u16(ressource.0);
+                w.f32(*quantite);
+            }
+        }
+        w.varint(s.stocks_lieux.len() as u64);
+        for x in &s.stocks_lieux {
+            w.u8(x.categorie);
+            w.f32(x.rayon);
+            w.varint(x.stocks.len() as u64);
+            for (ressource, quantite) in &x.stocks {
                 w.u16(ressource.0);
                 w.f32(*quantite);
             }
@@ -1006,7 +1060,25 @@ fn decode(b: &[u8]) -> Result<Contenu> {
     }
     for _ in 0..n {
         let id = identifiant(&mut r, c.armes.last().map(|a| a.id.as_str()))?;
-        let munition = ressource(&mut r, &c)?;
+        let k = usize::from(r.u8()?);
+        if !(1..=MAX_MUNITIONS_ARME).contains(&k) {
+            return Err(Invalid);
+        }
+        let mut munitions: Vec<MunitionArme> = Vec::with_capacity(k);
+        for _ in 0..k {
+            let m = MunitionArme {
+                ressource: ressource(&mut r, &c)?,
+                rayon_effet: fini(&mut r)?,
+                efficacite: fini(&mut r)?,
+            };
+            if m.rayon_effet < 0.0
+                || !(0.0..=1.0).contains(&m.efficacite)
+                || munitions.iter().any(|x| x.ressource == m.ressource)
+            {
+                return Err(Invalid);
+            }
+            munitions.push(m);
+        }
         let (portee, portee_errants, intervalle) = (fini(&mut r)?, fini(&mut r)?, fini(&mut r)?);
         let rafale = [r.u16()?, r.u16()?];
         let pause = [fini(&mut r)?, fini(&mut r)?];
@@ -1016,14 +1088,12 @@ fn decode(b: &[u8]) -> Result<Contenu> {
         let (touche_pres, distance_touche, touche_plancher) = (fini(&mut r)?, fini(&mut r)?, fini(&mut r)?);
         let facteur_mouvement = fini(&mut r)?;
         let portee_bruit = fini(&mut r)?;
-        let rayon_effet = fini(&mut r)?;
         let tourelle = match r.u8()? {
             0 => false,
             1 => true,
             _ => return Err(Invalid),
         };
         let valide = portee > 0.0
-            && rayon_effet >= 0.0
             && (0.0..=portee).contains(&portee_errants)
             && intervalle > 0.0
             && (1..=rafale[1]).contains(&rafale[0])
@@ -1039,7 +1109,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
         }
         c.armes.push(TypeArme {
             id,
-            munition,
+            munitions,
             portee,
             portee_errants,
             intervalle,
@@ -1053,7 +1123,6 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             touche_plancher,
             facteur_mouvement,
             portee_bruit,
-            rayon_effet,
             tourelle,
         });
     }
@@ -1132,11 +1201,16 @@ fn decode(b: &[u8]) -> Result<Contenu> {
         }
         let mut armes: Vec<Dotation> = Vec::with_capacity(n_armes);
         for _ in 0..n_armes {
-            let d = Dotation { arme: IdArme(r.u16()?), coups: r.u32()? };
-            if d.arme.0 as usize >= c.armes.len() || armes.iter().any(|x| x.arme == d.arme) {
+            let arme = IdArme(r.u16()?);
+            let Some(t) = c.armes.get(arme.0 as usize) else { return Err(Invalid) };
+            if armes.iter().any(|x| x.arme == arme) {
                 return Err(Invalid);
             }
-            armes.push(d);
+            let mut coups = [0; MAX_MUNITIONS_ARME];
+            for k in coups.iter_mut().take(t.munitions.len()) {
+                *k = r.u32()?;
+            }
+            armes.push(Dotation { arme, coups });
         }
         let vehicule = match r.u8()? {
             0 => None,
@@ -1396,6 +1470,28 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             }
             depots.push(DepotInitial { position, rayon, stocks });
         }
+        let mut stocks_lieux: Vec<StocksLieux> = Vec::new();
+        for _ in 0..r.count()? {
+            let categorie = r.u8()?;
+            let rayon = fini(&mut r)?;
+            if usize::from(categorie) >= crate::lieux::CATEGORIES.len()
+                || rayon < 0.0
+                || stocks_lieux.last().is_some_and(|p| p.categorie >= categorie)
+            {
+                return Err(Invalid);
+            }
+            let k = r.count()?;
+            let mut stocks: Vec<(IdRessource, f32)> = Vec::with_capacity(k / 8);
+            for _ in 0..k {
+                let x = ressource(&mut r, &c)?;
+                let quantite = fini(&mut r)?;
+                if quantite < 0.0 || stocks.last().is_some_and(|(p, _)| *p >= x) {
+                    return Err(Invalid);
+                }
+                stocks.push((x, quantite));
+            }
+            stocks_lieux.push(StocksLieux { categorie, rayon, stocks });
+        }
         c.scenarios.push(Scenario {
             id,
             graine,
@@ -1407,6 +1503,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             groupes,
             aeronefs,
             depots,
+            stocks_lieux,
         });
     }
     for _ in 0..r.count()? {

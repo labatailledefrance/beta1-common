@@ -619,19 +619,22 @@ pub struct TirVue {
     pub vers: [i16; 2],
     /// Le coup a abattu un zombie.
     pub abat: bool,
-    /// Arme du tireur (indice dans les armes du catalogue) : son, traceur, éclatement.
+    /// Arme du tireur (indice dans les armes du catalogue) : son, traceur.
     pub arme: u16,
+    /// Munition tirée (indice dans les munitions de l'arme) : éclatement ou non.
+    pub munition: u8,
 }
 
 impl TirVue {
-    /// Tir de `de` vers `vers` avec l'arme `arme` ; `None` au-delà de 3,2 km.
-    pub fn new(de: Pos, vers: Pos, abat: bool, arme: u16) -> Option<TirVue> {
+    /// Tir de `de` vers `vers` avec la munition `munition` de l'arme `arme` ; `None` au-delà
+    /// de 3,2 km.
+    pub fn new(de: Pos, vers: Pos, abat: bool, arme: u16, munition: u8) -> Option<TirVue> {
         let v = de.vector_to(vers);
         let q = |x: f32| {
             let d = (x * 10.0).round();
             (-32_000.0..=32_000.0).contains(&d).then_some(d as i16)
         };
-        Some(TirVue { de, vers: [q(v[0])?, q(v[1])?], abat, arme })
+        Some(TirVue { de, vers: [q(v[0])?, q(v[1])?], abat, arme, munition })
     }
     /// Point visé.
     pub fn vers(&self) -> Pos {
@@ -693,9 +696,10 @@ pub enum Consigne {
         /// Centre de la zone.
         zone: Pos,
     },
-    /// Ordre ponctuel d'un véhicule qui a du fret (D-03) : aller au dépôt `depot`, y charger
+    /// Ordre d'un véhicule qui a du fret (D-03) : aller au dépôt `depot`, y charger
     /// `quantite` de la ressource `ressource` (0 : autant qu'il en tient), la porter à
-    /// `vers` et l'y décharger, puis tenir sur place. Les autres l'ignorent.
+    /// `vers` et l'y décharger, puis tenir sur place ; en **navette** (ordre permanent),
+    /// recommencer sans fin, en attendant au dépôt qu'il y en ait. Les autres l'ignorent.
     Charger {
         /// Dépôt où charger (son numéro).
         depot: u32,
@@ -705,6 +709,18 @@ pub enum Consigne {
         quantite: f32,
         /// Où décharger.
         vers: Destination,
+        /// Navette : recommencer sans fin.
+        navette: bool,
+    },
+    /// Ordre permanent d'un véhicule qui a du fret (D-03) : **tenir ravitaillé** le groupe de
+    /// l'unité `unite` depuis le dépôt `depot`. Il charge au dépôt les munitions des armes et
+    /// le carburant des véhicules du groupe, le suit à distance, s'arrête près de lui quand il
+    /// en a besoin (dépôt mobile) et retourne au dépôt une fois vide. Les autres l'ignorent.
+    Ravitailler {
+        /// Une unité du groupe à tenir ravitaillé.
+        unite: u32,
+        /// Dépôt où charger.
+        depot: u32,
     },
 }
 
@@ -1164,6 +1180,8 @@ const CONSIGNE_FRAPPER: u8 = 5;
 const CONSIGNE_CONSTRUIRE: u8 = 6;
 const CONSIGNE_BATIR: u8 = 7;
 const CONSIGNE_CHARGER: u8 = 8;
+const CONSIGNE_NAVETTE: u8 = 9;
+const CONSIGNE_RAVITAILLER: u8 = 10;
 const VERS_DEPOT: u8 = 0;
 const VERS_POINT: u8 = 1;
 const VERS_UNITE: u8 = 2;
@@ -1247,8 +1265,13 @@ impl ClientMessage {
                         w.u8(CONSIGNE_BATIR);
                         w.pos(*zone);
                     }
-                    Consigne::Charger { depot, ressource, quantite, vers } => {
-                        w.u8(CONSIGNE_CHARGER);
+                    Consigne::Ravitailler { unite, depot } => {
+                        w.u8(CONSIGNE_RAVITAILLER);
+                        w.varint(u64::from(*unite));
+                        w.varint(u64::from(*depot));
+                    }
+                    Consigne::Charger { depot, ressource, quantite, vers, navette } => {
+                        w.u8(if *navette { CONSIGNE_NAVETTE } else { CONSIGNE_CHARGER });
                         w.varint(u64::from(*depot));
                         w.u16(*ressource);
                         w.f32(*quantite);
@@ -1322,7 +1345,11 @@ impl ClientMessage {
                         Consigne::Construire { construction, pos, cap, niveau }
                     }
                     CONSIGNE_BATIR => Consigne::Batir { zone: r.pos()? },
-                    CONSIGNE_CHARGER => {
+                    CONSIGNE_RAVITAILLER => Consigne::Ravitailler {
+                        unite: u32::try_from(r.varint()?).map_err(|_| Invalid)?,
+                        depot: u32::try_from(r.varint()?).map_err(|_| Invalid)?,
+                    },
+                    c @ (CONSIGNE_CHARGER | CONSIGNE_NAVETTE) => {
                         let depot = u32::try_from(r.varint()?).map_err(|_| Invalid)?;
                         let ressource = r.u16()?;
                         let quantite = quantite(&mut r)?;
@@ -1332,7 +1359,7 @@ impl ClientMessage {
                             VERS_UNITE => Destination::Unite(u32::try_from(r.varint()?).map_err(|_| Invalid)?),
                             _ => return Err(Invalid),
                         };
-                        Consigne::Charger { depot, ressource, quantite, vers }
+                        Consigne::Charger { depot, ressource, quantite, vers, navette: c == CONSIGNE_NAVETTE }
                     }
                     _ => return Err(Invalid),
                 };
@@ -1500,6 +1527,7 @@ impl ServerMessage {
                     w.i16(t.vers[1]);
                     w.u8(u8::from(t.abat));
                     w.u16(t.arme);
+                    w.u8(t.munition);
                 }
                 w.varint(explosions.len() as u64);
                 for x in explosions {
@@ -1858,7 +1886,11 @@ impl ServerMessage {
                         _ => return Err(Invalid),
                     };
                     let arme = r.u16()?;
-                    tirs.push(TirVue { de, vers, abat, arme });
+                    let munition = r.u8()?;
+                    if usize::from(munition) >= crate::catalogue::MAX_MUNITIONS_ARME {
+                        return Err(Invalid);
+                    }
+                    tirs.push(TirVue { de, vers, abat, arme, munition });
                 }
                 let n = r.count()?;
                 if n > MAX_EXPLOSIONS_VUES {
