@@ -1067,3 +1067,55 @@ fn suivre_et_itineraires() {
     // État inconnu.
     assert!(ServerMessage::decode(&[12, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 4]).is_err());
 }
+
+#[test]
+fn positions_de_toutes_les_unites() {
+    use beta1_common::protocol::{CASES_POSITION, MAX_POSITIONS, PositionVue};
+    let p = |numero, aeronef, pos| PositionVue::new(numero, 7, aeronef, pos);
+    // Case de 3,9 m : le centre de la case est à moins de 2,8 m de la position.
+    let x = p(3, false, BREST);
+    assert!(x.pos().distance(BREST) < 2.8, "{:?}", x.pos());
+    assert_eq!(PositionVue::new(1, 0, false, Pos::new(146, 6839, -500.0, 499.99)).case, [0, 255]);
+    assert_eq!(PositionVue::new(1, 0, false, Pos::new(146, 6839, 500.0, 0.0)).tile, TileId { ix: 147, iy: 6839 });
+    assert_eq!(PositionVue::new(1, 0, false, Pos::new(146, 6839, 500.0, 0.0)).case, [0, (CASES_POSITION / 2) as u8]);
+
+    let loin = BREST.offset([3000.0, 0.0]);
+    let m = ServerMessage::Positions {
+        tick: 80,
+        positions: vec![
+            p(3, false, BREST),
+            p(9, true, BREST.offset([10.0, 10.0])),
+            PositionVue { genre: u16::MAX, ..p(u32::MAX, false, BREST) },
+            p(4, false, loin),
+        ],
+    };
+    let b = m.encode();
+    assert_eq!(ServerMessage::decode(&b), Ok(m.clone()));
+    for n in 0..b.len() {
+        assert!(ServerMessage::decode(&b[..n]).is_err());
+    }
+    let vide = ServerMessage::Positions { tick: 1, positions: vec![] };
+    assert_eq!(ServerMessage::decode(&vide.encode()), Ok(vide));
+    // Compact : une tile, puis 5 octets par unité de numéro proche.
+    let n = 1000;
+    let m = ServerMessage::Positions { tick: 1, positions: (0..n).map(|k| p(k, false, BREST)).collect() };
+    assert!(m.encode().len() <= 1 + 8 + 1 + 8 + 2 + 5 * n as usize);
+
+    let refuse = |m: ServerMessage| assert!(ServerMessage::decode(&m.encode()).is_err(), "{m:?}");
+    // Numéros d'une tile croissants par construction (écarts) ; tiles non croissantes : refusées.
+    refuse(ServerMessage::Positions { tick: 1, positions: vec![p(5, false, loin), p(6, false, BREST)] });
+    refuse(ServerMessage::Positions {
+        tick: 1,
+        positions: vec![p(5, false, BREST), p(6, false, loin), p(7, false, BREST)],
+    });
+    // Trop d'unités : refusé.
+    refuse(ServerMessage::Positions {
+        tick: 1,
+        positions: (0..MAX_POSITIONS as u32 + 1).map(|k| p(k, false, BREST)).collect(),
+    });
+    let ok = ServerMessage::Positions {
+        tick: 1,
+        positions: (0..MAX_POSITIONS as u32).map(|k| p(k, false, BREST)).collect(),
+    };
+    assert!(ServerMessage::decode(&ok.encode()).is_ok());
+}
