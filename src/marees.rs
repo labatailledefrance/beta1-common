@@ -15,7 +15,8 @@
 //!
 //! où `A` et `G` (retard de phase sur Greenwich) viennent du fichier, `V` est
 //! l'argument astronomique de l'onde (temps et longitudes moyennes de la lune
-//! et du soleil, nombres de Doodson) et `f`, `u` les **corrections nodales**
+//! et du soleil, nombres de Doodson, temps lunaire compté depuis le passage
+//! **inférieur** de la lune moyenne) et `f`, `u` les **corrections nodales**
 //! (cycle de 18,6 ans du nœud lunaire), formules de Schureman simplifiées
 //! (Pugh, *Tides, Surges and Mean Sea-Level*, 1987).
 //!
@@ -30,7 +31,8 @@
 //!
 //! Le **niveau moyen** est celui de la mer dans le système d'altitude du relief
 //! de la tile (IGN69 en métropole) ; la plus haute et la plus basse mer sont
-//! relatives au niveau moyen, sur une année de prédiction. Enveloppe :
+//! relatives au niveau moyen, sur un cycle nodal entier (19 ans de
+//! prédiction) : valables à toute date. Enveloppe :
 //! [`crate::fichier`], signature `B1MA`. Hors du fingerprint : aucun message
 //! n'en dépend.
 
@@ -123,7 +125,7 @@ pub const ONDES: [Onde; 34] = [
     onde("P1", [1, 1, -2, 0, 0, 0], -90, Nodale::Aucune),
     onde("Q1", [1, -2, 0, 1, 0, 0], -90, Nodale::O1),
     onde("R2", [2, 2, -1, 0, 0, -1], 180, Nodale::Aucune),
-    onde("S1", [1, 1, -1, 0, 0, 0], 0, Nodale::Aucune),
+    onde("S1", [1, 1, -1, 0, 0, 0], 180, Nodale::Aucune),
     onde("S2", [2, 2, -2, 0, 0, 0], 0, Nodale::Aucune),
     onde("S4", [4, 4, -4, 0, 0, 0], 0, Nodale::Aucune),
     onde("SA", [0, 0, 1, 0, 0, 0], 0, Nodale::Aucune),
@@ -147,9 +149,10 @@ pub fn longitudes(heure_ms: i64) -> [f64; 6] {
     let p = 83.353_246_5 + 4_069.013_728_7 * t;
     let n = 125.044_52 - 1_934.136_261 * t;
     let p1 = 282.937_68 + 1.719_46 * t;
-    // Angle horaire du soleil moyen à Greenwich : 180° à minuit UTC.
+    // Temps lunaire moyen de Doodson, nul au passage inférieur de la lune moyenne
+    // (IERS 2010 : τ = GMST + π − s) : 15° par heure UT depuis minuit, + h − s.
     let ut = heure_ms.rem_euclid(86_400_000) as f64 / 3_600_000.0;
-    let tau = 15.0 * ut + 180.0 + h - s;
+    let tau = 15.0 * ut + h - s;
     [tau, s, h, p, -n, p1]
 }
 
@@ -410,10 +413,10 @@ mod tests {
     }
 
     #[test]
-    fn tau_nul_au_passage_de_la_lune() {
-        // Passage de la lune au méridien de Greenwich (azimut sud, vu de 45° N) :
-        // le temps lunaire moyen τ y vaut 0 à l'écart lune vraie − lune moyenne près
-        // (équation du centre, réduction à l'équateur : ±12° sur un mois).
+    fn tau_au_passage_de_la_lune() {
+        // Passage supérieur de la lune au méridien de Greenwich (azimut sud, vu de
+        // 45° N) : τ, nul au passage inférieur, y vaut 180°, à l'écart lune vraie −
+        // lune moyenne près (équation du centre, réduction à l'équateur : ±12° sur un mois).
         let g = crate::geodesie::Geo { lat: 45.0, lon: 0.0 };
         let (mut passages, mut somme) = (0, 0.0);
         let mut t = 1_800_000_000_000;
@@ -422,7 +425,7 @@ mod tests {
             t += 60_000;
             let l = crate::astres::lune(t, g).astre;
             if az0 < std::f64::consts::PI && l.azimut >= std::f64::consts::PI && l.hauteur > 0.0 {
-                let tau = (longitudes(t)[0] + 180.0).rem_euclid(360.0) - 180.0;
+                let tau = longitudes(t)[0].rem_euclid(360.0) - 180.0;
                 assert!(tau.abs() < 13.0, "τ = {tau:.1}° au passage {passages}");
                 somme += tau;
                 passages += 1;
@@ -430,6 +433,35 @@ mod tests {
             az0 = l.azimut;
         }
         assert!((somme / 30.0f64).abs() < 4.0);
+    }
+
+    #[test]
+    fn arguments_de_schureman() {
+        // À minuit UT, l'angle horaire du soleil moyen T vaut 180° : arguments V
+        // de Schureman (tableau 2), corrections nodales à part. Une erreur de 180°
+        // sur τ retourne les ondes diurnes et M3, pas les semi-diurnes.
+        let l = longitudes(1_796_256_000_000); // 2026-12-03T00:00Z
+        let (s, h, p) = (l[1], l[2], l[3]);
+        let v = |nom| {
+            let o = &ONDES[onde_par_nom(nom).unwrap()];
+            o.doodson.iter().zip(&l).map(|(&d, &x)| f64::from(d) * x).sum::<f64>() + f64::from(o.phase)
+        };
+        let t = 180.0;
+        for (nom, attendu) in [
+            ("M2", 2.0 * t - 2.0 * s + 2.0 * h),
+            ("S2", 2.0 * t),
+            ("K2", 2.0 * t + 2.0 * h),
+            ("K1", t + h - 90.0),
+            ("O1", t - 2.0 * s + h + 90.0),
+            ("P1", t - h + 90.0),
+            ("Q1", t - 3.0 * s + h + p + 90.0),
+            ("J1", t + s + h - p - 90.0),
+            ("S1", t),
+            ("M3", 3.0 * t - 3.0 * s + 3.0 * h),
+        ] {
+            let e = (v(nom) - attendu + 180.0).rem_euclid(360.0) - 180.0;
+            assert!(e.abs() < 1e-6, "{nom} : écart de {e}°");
+        }
     }
 
     #[test]
