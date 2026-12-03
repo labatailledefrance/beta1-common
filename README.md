@@ -1,6 +1,6 @@
 # beta1-common
 
-Bibliothèque Rust partagée par les programmes de [La Bataille de France](https://labatailledefrance.fr), jeu de reconquête de la France face aux zombies : le [serveur](https://github.com/labatailledefrance/beta1-server), le [client](https://github.com/labatailledefrance/beta1-client) et la [chaîne de données](https://github.com/labatailledefrance/beta1-datachain), qui la fixent tous sur le même tag. Elle contient ce que tous doivent comprendre de la même façon : positions et projections géographiques, protocole réseau entre client et serveur, formats des fichiers produits par la chaîne de données (tiles, graphe routier, carte, météo…).
+Bibliothèque Rust partagée par les programmes de [La Bataille de France](https://labatailledefrance.fr), jeu de reconquête de la France face aux zombies : le [serveur](https://github.com/labatailledefrance/beta1-server), le [client](https://github.com/labatailledefrance/beta1-client), l'[éditeur de scénario](https://github.com/labatailledefrance/beta1-editor) (à travers le client) et la [chaîne de données](https://github.com/labatailledefrance/beta1-datachain), qui la fixent tous sur le même tag. Elle contient ce que tous doivent comprendre de la même façon : positions et projections géographiques, protocole réseau entre client et serveur, formats des fichiers produits par la chaîne de données (tiles, graphe routier, carte, météo…).
 
 Ses décodeurs lisent des données venues du réseau ou d'Internet : ils ne paniquent jamais, refusent toute entrée mal formée et n'acceptent qu'une seule écriture de chaque message. Ils sont fuzzés.
 
@@ -31,7 +31,7 @@ Modules publics principaux (`cargo doc --open` pour le détail) :
 - **Réseau** : `protocol` (messages entre client et serveur, handshake), `codec` (`Reader` et `Writer` binaires), `catalogue` et `affichage` (contenu du jeu compilé par le serveur depuis les mods, envoyé au client au handshake).
 - **Géographie** : `geo` (position = tile de 1 km + position locale), `geodesie` (Lambert-93, UTM, ECEF, globe), `astres` (soleil et lune à l'heure et au lieu réels).
 - **Fichiers de la chaîne de données** : `tile`, `graph` (graphe routier national), `index` (index national des tiles), `carte` (carte de fond), `lieux` (lieux d'intérêt), `communes`, `paquets` (où lire chaque tile), `monde` (masque des terres, pour le globe), `meteo` (prévisions réelles), `marees`.
-- **Simulation** : `emprise` (emprise au sol des constructions, même calcul au serveur et au client), `rng` (aléatoire déterministe, indépendant de l'ordre et des threads).
+- **Simulation** : `emprise` (emprise au sol des constructions), `tile::passage` (cases praticables et constructibles) et `formation` (places d'un groupe du scénario), même calcul au serveur, au client et dans l'éditeur ; `rng` (aléatoire déterministe, indépendant de l'ordre et des threads).
 
 Fuzzing des décodeurs, avec une chaîne nightly et [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) :
 
