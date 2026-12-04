@@ -33,7 +33,8 @@ impl Emprise {
     /// `cap` (1/256 de tour depuis l'est, sens direct).
     pub fn new(centre: Pos, cap: u8, longueur: f32, largeur: f32) -> Emprise {
         let a = f32::from(cap) / 256.0 * TAU;
-        Emprise { centre, axe: [a.cos(), a.sin()], demi: [longueur / 2.0, largeur / 2.0] }
+        // libm : même axe au client (Linux, Windows, macOS) et au serveur.
+        Emprise { centre, axe: [libm::cosf(a), libm::sinf(a)], demi: [longueur / 2.0, largeur / 2.0] }
     }
 
     /// Emprise d'un élément du type `t`.
