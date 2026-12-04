@@ -15,6 +15,10 @@ build = "build.rs"
 blake3 = "=1.8.9"
 # Décompression zstd en Rust pur : aucune bibliothèque système.
 ruzstd = "=0.9.1"
+# sin et cos en Rust pur pour la géométrie que client et serveur calculent chacun (emprise,
+# formation) : même résultat sous Linux, Windows et macOS, quand ceux de la bibliothèque
+# mathématique du système peuvent différer d'un ulp.
+libm = { version = "=0.2.16", default-features = false }
 
 [build-dependencies]
 blake3 = "=1.8.9"

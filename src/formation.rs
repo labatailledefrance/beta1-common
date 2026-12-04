@@ -32,7 +32,8 @@ pub fn cases(cap: u8, rayon: i32) -> Vec<(i32, i32)> {
         return v;
     }
     let a = f32::from(cap.wrapping_sub(NORD)) / 256.0 * std::f32::consts::TAU;
-    let (s, c) = a.sin_cos();
+    // libm : mêmes cases au client (Linux, Windows, macOS) et au serveur.
+    let (s, c) = (libm::sinf(a), libm::cosf(a));
     let mut vues = std::collections::HashSet::with_capacity(v.capacity());
     for r in 0..=rayon {
         for (di, dj) in anneau(r) {
