@@ -644,6 +644,7 @@ fn aeronefs_vus() {
         patrouille: None,
         emport: 0,
         frappe: None,
+        emplacement: None,
     };
     let m = ServerMessage::Unites {
         tick: 9,
@@ -660,6 +661,8 @@ fn aeronefs_vus() {
                 frappe: Some((BREST, BREST.offset([600.0, 0.0]))),
                 ..a(44, PhaseVol::Croisiere, None)
             },
+            AeronefVue { emplacement: Some(70_000), ..a(45, PhaseVol::Taxi, None) },
+            AeronefVue { emplacement: Some(12), ..a(46, PhaseVol::Pose, Some(BREST)) },
         ],
         tirs: vec![],
         explosions: vec![],
@@ -682,9 +685,9 @@ fn aeronefs_vus() {
     .encode();
     let k = 1 + 8 + 1 + 1 + 1 + 2 + 12 + 2 + 1;
     assert_eq!(x[k], 0);
-    x[k] = 6;
+    x[k] = 7;
     assert!(ServerMessage::decode(&x).is_err());
-    x[k] = 0x10;
+    x[k] = 0x0F;
     assert!(ServerMessage::decode(&x).is_err());
     let trop = ServerMessage::Unites {
         tick: 1,
@@ -948,6 +951,7 @@ fn cargaisons_et_alertes() {
             a(3, GenreAlerte::MunitionsBasses),
             a(3, GenreAlerte::CarburantBas),
             a(40, GenreAlerte::MunitionsBasses),
+            a(41, GenreAlerte::PisteBloquee),
         ],
     };
     let b = m.encode();

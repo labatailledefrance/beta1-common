@@ -18,7 +18,7 @@ use crate::codec::{Invalid, Reader, Result, Writer};
 use crate::geo::{Pos, TileId, ZONES};
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 16;
+pub const FORMAT: u8 = 17;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Identifiant d'objet ou de mod : minuscules ASCII, chiffres, tirets, commence par une lettre.
@@ -387,6 +387,8 @@ pub struct VoilureFixe {
     pub roulage: f32,
     /// Taux de virage (rad/s).
     pub virage: f32,
+    /// Vitesse de roulage au sol, entre son emplacement et la piste (m/s), au plus `vitesse_min`.
+    pub vitesse_roulage: f32,
 }
 
 /// Indice d'un type de construction dans le catalogue.
@@ -438,6 +440,19 @@ pub struct TypeConstruction {
     pub batisseurs_min: u16,
     /// Durée du travail (s) ; elle ne dépend pas du nombre de bâtisseurs (CONSTRUCTIONS.md).
     pub duree: f32,
+    /// Bâtie, elle ne ferme pas le passage et ne coupe pas la vue (filet de camouflage,
+    /// emplacement d'avion).
+    pub franchissable: bool,
+    /// Emplacement d'avion : où stationne un avion, rattaché à une piste (bases aériennes).
+    pub emplacement: Option<Emplacement>,
+}
+
+/// Ce qu'un emplacement d'avion a de plus qu'une autre construction.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Emplacement {
+    /// Distance à l'axe d'une piste en dur sous laquelle il s'y rattache, à la pose (m) ;
+    /// au-delà de toute piste, la pose est refusée ([`crate::piste::rattacher`]).
+    pub portee: f32,
 }
 
 /// Niveaux d'empilement au plus d'un type de construction.
@@ -892,7 +907,7 @@ fn encode(c: &Contenu) -> Vec<u8> {
             None => w.u8(0),
             Some(f) => {
                 w.u8(1);
-                for v in [f.vitesse_min, f.roulage, f.virage] {
+                for v in [f.vitesse_min, f.roulage, f.virage, f.vitesse_roulage] {
                     w.f32(v);
                 }
             }
@@ -925,6 +940,10 @@ fn encode(c: &Contenu) -> Vec<u8> {
         }
         w.u16(x.batisseurs_min);
         w.f32(x.duree);
+        w.u8(u8::from(x.franchissable) | if x.emplacement.is_some() { 2 } else { 0 });
+        if let Some(e) = x.emplacement {
+            w.f32(e.portee);
+        }
     }
     w.varint(c.scenarios.len() as u64);
     for s in &c.scenarios {
@@ -1340,10 +1359,17 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             0 => None,
             1 => {
                 let (vitesse_min, roulage, virage) = (fini(&mut r)?, fini(&mut r)?, fini(&mut r)?);
-                if !(vitesse_min > 0.0 && vitesse_min <= vitesse && roulage > 0.0 && virage > 0.0) {
+                let vitesse_roulage = fini(&mut r)?;
+                let valide = vitesse_min > 0.0
+                    && vitesse_min <= vitesse
+                    && roulage > 0.0
+                    && virage > 0.0
+                    && vitesse_roulage > 0.0
+                    && vitesse_roulage <= vitesse_min;
+                if !valide {
                     return Err(Invalid);
                 }
-                Some(VoilureFixe { vitesse_min, roulage, virage })
+                Some(VoilureFixe { vitesse_min, roulage, virage, vitesse_roulage })
             }
             _ => return Err(Invalid),
         };
@@ -1408,6 +1434,19 @@ fn decode(b: &[u8]) -> Result<Contenu> {
         }
         let batisseurs_min = r.u16()?;
         let duree = fini(&mut r)?;
+        let drapeaux = r.u8()?;
+        if drapeaux & !3 != 0 {
+            return Err(Invalid);
+        }
+        let emplacement = if drapeaux & 2 != 0 {
+            let portee = fini(&mut r)?;
+            if portee <= 0.0 {
+                return Err(Invalid);
+            }
+            Some(Emplacement { portee })
+        } else {
+            None
+        };
         let valide = [longueur, largeur, hauteur].iter().all(|v| *v > 0.0)
             && (1..=MAX_NIVEAUX).contains(&niveaux)
             && !batisseurs.is_empty()
@@ -1427,6 +1466,8 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             batisseurs,
             batisseurs_min,
             duree,
+            franchissable: drapeaux & 1 != 0,
+            emplacement,
         });
     }
     for _ in 0..r.count()? {

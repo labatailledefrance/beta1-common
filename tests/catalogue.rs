@@ -2,9 +2,9 @@
 
 use beta1_common::catalogue::{
     AeronefInitial, Catalogue, Categorie, ClasseItineraire, ConstructionInitiale, Contenu, DepotInitial, Dotation,
-    Fret, GroupeInitial, IdAeronef, IdArme, IdBombe, IdCombustible, IdConstruction, IdItineraire, IdRessource, IdUnite,
-    IdZombie, Motorisation, MunitionArme, Scenario, StocksLieux, Textes, TypeAeronef, TypeArme, TypeBombe,
-    TypeCombustible, TypeConstruction, TypeRessource, TypeUnite, TypeZombie, UniteCompte, VoilureFixe,
+    Emplacement, Fret, GroupeInitial, IdAeronef, IdArme, IdBombe, IdCombustible, IdConstruction, IdItineraire,
+    IdRessource, IdUnite, IdZombie, Motorisation, MunitionArme, Scenario, StocksLieux, Textes, TypeAeronef, TypeArme,
+    TypeBombe, TypeCombustible, TypeConstruction, TypeRessource, TypeUnite, TypeZombie, UniteCompte, VoilureFixe,
 };
 use beta1_common::geo::{Pos, TileId};
 
@@ -73,13 +73,13 @@ fn contenu() -> Contenu {
             }],
             constructions: vec![
                 ConstructionInitiale {
-                    genre: IdConstruction(1),
+                    genre: IdConstruction(2),
                     position: Pos { tile: TileId { ix: 103, iy: 6848 }, local: [10.0, 90.0] },
                     cap: 64,
                     niveau: 0,
                 },
                 ConstructionInitiale {
-                    genre: IdConstruction(1),
+                    genre: IdConstruction(2),
                     position: Pos { tile: TileId { ix: 103, iy: 6848 }, local: [10.0, 90.0] },
                     cap: 64,
                     niveau: 1,
@@ -243,7 +243,12 @@ fn contenu() -> Contenu {
                 consommation: 1.5,
                 debit_plein: 20.0,
                 portee_bruit: 10_000.0,
-                voilure_fixe: Some(VoilureFixe { vitesse_min: 75.0, roulage: 600.0, virage: 0.2 }),
+                voilure_fixe: Some(VoilureFixe {
+                    vitesse_min: 75.0,
+                    roulage: 600.0,
+                    virage: 0.2,
+                    vitesse_roulage: 8.0,
+                }),
                 emport: Some((IdBombe(0), 6)),
             },
         ],
@@ -259,6 +264,22 @@ fn contenu() -> Contenu {
                 batisseurs: vec![IdUnite(0), IdUnite(1)],
                 batisseurs_min: 2,
                 duree: 600.0,
+                franchissable: false,
+                emplacement: None,
+            },
+            TypeConstruction {
+                id: "emplacement-avion".into(),
+                categorie: Categorie::Soutien,
+                longueur: 25.0,
+                largeur: 25.0,
+                hauteur: 0.1,
+                niveaux: 1,
+                cout: vec![(IdRessource(1), 2.0)],
+                batisseurs: vec![IdUnite(1)],
+                batisseurs_min: 2,
+                duree: 1800.0,
+                franchissable: true,
+                emplacement: Some(Emplacement { portee: 300.0 }),
             },
             TypeConstruction {
                 id: "hesco".into(),
@@ -271,6 +292,8 @@ fn contenu() -> Contenu {
                 batisseurs: vec![IdUnite(1)],
                 batisseurs_min: 1,
                 duree: 900.0,
+                franchissable: false,
+                emplacement: None,
             },
         ],
         textes: vec![Textes { module: "base".into(), chemin: "locales/fr/base.ftl".into(), source: "a = b\n".into() }],
@@ -313,10 +336,14 @@ fn aller_retour() {
     assert_eq!(d.id_ressource("f-34"), Some(IdRessource(2)));
     assert_eq!(d.ressource(IdRessource(5)).map(|x| x.unite), Some(UniteCompte::Piece));
     assert!(d.ressource(IdRessource(6)).is_none());
-    assert_eq!(d.id_construction("hesco"), Some(IdConstruction(1)));
+    assert_eq!(d.id_construction("hesco"), Some(IdConstruction(2)));
     assert_eq!(d.construction(IdConstruction(0)).map(|c| c.batisseurs_min), Some(2));
-    assert!(d.construction(IdConstruction(2)).is_none());
-    assert_eq!(d.constructions()[1].niveaux, 2);
+    assert!(d.construction(IdConstruction(3)).is_none());
+    assert_eq!(d.constructions()[2].niveaux, 2);
+    let e = d.construction(IdConstruction(1)).unwrap();
+    assert!(e.franchissable);
+    assert_eq!(e.emplacement.map(|x| x.portee), Some(300.0));
+    assert_eq!(d.aeronefs()[1].voilure_fixe.as_ref().map(|f| f.vitesse_roulage), Some(8.0));
 }
 
 #[test]
@@ -329,7 +356,7 @@ fn hash_change_avec_le_contenu() {
 
 #[test]
 fn refus() {
-    let cas: [fn(&mut Contenu); 83] = [
+    let cas: [fn(&mut Contenu); 85] = [
         |c| c.constructions.swap(0, 1),
         |c| c.constructions[0].longueur = 0.0,
         |c| c.constructions[0].hauteur = f32::NAN,
@@ -380,7 +407,10 @@ fn refus() {
         |c| c.scenarios[0].aeronefs[0].genre = IdAeronef(2),
         |c| c.scenarios[0].aeronefs[0].carburant = 1.5,
         |c| c.scenarios[0].depots[0].stocks.reverse(),
-        |c| c.scenarios[0].constructions[0].genre = IdConstruction(2),
+        |c| c.scenarios[0].constructions[0].genre = IdConstruction(3),
+        // Roulage plus rapide que la rotation ; emplacement sans portée.
+        |c| c.aeronefs[1].voilure_fixe.as_mut().unwrap().vitesse_roulage = 80.0,
+        |c| c.constructions[1].emplacement = Some(Emplacement { portee: 0.0 }),
         // Le Bremer n'a qu'un niveau, le HESCO deux.
         |c| c.scenarios[0].constructions[1].genre = IdConstruction(0),
         |c| c.scenarios[0].constructions[1].niveau = 2,

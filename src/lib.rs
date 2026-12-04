@@ -19,7 +19,8 @@
 //! - [`communes`] : communes, mairies, centrales et usines d'eau qui les alimentent, voisines (chaîne → serveur et client) ;
 //! - [`monde`] : masque des terres du monde, pour le globe (chaîne → client) ;
 //! - [`meteo`] : prévisions météo réelles d'ARPEGE (`meteo.bin`), chaîne → serveur (A-11) ;
-//! - [`paquets`] : liste des paquets de tiles de chaque département (chaîne → client).
+//! - [`paquets`] : liste des paquets de tiles de chaque département (chaîne → client) ;
+//! - [`piste`] : pistes en dur des tiles et rattachement des emplacements d'avion (serveur et client).
 
 pub mod affichage;
 pub mod astres;
@@ -39,6 +40,7 @@ pub mod marees;
 pub mod meteo;
 pub mod monde;
 pub mod paquets;
+pub mod piste;
 pub mod protocol;
 pub mod rng;
 pub mod tile;
