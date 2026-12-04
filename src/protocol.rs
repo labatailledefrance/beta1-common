@@ -150,6 +150,8 @@ pub enum PhaseVol {
     Panne = 4,
     /// Avion au sol qui roule sur la piste : décollage ou atterrissage.
     Roulage = 5,
+    /// Avion au sol qui roule entre son emplacement et la piste, lentement.
+    Taxi = 6,
 }
 
 impl PhaseVol {
@@ -161,6 +163,7 @@ impl PhaseVol {
             3 => PhaseVol::Descente,
             4 => PhaseVol::Panne,
             5 => PhaseVol::Roulage,
+            6 => PhaseVol::Taxi,
             _ => return Err(Invalid),
         })
     }
@@ -193,6 +196,9 @@ pub struct AeronefVue {
     pub emport: u8,
     /// Axe de frappe qu'il suit, s'il en a un : (début, fin).
     pub frappe: Option<(Pos, Pos)>,
+    /// Avion : numéro de l'emplacement où il stationne ou vers lequel il roule ; posé
+    /// sans emplacement, il bloque la piste (bases aériennes).
+    pub emplacement: Option<u32>,
 }
 
 /// Une munition en vol vue par le client (bombe larguée, plus tard missile) : elle a
@@ -411,6 +417,8 @@ pub enum GenreAlerte {
     MunitionsBasses = 0,
     /// Le réservoir du véhicule est sous son seuil d'alerte (catalogue).
     CarburantBas = 1,
+    /// L'avion attend une piste bloquée par un avion posé sans emplacement (bases aériennes).
+    PisteBloquee = 2,
 }
 
 /// Une alerte commune : la même pour tous les joueurs (D-04).
@@ -1257,6 +1265,10 @@ const S_ALERTES: u8 = 15;
 const S_POSITIONS: u8 = 16;
 /// Bit des drapeaux d'un aéronef : il suit un axe de frappe.
 const A_FRAPPE: u8 = 0x20;
+/// Bit des drapeaux d'un aéronef : il a un emplacement.
+const A_EMPLACEMENT: u8 = 0x10;
+/// Bits de la phase dans les drapeaux d'un aéronef.
+const A_PHASE: u8 = 0x0F;
 /// Zones de projection valides (bits de [`Depart::zones`]).
 const ZONES_VALIDES: u8 = (1 << crate::geo::ZONES.len()) - 1;
 
@@ -1560,7 +1572,8 @@ impl ServerMessage {
                     w.u8(a.cap);
                     let patrouille = if a.patrouille.is_some() { 0x40 } else { 0 };
                     let frappe = if a.frappe.is_some() { A_FRAPPE } else { 0 };
-                    w.u8(a.phase as u8 | if a.but.is_some() { 0x80 } else { 0 } | patrouille | frappe);
+                    let emplacement = if a.emplacement.is_some() { A_EMPLACEMENT } else { 0 };
+                    w.u8(a.phase as u8 | if a.but.is_some() { 0x80 } else { 0 } | patrouille | frappe | emplacement);
                     w.u8(a.carburant);
                     w.u8(a.passagers);
                     w.u8(a.emport);
@@ -1573,6 +1586,9 @@ impl ServerMessage {
                     if let Some((de, vers)) = a.frappe {
                         w.pos(de);
                         w.pos(vers);
+                    }
+                    if let Some(e) = a.emplacement {
+                        w.varint(u64::from(e));
                     }
                 }
                 w.varint(tirs.len() as u64);
@@ -1921,13 +1937,18 @@ impl ServerMessage {
                     let hauteur = r.u16()?;
                     let cap = r.u8()?;
                     let d = r.u8()?;
-                    let phase = PhaseVol::decode(d & 0x1F)?;
+                    let phase = PhaseVol::decode(d & A_PHASE)?;
                     let carburant = r.u8()?;
                     let passagers = r.u8()?;
                     let emport = r.u8()?;
                     let but = if d & 0x80 != 0 { Some(r.pos()?) } else { None };
                     let patrouille = if d & 0x40 != 0 { Some(lire_patrouille(&mut r)?) } else { None };
                     let frappe = if d & A_FRAPPE != 0 { Some((r.pos()?, r.pos()?)) } else { None };
+                    let emplacement = if d & A_EMPLACEMENT != 0 {
+                        Some(u32::try_from(r.varint()?).map_err(|_| Invalid)?)
+                    } else {
+                        None
+                    };
                     aeronefs.push(AeronefVue {
                         numero,
                         genre,
@@ -1941,6 +1962,7 @@ impl ServerMessage {
                         patrouille,
                         emport,
                         frappe,
+                        emplacement,
                     });
                 }
                 let n = r.count()?;
@@ -2168,6 +2190,7 @@ impl ServerMessage {
                     let genre = match r.u8()? {
                         0 => GenreAlerte::MunitionsBasses,
                         1 => GenreAlerte::CarburantBas,
+                        2 => GenreAlerte::PisteBloquee,
                         _ => return Err(Invalid),
                     };
                     let (pos, depuis) = (r.pos()?, r.u64()?);

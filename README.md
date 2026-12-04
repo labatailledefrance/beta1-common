@@ -31,7 +31,7 @@ Modules publics principaux (`cargo doc --open` pour le détail) :
 - **Réseau** : `protocol` (messages entre client et serveur, handshake), `codec` (`Reader` et `Writer` binaires), `catalogue` et `affichage` (contenu du jeu compilé par le serveur depuis les mods, envoyé au client au handshake).
 - **Géographie** : `geo` (position = tile de 1 km + position locale), `geodesie` (Lambert-93, UTM, ECEF, globe), `astres` (soleil et lune à l'heure et au lieu réels).
 - **Fichiers de la chaîne de données** : `tile`, `graph` (graphe routier national), `index` (index national des tiles), `carte` (carte de fond), `lieux` (lieux d'intérêt), `communes`, `paquets` (où lire chaque tile), `monde` (masque des terres, pour le globe), `meteo` (prévisions réelles), `marees`.
-- **Simulation** : `emprise` (emprise au sol des constructions), `tile::passage` (cases praticables et constructibles) et `formation` (places d'un groupe du scénario), même calcul au serveur, au client et dans l'éditeur ; `rng` (aléatoire déterministe, indépendant de l'ordre et des threads).
+- **Simulation** : `emprise` (emprise au sol des constructions), `piste` (pistes en dur et rattachement des emplacements d'avion), `tile::passage` (cases praticables et constructibles) et `formation` (places d'un groupe du scénario), même calcul au serveur, au client et dans l'éditeur ; `rng` (aléatoire déterministe, indépendant de l'ordre et des threads).
 
 Fuzzing des décodeurs, avec une chaîne nightly et [cargo-fuzz](https://github.com/rust-fuzz/cargo-fuzz) :
 
