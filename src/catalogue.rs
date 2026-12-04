@@ -376,6 +376,9 @@ pub struct TypeAeronef {
     pub voilure_fixe: Option<VoilureFixe>,
     /// Bombes emportées, plein fait : (bombe, nombre).
     pub emport: Option<(IdBombe, u16)>,
+    /// Fret : des lots de ressources, comme un véhicule logistique (un avion de transport) ;
+    /// chargés et déchargés posé, à un dépôt à portée.
+    pub fret: Option<Fret>,
 }
 
 /// Ce qu'un avion a de plus qu'un hélicoptère : il roule sur une piste et ne tient pas en l'air sur place.
@@ -880,15 +883,7 @@ fn encode(c: &Contenu) -> Vec<u8> {
                 }
                 w.f32(v.vitesse_tourelle);
                 w.f32(v.seuil_alerte);
-                match &v.fret {
-                    None => w.u8(0),
-                    Some(f) => {
-                        w.u8(1);
-                        for x in [f.masse, f.volume, f.citerne, f.debit] {
-                            w.f32(x);
-                        }
-                    }
-                }
+                ecrire_fret(&mut w, &v.fret);
             }
         }
     }
@@ -920,6 +915,7 @@ fn encode(c: &Contenu) -> Vec<u8> {
                 w.u16(n);
             }
         }
+        ecrire_fret(&mut w, &a.fret);
     }
     w.varint(c.constructions.len() as u64);
     for x in &c.constructions {
@@ -1019,6 +1015,34 @@ fn encode(c: &Contenu) -> Vec<u8> {
 fn fini(r: &mut Reader<'_>) -> Result<f32> {
     let v = r.f32()?;
     if v.is_finite() { Ok(v) } else { Err(Invalid) }
+}
+
+/// Fret d'un véhicule ou d'un aéronef : absent, ou charge utile, volume, citerne et débit.
+fn ecrire_fret(w: &mut Writer, fret: &Option<Fret>) {
+    match fret {
+        None => w.u8(0),
+        Some(f) => {
+            w.u8(1);
+            for x in [f.masse, f.volume, f.citerne, f.debit] {
+                w.f32(x);
+            }
+        }
+    }
+}
+
+/// Lit ce qu'écrit [`ecrire_fret`] : charge utile et débit positifs, volume et citerne positifs ou nuls.
+fn lire_fret(r: &mut Reader<'_>) -> Result<Option<Fret>> {
+    match r.u8()? {
+        0 => Ok(None),
+        1 => {
+            let f = Fret { masse: fini(r)?, volume: fini(r)?, citerne: fini(r)?, debit: fini(r)? };
+            if !(f.masse > 0.0 && f.volume >= 0.0 && f.citerne >= 0.0 && f.debit > 0.0) {
+                return Err(Invalid);
+            }
+            Ok(Some(f))
+        }
+        _ => Err(Invalid),
+    }
 }
 
 /// Identifiant valide, strictement après le précédent.
@@ -1282,22 +1306,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
                 let (longueur, largeur) = (fini(&mut r)?, fini(&mut r)?);
                 let vitesse_tourelle = fini(&mut r)?;
                 let seuil_alerte = fini(&mut r)?;
-                let fret = match r.u8()? {
-                    0 => None,
-                    1 => {
-                        let f = Fret {
-                            masse: fini(&mut r)?,
-                            volume: fini(&mut r)?,
-                            citerne: fini(&mut r)?,
-                            debit: fini(&mut r)?,
-                        };
-                        if !(f.masse > 0.0 && f.volume >= 0.0 && f.citerne >= 0.0 && f.debit > 0.0) {
-                            return Err(Invalid);
-                        }
-                        Some(f)
-                    }
-                    _ => return Err(Invalid),
-                };
+                let fret = lire_fret(&mut r)?;
                 let valide = vitesse_tourelle >= 0.0
                     && (0.0..=1.0).contains(&seuil_alerte)
                     && reservoir > 0.0
@@ -1384,6 +1393,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             }
             _ => return Err(Invalid),
         };
+        let fret = lire_fret(&mut r)?;
         c.aeronefs.push(TypeAeronef {
             id,
             vitesse,
@@ -1397,6 +1407,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             portee_bruit,
             voilure_fixe,
             emport,
+            fret,
         });
     }
     let n = r.count()?;

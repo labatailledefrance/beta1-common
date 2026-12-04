@@ -231,6 +231,7 @@ fn contenu() -> Contenu {
                 portee_bruit: 2000.0,
                 voilure_fixe: None,
                 emport: None,
+                fret: Some(Fret { masse: 4000.0, volume: 10_000.0, citerne: 0.0, debit: 40.0 }),
             },
             TypeAeronef {
                 id: "rafale-c-aasm".into(),
@@ -250,6 +251,7 @@ fn contenu() -> Contenu {
                     vitesse_roulage: 8.0,
                 }),
                 emport: Some((IdBombe(0), 6)),
+                fret: None,
             },
         ],
         constructions: vec![
