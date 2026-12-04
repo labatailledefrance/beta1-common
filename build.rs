@@ -15,7 +15,11 @@ fn main() {
     let mut hasher = blake3::Hasher::new();
     for s in SOURCES {
         println!("cargo::rerun-if-changed={s}");
-        let bytes = fs::read(s).unwrap_or_else(|e| panic!("{s} : {e}"));
+        let mut bytes = fs::read(s).unwrap_or_else(|e| panic!("{s} : {e}"));
+        // Sans les CR : Git pour Windows extrait en CRLF (core.autocrlf), cargo aussi pour
+        // une dépendance git. Le même protocole doit donner le même fingerprint partout,
+        // sinon un client compilé sous Windows serait refusé par le serveur.
+        bytes.retain(|&o| o != b'\r');
         hasher.update(s.as_bytes());
         hasher.update(&(bytes.len() as u64).to_le_bytes());
         hasher.update(&bytes);
