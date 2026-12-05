@@ -246,6 +246,14 @@ pub struct Constantes {
     pub ondes: Vec<(u16, u16)>,
 }
 
+impl Constantes {
+    /// Plus haute mer prédite dans le système d'altitude du relief (cm) : le haut de
+    /// l'estran ([`crate::tile::passage::estran`]).
+    pub fn plus_haute_mer(&self) -> i32 {
+        i32::from(self.niveau_moyen) + i32::from(self.plus_haute)
+    }
+}
+
 /// Fichier des marées.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Marees {
@@ -288,6 +296,18 @@ impl Marees {
     /// Constantes d'une tile, si elle est côtière.
     pub fn constantes(&self, t: TileId) -> Option<&Constantes> {
         self.tiles.binary_search_by_key(&t, |c| c.tile).ok().map(|k| &self.tiles[k])
+    }
+
+    /// Surcharge (A-11) : les tiles côtières de `cibles` prennent les constantes de la tile
+    /// `source` (un point voisin juste du modèle) ; une cible qui n'est pas côtière, ou une
+    /// source absente, ne change rien.
+    pub fn surcharger(&mut self, source: TileId, cibles: &[TileId]) {
+        let Some(s) = self.constantes(source).cloned() else { return };
+        for &t in cibles {
+            if let Ok(k) = self.tiles.binary_search_by_key(&t, |c| c.tile) {
+                self.tiles[k] = Constantes { tile: t, ..s.clone() };
+            }
+        }
     }
 
     /// Hauteur de la marée au-dessus du niveau moyen (m), pour des arguments
@@ -410,6 +430,25 @@ mod tests {
             ondes: vec![(2050, 13_800), (750, 17_900), (410, 11_900), (210, 17_600), (70, 7_500), (70, 32_600)],
         };
         Marees::new(ondes, vec![c]).unwrap()
+    }
+
+    #[test]
+    fn surcharge() {
+        let mut m = brest();
+        let conquet = m.tiles()[0].clone();
+        let mut t = Constantes { tile: TileId { ix: 150, iy: 6830 }, niveau_moyen: 10, ..conquet.clone() };
+        t.ondes[0] = (2200, 14_000);
+        m = Marees::new(m.ondes().to_vec(), vec![conquet.clone(), t]).unwrap();
+        // Une cible côtière prend les constantes de la source ; une cible absente reste absente.
+        m.surcharger(conquet.tile, &[TileId { ix: 150, iy: 6830 }, TileId { ix: 151, iy: 6830 }]);
+        let x = m.constantes(TileId { ix: 150, iy: 6830 }).unwrap();
+        assert_eq!((x.niveau_moyen, x.ondes[0]), (40, (2050, 13_800)));
+        assert!(m.constantes(TileId { ix: 151, iy: 6830 }).is_none());
+        assert_eq!(x.plus_haute_mer(), 420);
+        // Source absente : rien ne change.
+        let avant = m.clone();
+        m.surcharger(TileId { ix: 1, iy: 1 }, &[conquet.tile]);
+        assert_eq!(m, avant);
     }
 
     #[test]

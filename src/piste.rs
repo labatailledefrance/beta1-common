@@ -11,6 +11,7 @@
 //! coupée. Elle se désigne par sa tile et son rang parmi les pistes de la tile
 //! ([`RefPiste`]), stables pour une publication de tiles.
 
+use crate::catalogue::Gabarit;
 use crate::geo::{Pos, TileId};
 use crate::tile::codes::PLACE_KINDS;
 use crate::tile::sections::{Geometry, Place};
@@ -145,19 +146,20 @@ pub fn designee<'a>(
 }
 
 /// Emplacements des avions posés au départ par un scénario, dans l'ordre du fichier : chacun
-/// prend l'emplacement libre le plus proche de sa position, à moins de la portée de
-/// rattachement de cet emplacement ; à égalité, le premier de la liste. `emplacements` :
-/// (position, portée). Rend, pour chaque avion, le rang de son emplacement (`None` : aucun
-/// de libre, le scénario est refusé au démarrage).
-pub fn affecter(avions: &[Pos], emplacements: &[(Pos, f32)]) -> Vec<Option<usize>> {
+/// prend l'emplacement libre le plus proche de sa position qui l'accueille (gabarit, B-07), à
+/// moins de la portée de rattachement de cet emplacement ; à égalité, le premier de la liste.
+/// `avions` : (position, gabarit) ; `emplacements` : (position, portée, gabarit). Rend, pour
+/// chaque avion, le rang de son emplacement (`None` : aucun de libre, le scénario est refusé
+/// au démarrage).
+pub fn affecter(avions: &[(Pos, Gabarit)], emplacements: &[(Pos, f32, Gabarit)]) -> Vec<Option<usize>> {
     let mut pris = vec![false; emplacements.len()];
     avions
         .iter()
-        .map(|a| {
+        .map(|&(a, gabarit)| {
             let mut meilleur: Option<(f32, usize)> = None;
-            for (k, (e, portee)) in emplacements.iter().enumerate() {
-                let d = a.distance(*e);
-                if !pris[k] && d <= *portee && meilleur.is_none_or(|(m, _)| d < m) {
+            for (k, &(e, portee, g)) in emplacements.iter().enumerate() {
+                let d = a.distance(e);
+                if !pris[k] && g.accueille(gabarit) && d <= portee && meilleur.is_none_or(|(m, _)| d < m) {
                     meilleur = Some((d, k));
                 }
             }
@@ -239,11 +241,14 @@ mod tests {
     fn affectation_dans_l_ordre_du_fichier() {
         let t = tile();
         let p = |x: f32| Pos { tile: t, local: [x, 0.0] };
-        let emplacements = [(p(0.0), 300.0), (p(100.0), 300.0)];
+        let (c, g) = (Gabarit::Chasseur, Gabarit::GrosPorteur);
+        let emplacements = [(p(0.0), 300.0, g), (p(100.0), 300.0, c)];
         // Le premier avion prend le plus proche ; le deuxième, le suivant ; le troisième, rien.
-        assert_eq!(affecter(&[p(90.0), p(95.0), p(50.0)], &emplacements), [Some(1), Some(0), None]);
+        assert_eq!(affecter(&[(p(90.0), c), (p(95.0), c), (p(50.0), c)], &emplacements), [Some(1), Some(0), None]);
         // Hors de portée.
-        assert_eq!(affecter(&[p(450.0)], &emplacements), [None]);
+        assert_eq!(affecter(&[(p(450.0), c)], &emplacements), [None]);
+        // Un gros porteur ne prend pas l'emplacement de chasseur, même plus proche.
+        assert_eq!(affecter(&[(p(90.0), g), (p(95.0), g)], &emplacements), [Some(0), None]);
     }
 
     #[test]

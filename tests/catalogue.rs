@@ -2,9 +2,10 @@
 
 use beta1_common::catalogue::{
     AeronefInitial, Catalogue, Categorie, ClasseItineraire, ConstructionInitiale, Contenu, DepotInitial, Dotation,
-    Emplacement, Fret, GroupeInitial, IdAeronef, IdArme, IdBombe, IdCombustible, IdConstruction, IdItineraire,
-    IdRessource, IdUnite, IdZombie, Motorisation, MunitionArme, Scenario, StocksLieux, Textes, TypeAeronef, TypeArme,
-    TypeBombe, TypeCombustible, TypeConstruction, TypeRessource, TypeUnite, TypeZombie, UniteCompte, VoilureFixe,
+    Emplacement, Fret, Gabarit, GroupeInitial, IdAeronef, IdArme, IdBombe, IdCombustible, IdConstruction, IdItineraire,
+    IdRessource, IdUnite, IdZombie, Motorisation, MunitionArme, Scenario, StocksLieux, SurchargeMaree, Textes,
+    TypeAeronef, TypeArme, TypeBombe, TypeCombustible, TypeConstruction, TypeRessource, TypeUnite, TypeZombie,
+    UniteCompte, VoilureFixe,
 };
 use beta1_common::geo::{Pos, TileId};
 
@@ -249,6 +250,7 @@ fn contenu() -> Contenu {
                     roulage: 600.0,
                     virage: 0.2,
                     vitesse_roulage: 8.0,
+                    gabarit: Gabarit::Chasseur,
                 }),
                 emport: Some((IdBombe(0), 6)),
                 fret: None,
@@ -281,7 +283,7 @@ fn contenu() -> Contenu {
                 batisseurs_min: 2,
                 duree: 1800.0,
                 franchissable: true,
-                emplacement: Some(Emplacement { portee: 300.0 }),
+                emplacement: Some(Emplacement { portee: 300.0, gabarit: Gabarit::GrosPorteur }),
             },
             TypeConstruction {
                 id: "hesco".into(),
@@ -298,6 +300,11 @@ fn contenu() -> Contenu {
                 emplacement: None,
             },
         ],
+        surcharges_marees: vec![SurchargeMaree {
+            id: "rade-de-brest".into(),
+            source: TileId { ix: 124, iy: 6830 },
+            tiles: vec![TileId { ix: 143, iy: 6830 }, TileId { ix: 143, iy: 6831 }, TileId { ix: 144, iy: 6830 }],
+        }],
         textes: vec![Textes { module: "base".into(), chemin: "locales/fr/base.ftl".into(), source: "a = b\n".into() }],
     }
 }
@@ -346,6 +353,11 @@ fn aller_retour() {
     assert!(e.franchissable);
     assert_eq!(e.emplacement.map(|x| x.portee), Some(300.0));
     assert_eq!(d.aeronefs()[1].voilure_fixe.as_ref().map(|f| f.vitesse_roulage), Some(8.0));
+    // Un emplacement de gros porteur accueille un chasseur ; l'inverse, non.
+    let avion = d.aeronefs()[1].voilure_fixe.as_ref().unwrap().gabarit;
+    assert!(e.emplacement.unwrap().gabarit.accueille(avion));
+    assert!(!Gabarit::Chasseur.accueille(Gabarit::GrosPorteur));
+    assert_eq!(d.surcharges_marees()[0].tiles.len(), 3);
 }
 
 #[test]
@@ -358,7 +370,7 @@ fn hash_change_avec_le_contenu() {
 
 #[test]
 fn refus() {
-    let cas: [fn(&mut Contenu); 85] = [
+    let cas: [fn(&mut Contenu); 88] = [
         |c| c.constructions.swap(0, 1),
         |c| c.constructions[0].longueur = 0.0,
         |c| c.constructions[0].hauteur = f32::NAN,
@@ -412,7 +424,14 @@ fn refus() {
         |c| c.scenarios[0].constructions[0].genre = IdConstruction(3),
         // Roulage plus rapide que la rotation ; emplacement sans portée.
         |c| c.aeronefs[1].voilure_fixe.as_mut().unwrap().vitesse_roulage = 80.0,
-        |c| c.constructions[1].emplacement = Some(Emplacement { portee: 0.0 }),
+        |c| c.constructions[1].emplacement = Some(Emplacement { portee: 0.0, gabarit: Gabarit::Chasseur }),
+        // Surcharge de marée : la source parmi ses tiles, une tile deux fois, tiles non triées.
+        |c| {
+            let s = c.surcharges_marees[0].source;
+            c.surcharges_marees[0].tiles.push(s)
+        },
+        |c| c.surcharges_marees.push(SurchargeMaree { id: "z".into(), ..c.surcharges_marees[0].clone() }),
+        |c| c.surcharges_marees[0].tiles.reverse(),
         // Le Bremer n'a qu'un niveau, le HESCO deux.
         |c| c.scenarios[0].constructions[1].genre = IdConstruction(0),
         |c| c.scenarios[0].constructions[1].niveau = 2,
