@@ -10,7 +10,7 @@
 //!
 //! Hors du fingerprint du protocole : il a sa propre version ([`FORMAT`]).
 //! Ordre de l'encodage : mods, ressources, zombies, itinéraires, armes, bombes, combustibles,
-//! unités, aéronefs, constructions, scénarios, textes ; chaque liste ne renvoie qu'à celles d'avant. Décodage strict :
+//! unités, aéronefs, constructions, scénarios, surcharges de marée, textes ; chaque liste ne renvoie qu'à celles d'avant. Décodage strict :
 //! identifiants valides et triés, indices dans les bornes, réels finis ; une
 //! seule écriture possible, fuzzée.
 
@@ -18,7 +18,7 @@ use crate::codec::{Invalid, Reader, Result, Writer};
 use crate::geo::{Pos, TileId, ZONES};
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 17;
+pub const FORMAT: u8 = 18;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Identifiant d'objet ou de mod : minuscules ASCII, chiffres, tirets, commence par une lettre.
@@ -392,6 +392,32 @@ pub struct VoilureFixe {
     pub virage: f32,
     /// Vitesse de roulage au sol, entre son emplacement et la piste (m/s), au plus `vitesse_min`.
     pub vitesse_roulage: f32,
+    /// Gabarit : les emplacements où il peut stationner ([`Gabarit::accueille`]).
+    pub gabarit: Gabarit,
+}
+
+/// Gabarit d'un avion et d'un emplacement d'avion (B-07), du plus petit au plus grand : un
+/// petit avion prend un grand emplacement, pas l'inverse.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Gabarit {
+    /// Chasseur (Rafale).
+    Chasseur = 0,
+    /// Gros porteur (A400M).
+    GrosPorteur = 1,
+}
+
+impl Gabarit {
+    /// Tous, du plus petit au plus grand.
+    pub const TOUS: [Gabarit; 2] = [Gabarit::Chasseur, Gabarit::GrosPorteur];
+
+    /// Un emplacement de ce gabarit accueille un avion du gabarit `avion` : le même ou un plus petit.
+    pub fn accueille(self, avion: Gabarit) -> bool {
+        avion <= self
+    }
+
+    fn lire(r: &mut Reader<'_>) -> Result<Gabarit> {
+        Gabarit::TOUS.get(usize::from(r.u8()?)).copied().ok_or(Invalid)
+    }
 }
 
 /// Indice d'un type de construction dans le catalogue.
@@ -456,6 +482,22 @@ pub struct Emplacement {
     /// Distance à l'axe d'une piste en dur sous laquelle il s'y rattache, à la pose (m) ;
     /// au-delà de toute piste, la pose est refusée ([`crate::piste::rattacher`]).
     pub portee: f32,
+    /// Gabarit : les avions qu'il accueille ([`Gabarit::accueille`]).
+    pub gabarit: Gabarit,
+}
+
+/// Surcharge des constantes de marée (A-11) : là où FES2022 se trompe, les tiles côtières
+/// de `tiles` prennent les constantes de la tile `source`, un point voisin juste du modèle
+/// ([`crate::marees::Marees::surcharger`]). La chaîne ignore les mods : le serveur applique
+/// les surcharges à la lecture de `marees.bin`, le client à la sienne.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SurchargeMaree {
+    /// Identifiant.
+    pub id: String,
+    /// Tile dont on reprend les constantes.
+    pub source: TileId,
+    /// Tiles surchargées, triées, sans doublon, sans la source.
+    pub tiles: Vec<TileId>,
 }
 
 /// Niveaux d'empilement au plus d'un type de construction.
@@ -603,6 +645,8 @@ pub struct Contenu {
     pub aeronefs: Vec<TypeAeronef>,
     /// Types de constructions, triés par identifiant ; l'indice est un [`IdConstruction`].
     pub constructions: Vec<TypeConstruction>,
+    /// Surcharges de marée, triées par identifiant ; une tile n'est surchargée qu'une fois.
+    pub surcharges_marees: Vec<SurchargeMaree>,
     /// Textes, dans l'ordre des mods.
     pub textes: Vec<Textes>,
 }
@@ -761,6 +805,10 @@ impl Catalogue {
     pub fn unite(&self, id: IdUnite) -> Option<&TypeUnite> {
         self.contenu.unites.get(id.0 as usize)
     }
+    /// Surcharges de marée (A-11).
+    pub fn surcharges_marees(&self) -> &[SurchargeMaree] {
+        &self.contenu.surcharges_marees
+    }
     /// Scénario par identifiant.
     pub fn scenario(&self, id: &str) -> Option<&Scenario> {
         self.contenu.scenarios.binary_search_by(|s| s.id.as_str().cmp(id)).ok().map(|i| &self.contenu.scenarios[i])
@@ -905,6 +953,7 @@ fn encode(c: &Contenu) -> Vec<u8> {
                 for v in [f.vitesse_min, f.roulage, f.virage, f.vitesse_roulage] {
                     w.f32(v);
                 }
+                w.u8(f.gabarit as u8);
             }
         }
         match a.emport {
@@ -939,6 +988,7 @@ fn encode(c: &Contenu) -> Vec<u8> {
         w.u8(u8::from(x.franchissable) | if x.emplacement.is_some() { 2 } else { 0 });
         if let Some(e) = x.emplacement {
             w.f32(e.portee);
+            w.u8(e.gabarit as u8);
         }
     }
     w.varint(c.scenarios.len() as u64);
@@ -1000,6 +1050,15 @@ fn encode(c: &Contenu) -> Vec<u8> {
                 w.u16(ressource.0);
                 w.f32(*quantite);
             }
+        }
+    }
+    w.varint(c.surcharges_marees.len() as u64);
+    for s in &c.surcharges_marees {
+        w.string(&s.id);
+        w.tile(s.source);
+        w.varint(s.tiles.len() as u64);
+        for t in &s.tiles {
+            w.tile(*t);
         }
     }
     w.varint(c.textes.len() as u64);
@@ -1378,7 +1437,8 @@ fn decode(b: &[u8]) -> Result<Contenu> {
                 if !valide {
                     return Err(Invalid);
                 }
-                Some(VoilureFixe { vitesse_min, roulage, virage, vitesse_roulage })
+                let gabarit = Gabarit::lire(&mut r)?;
+                Some(VoilureFixe { vitesse_min, roulage, virage, vitesse_roulage, gabarit })
             }
             _ => return Err(Invalid),
         };
@@ -1454,7 +1514,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             if portee <= 0.0 {
                 return Err(Invalid);
             }
-            Some(Emplacement { portee })
+            Some(Emplacement { portee, gabarit: Gabarit::lire(&mut r)? })
         } else {
             None
         };
@@ -1611,6 +1671,22 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             constructions,
             stocks_lieux,
         });
+    }
+    // Surcharges de marée : une tile surchargée une seule fois, jamais source d'elle-même.
+    let mut surchargees = std::collections::BTreeSet::new();
+    for _ in 0..r.count()? {
+        let id = identifiant(&mut r, c.surcharges_marees.last().map(|s| s.id.as_str()))?;
+        let source = r.tile()?;
+        let k = r.count()?;
+        let mut tiles: Vec<TileId> = Vec::with_capacity(k / 8);
+        for _ in 0..k {
+            let t = r.tile()?;
+            if t == source || tiles.last().is_some_and(|p| *p >= t) || !surchargees.insert(t) {
+                return Err(Invalid);
+            }
+            tiles.push(t);
+        }
+        c.surcharges_marees.push(SurchargeMaree { id, source, tiles });
     }
     for _ in 0..r.count()? {
         let module = r.string()?;
