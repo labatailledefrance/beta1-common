@@ -433,11 +433,14 @@ pub enum GenreAlerte {
     Malade = 7,
     /// Faim ou soif pressante : pas de vivres à portée.
     Vivres = 8,
+    /// Le groupe est au combat : un de ses membres a tiré ou a été mordu récemment ; une
+    /// alerte par groupe, sur son membre de plus petit rang (D-04).
+    Attaquee = 9,
 }
 
 impl GenreAlerte {
     /// Tous les genres, dans l'ordre de leur code.
-    pub const TOUS: [GenreAlerte; 9] = [
+    pub const TOUS: [GenreAlerte; 10] = [
         GenreAlerte::MunitionsBasses,
         GenreAlerte::CarburantBas,
         GenreAlerte::PisteBloquee,
@@ -447,6 +450,7 @@ impl GenreAlerte {
         GenreAlerte::Releve,
         GenreAlerte::Malade,
         GenreAlerte::Vivres,
+        GenreAlerte::Attaquee,
     ];
 }
 
