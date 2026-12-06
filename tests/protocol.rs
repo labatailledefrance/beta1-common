@@ -485,6 +485,7 @@ fn ordres() {
             },
         },
         ClientMessage::Ordre { unites: vec![7], consigne: Consigne::Ravitailler { unite: 30, depot: 1 } },
+        ClientMessage::Ordre { unites: vec![8, 9], consigne: Consigne::Decontaminer { zone: BREST } },
     ] {
         let b = c.encode();
         assert!(b.len() <= beta1_common::protocol::MAX_CLIENT_MESSAGE);
@@ -541,7 +542,8 @@ fn ordres() {
 #[test]
 fn unites_et_tirs() {
     use beta1_common::protocol::{
-        EtatVehicule, ExplosionVue, MAX_UNITES_VUES, TirVue, U_EN_MARCHE, U_MORDUE, U_TIRE, UniteVue,
+        EtatVehicule, ExplosionVue, MAX_UNITES_VUES, S_GRAVE, S_INAPTE, SanteVue, TirVue, U_EN_MARCHE, U_MORDUE,
+        U_TIRE, UniteVue,
     };
     let u = |numero, but| UniteVue {
         numero,
@@ -553,6 +555,7 @@ fn unites_et_tirs() {
         vehicule: None,
         munitions: [None; 4],
         tourelle: None,
+        sante: None,
     };
     let vbci = EtatVehicule { carburant: 180, passagers: 9 };
     let tir = TirVue::new(BREST, BREST.offset([123.45, -67.8]), true, 3, 1).unwrap();
@@ -576,6 +579,19 @@ fn unites_et_tirs() {
                 ..u(11, None)
             },
             UniteVue { tourelle: Some(0), ..u(12, None) },
+            // Une personne, avec son état de santé.
+            UniteVue {
+                sante: Some(SanteVue {
+                    fatigue: 10,
+                    moral: 200,
+                    faim: 0,
+                    soif: 255,
+                    usure: 77,
+                    experience: 3,
+                    etat: S_GRAVE | S_INAPTE,
+                }),
+                ..u(13, Some(BREST))
+            },
         ],
         aeronefs: vec![],
         tirs: vec![tir, TirVue { abat: false, arme: 65_535, ..tir }],
@@ -952,6 +968,12 @@ fn cargaisons_et_alertes() {
             a(3, GenreAlerte::CarburantBas),
             a(40, GenreAlerte::MunitionsBasses),
             a(41, GenreAlerte::PisteBloquee),
+            a(42, GenreAlerte::BlesseGrave),
+            a(42, GenreAlerte::BlessePsychique),
+            a(42, GenreAlerte::Debandade),
+            a(42, GenreAlerte::Releve),
+            a(42, GenreAlerte::Malade),
+            a(42, GenreAlerte::Vivres),
         ],
     };
     let b = m.encode();

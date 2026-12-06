@@ -100,6 +100,8 @@ pub const U_EN_MARCHE: u8 = 2;
 /// Drapeau d'une [`UniteVue`] : elle a tiré depuis le dernier état.
 pub const U_TIRE: u8 = 4;
 const U_TOUS: u8 = U_MORDUE | U_EN_MARCHE | U_TIRE;
+/// Bit de l'encodage : l'unité est une personne, avec son état de santé ([`SanteVue`]).
+const U_SANTE: u8 = 0x08;
 /// Bit de l'encodage : l'unité porte ses munitions.
 const U_MUNITIONS: u8 = 0x20;
 /// Bit de l'encodage : l'unité a une tourelle.
@@ -419,6 +421,33 @@ pub enum GenreAlerte {
     CarburantBas = 1,
     /// L'avion attend une piste bloquée par un avion posé sans emplacement (bases aériennes).
     PisteBloquee = 2,
+    /// Blessé grave : il meurt s'il n'est pas opéré à temps (A-18).
+    BlesseGrave = 3,
+    /// Blessé psychique : inapte, à évacuer vers une tile sûre (A-18).
+    BlessePsychique = 4,
+    /// En débandade (SYSTEMES, soldats).
+    Debandade = 5,
+    /// Usure au seuil de la relève (A-18).
+    Releve = 6,
+    /// Malade (A-17).
+    Malade = 7,
+    /// Faim ou soif pressante : pas de vivres à portée.
+    Vivres = 8,
+}
+
+impl GenreAlerte {
+    /// Tous les genres, dans l'ordre de leur code.
+    pub const TOUS: [GenreAlerte; 9] = [
+        GenreAlerte::MunitionsBasses,
+        GenreAlerte::CarburantBas,
+        GenreAlerte::PisteBloquee,
+        GenreAlerte::BlesseGrave,
+        GenreAlerte::BlessePsychique,
+        GenreAlerte::Debandade,
+        GenreAlerte::Releve,
+        GenreAlerte::Malade,
+        GenreAlerte::Vivres,
+    ];
 }
 
 /// Une alerte commune : la même pour tous les joueurs (D-04).
@@ -661,6 +690,44 @@ pub struct UniteVue {
     pub munitions: [Option<u8>; ARMES_VUES],
     /// Cap de sa tourelle, en 1/256 de tour, si elle en a une.
     pub tourelle: Option<u8>,
+    /// État de santé, si c'est une personne (pas un véhicule).
+    pub sante: Option<SanteVue>,
+}
+
+/// État `S_*` d'une [`SanteVue`] : blessé léger.
+pub const S_BLESSE: u8 = 1;
+/// État d'une [`SanteVue`] : blessé grave, il meurt s'il n'est pas opéré à temps.
+pub const S_GRAVE: u8 = 2;
+/// État d'une [`SanteVue`] : blessé psychique, inapte.
+pub const S_PSYCHIQUE: u8 = 4;
+/// État d'une [`SanteVue`] : malade.
+pub const S_MALADE: u8 = 8;
+/// État d'une [`SanteVue`] : en débandade, il fuit et n'obéit plus.
+pub const S_DEBANDADE: u8 = 16;
+/// État d'une [`SanteVue`] : inapte (convalescent, blessé psychique, blessé grave), il ne combat pas.
+pub const S_INAPTE: u8 = 32;
+/// État d'une [`SanteVue`] : blessé de guerre, amputé sans poste à l'arrière, une charge.
+pub const S_BLESSE_GUERRE: u8 = 64;
+/// État d'une [`SanteVue`] : à l'hôpital, en cours d'opération.
+pub const S_OPERE: u8 = 128;
+
+/// État de santé d'une personne vu par le client (A-17, A-18) : jauges en 1/255.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SanteVue {
+    /// Fatigue.
+    pub fatigue: u8,
+    /// Moral.
+    pub moral: u8,
+    /// Faim.
+    pub faim: u8,
+    /// Soif.
+    pub soif: u8,
+    /// Usure psychologique.
+    pub usure: u8,
+    /// Expérience.
+    pub experience: u8,
+    /// États `S_*`.
+    pub etat: u8,
 }
 
 /// Un tir vu par le client : du tireur au point visé, au 1/10 m.
@@ -774,6 +841,13 @@ pub enum Consigne {
         unite: u32,
         /// Dépôt où charger.
         depot: u32,
+    },
+    /// Décontaminer la zone autour de `zone` (A-16) : les fantassins y ramassent les corps et
+    /// les rassemblent en un tas au centre (un dépôt au sol de corps), à charger ensuite. Les
+    /// véhicules l'ignorent.
+    Decontaminer {
+        /// Centre de la zone.
+        zone: Pos,
     },
 }
 
@@ -1244,6 +1318,7 @@ const CONSIGNE_BATIR: u8 = 7;
 const CONSIGNE_CHARGER: u8 = 8;
 const CONSIGNE_NAVETTE: u8 = 9;
 const CONSIGNE_RAVITAILLER: u8 = 10;
+const CONSIGNE_DECONTAMINER: u8 = 11;
 const VERS_DEPOT: u8 = 0;
 const VERS_POINT: u8 = 1;
 const VERS_UNITE: u8 = 2;
@@ -1337,6 +1412,10 @@ impl ClientMessage {
                         w.varint(u64::from(*unite));
                         w.varint(u64::from(*depot));
                     }
+                    Consigne::Decontaminer { zone } => {
+                        w.u8(CONSIGNE_DECONTAMINER);
+                        w.pos(*zone);
+                    }
                     Consigne::Charger { depot, ressource, quantite, vers, navette } => {
                         w.u8(if *navette { CONSIGNE_NAVETTE } else { CONSIGNE_CHARGER });
                         w.varint(u64::from(*depot));
@@ -1412,6 +1491,7 @@ impl ClientMessage {
                         Consigne::Construire { construction, pos, cap, niveau }
                     }
                     CONSIGNE_BATIR => Consigne::Batir { zone: r.pos()? },
+                    CONSIGNE_DECONTAMINER => Consigne::Decontaminer { zone: r.pos()? },
                     CONSIGNE_RAVITAILLER => Consigne::Ravitailler {
                         unite: u32::try_from(r.varint()?).map_err(|_| Invalid)?,
                         depot: u32::try_from(r.varint()?).map_err(|_| Invalid)?,
@@ -1543,7 +1623,8 @@ impl ServerMessage {
                     let n_mun = u.munitions.iter().take_while(|m| m.is_some()).count();
                     let munitions = if n_mun > 0 { U_MUNITIONS } else { 0 };
                     let tourelle = if u.tourelle.is_some() { U_TOURELLE } else { 0 };
-                    w.u8(u.drapeaux | but | vehicule | munitions | tourelle);
+                    let sante = if u.sante.is_some() { U_SANTE } else { 0 };
+                    w.u8(u.drapeaux | but | vehicule | munitions | tourelle | sante);
                     if let Some(b) = u.but {
                         w.pos(b);
                     }
@@ -1559,6 +1640,9 @@ impl ServerMessage {
                     }
                     if let Some(t) = u.tourelle {
                         w.u8(t);
+                    }
+                    if let Some(x) = u.sante {
+                        w.bytes(&[x.fatigue, x.moral, x.faim, x.soif, x.usure, x.experience, x.etat]);
                     }
                 }
                 w.varint(aeronefs.len() as u64);
@@ -1890,7 +1974,7 @@ impl ServerMessage {
                     let pos = r.pos()?;
                     let cap = r.u8()?;
                     let d = r.u8()?;
-                    if d & 0x3F & !(U_TOUS | U_MUNITIONS | U_TOURELLE) != 0 {
+                    if d & 0x3F & !(U_TOUS | U_MUNITIONS | U_TOURELLE | U_SANTE) != 0 {
                         return Err(Invalid);
                     }
                     let but = if d & 0x80 != 0 { Some(r.pos()?) } else { None };
@@ -1910,6 +1994,12 @@ impl ServerMessage {
                         }
                     }
                     let tourelle = if d & U_TOURELLE != 0 { Some(r.u8()?) } else { None };
+                    let sante = if d & U_SANTE != 0 {
+                        let [fatigue, moral, faim, soif, usure, experience, etat] = r.bytes::<7>()?;
+                        Some(SanteVue { fatigue, moral, faim, soif, usure, experience, etat })
+                    } else {
+                        None
+                    };
                     unites.push(UniteVue {
                         numero,
                         genre,
@@ -1920,6 +2010,7 @@ impl ServerMessage {
                         vehicule,
                         munitions,
                         tourelle,
+                        sante,
                     });
                 }
                 let n = r.count()?;
@@ -2187,12 +2278,7 @@ impl ServerMessage {
                 let mut alertes: Vec<AlerteVue> = Vec::with_capacity(n);
                 for _ in 0..n {
                     let unite = u32::try_from(r.varint()?).map_err(|_| Invalid)?;
-                    let genre = match r.u8()? {
-                        0 => GenreAlerte::MunitionsBasses,
-                        1 => GenreAlerte::CarburantBas,
-                        2 => GenreAlerte::PisteBloquee,
-                        _ => return Err(Invalid),
-                    };
+                    let genre = *GenreAlerte::TOUS.get(usize::from(r.u8()?)).ok_or(Invalid)?;
                     let (pos, depuis) = (r.pos()?, r.u64()?);
                     if alertes.last().is_some_and(|p| (p.unite, p.genre) >= (unite, genre)) {
                         return Err(Invalid);

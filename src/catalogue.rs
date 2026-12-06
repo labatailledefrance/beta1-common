@@ -10,7 +10,9 @@
 //!
 //! Hors du fingerprint du protocole : il a sa propre version ([`FORMAT`]).
 //! Ordre de l'encodage : mods, ressources, zombies, itinéraires, armes, bombes, combustibles,
-//! unités, aéronefs, constructions, scénarios, surcharges de marée, textes ; chaque liste ne renvoie qu'à celles d'avant. Décodage strict :
+//! unités, aéronefs, constructions, régiments, scénarios, surcharges de marée, règles de santé, textes ;
+//! chaque liste ne renvoie qu'à celles d'avant (sauf la réaffectation d'un type d'unité, qui
+//! peut viser n'importe quel type). Décodage strict :
 //! identifiants valides et triés, indices dans les bornes, réels finis ; une
 //! seule écriture possible, fuzzée.
 
@@ -18,7 +20,7 @@ use crate::codec::{Invalid, Reader, Result, Writer};
 use crate::geo::{Pos, TileId, ZONES};
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 18;
+pub const FORMAT: u8 = 19;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Identifiant d'objet ou de mod : minuscules ASCII, chiffres, tirets, commence par une lettre.
@@ -270,6 +272,11 @@ pub struct TypeUnite {
     /// Seuil de l'alerte « munitions basses » (D-04) : part de la dotation, dans [0, 1],
     /// comparée arme par arme.
     pub seuil_alerte: f32,
+    /// Équipe sanitaire (A-16) : elle manipule les corps sans risque de tomber malade.
+    pub sanitaire: bool,
+    /// Poste à l'arrière d'un amputé de ce type, pertinent pour son métier (A-18) : un autre
+    /// type d'unité, non combattant ; sans poste, l'amputé devient blessé de guerre.
+    pub reaffectation: Option<IdUnite>,
 }
 
 /// Armes d'une unité au plus.
@@ -474,6 +481,17 @@ pub struct TypeConstruction {
     pub franchissable: bool,
     /// Emplacement d'avion : où stationne un avion, rattaché à une piste (bases aériennes).
     pub emplacement: Option<Emplacement>,
+    /// Hôpital de campagne : on y opère les blessés graves (A-18).
+    pub hopital: Option<Hopital>,
+}
+
+/// Ce qu'un hôpital de campagne a de plus qu'une autre construction (A-18).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Hopital {
+    /// Blessés opérés à la fois, au plus.
+    pub lits: u16,
+    /// Rayon où il prend les blessés (m).
+    pub rayon: f32,
 }
 
 /// Ce qu'un emplacement d'avion a de plus qu'une autre construction.
@@ -526,6 +544,8 @@ pub struct GroupeInitial {
     pub membres: Vec<IdUnite>,
     /// Rayon dégagé de zombies au départ (m), autour de la position.
     pub rayon_degage: f32,
+    /// Régiment, dont les traits s'appliquent à ses membres (SYSTEMES, traits de régiment).
+    pub regiment: Option<IdRegiment>,
 }
 
 /// Aéronef placé au départ, posé.
@@ -608,6 +628,224 @@ pub struct StocksLieux {
     pub stocks: Vec<(IdRessource, f32)>,
 }
 
+/// Indice d'un régiment dans le catalogue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct IdRegiment(pub u16);
+
+/// Régiment et ses traits (SYSTEMES, traits de régiment) : ils modifient le comportement
+/// de ses soldats. Premier exemple : la Légion étrangère, qui résiste à la débandade.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Regiment {
+    /// Identifiant.
+    pub id: String,
+    /// Facteur des pertes de moral de ses soldats, dans [0, 1] (1 : sans trait).
+    pub moral: f32,
+    /// Facteur du seuil de débandade, dans [0, 1] (0 : il ne se débande jamais).
+    pub debandade: f32,
+}
+
+/// Déclare [`ReglesSante`] : ressources, puis réels positifs, dans l'ordre de l'encodage.
+macro_rules! regles_sante {
+    (
+        ressources { $( #[doc = $rdoc:literal] $r:ident, )* }
+        reels { $( #[doc = $doc:literal] $champ:ident, )* }
+    ) => {
+        /// Règles de santé, de moral et d'usure des personnes (A-16 à A-18, SYSTEMES, soldats ;
+        /// corps et maladies) : un seul objet `sante` dans le catalogue. Jauges dans [0, 1] ;
+        /// taux par heure de jeu, durées en secondes, distances en mètres, quantités dans
+        /// l'unité de compte de la ressource.
+        #[derive(Debug, Clone, Copy, PartialEq)]
+        pub struct ReglesSante {
+            $( #[doc = $rdoc] pub $r: IdRessource, )*
+            $( #[doc = $doc] pub $champ: f32, )*
+        }
+
+        impl ReglesSante {
+            /// Règles où toutes les ressources sont `r` et tous les réels `v` : pour les tests.
+            pub fn uniformes(r: IdRessource, v: f32) -> ReglesSante {
+                ReglesSante { $( $r: r, )* $( $champ: v, )* }
+            }
+
+            fn ecrire(&self, w: &mut Writer) {
+                $( w.u16(self.$r.0); )*
+                $( w.f32(self.$champ); )*
+            }
+
+            fn lire(r: &mut Reader<'_>, c: &Contenu) -> Result<ReglesSante> {
+                let x = ReglesSante {
+                    $( $r: ressource(r, c)?, )*
+                    $( $champ: fini(r)?, )*
+                };
+                if [$( x.$champ, )*].iter().any(|v| *v < 0.0) {
+                    return Err(Invalid);
+                }
+                Ok(x)
+            }
+        }
+    };
+}
+
+regles_sante! {
+    ressources {
+        /// Ration consommée quand la faim passe le seuil (une à la fois).
+        ration,
+        /// Eau bue quand la soif passe le seuil.
+        eau,
+        /// Médicaments : malades, chirurgie.
+        medicaments,
+        /// Matériel médical : chirurgie, blessures légères.
+        materiel,
+        /// Vêtements chauds : protègent du froid (un par personne).
+        vetements,
+        /// Couvertures : protègent du froid (une par personne).
+        couvertures,
+        /// Corps : ce que ramasse la décontamination.
+        corps,
+    }
+    reels {
+        /// Faim gagnée par heure.
+        faim_par_heure,
+        /// Soif gagnée par heure.
+        soif_par_heure,
+        /// Au-delà, la personne demande une ration ou de l'eau ; une prise remet la jauge à zéro.
+        seuil_vivres,
+        /// Eau bue par prise (L).
+        eau_par_prise,
+        /// Fatigue gagnée par heure de marche.
+        fatigue_marche_par_heure,
+        /// Fatigue gagnée par heure de course (au-delà de la vitesse de marche).
+        fatigue_course_par_heure,
+        /// Fatigue gagnée par heure de travail (chantier, corps).
+        fatigue_travail_par_heure,
+        /// Fatigue gagnée par heure de combat.
+        fatigue_combat_par_heure,
+        /// Fatigue perdue par heure de repos (à l'arrêt, hors combat).
+        repos_par_heure,
+        /// Moral regagné par heure hors combat, besoins satisfaits.
+        moral_repos_par_heure,
+        /// Moral regagné en plus par heure, chef de groupe vivant à portée.
+        moral_chef_par_heure,
+        /// Moral perdu par heure de combat.
+        moral_combat_par_heure,
+        /// Moral perdu par heure quand la faim, la soif ou la fatigue passe `seuil_besoins`.
+        moral_besoins_par_heure,
+        /// Seuil des besoins pressants (faim, soif, fatigue).
+        seuil_besoins,
+        /// Moral perdu à la mort d'un ami à portée (`rayon_pertes`).
+        moral_perte_ami,
+        /// Moral perdu par le groupe à la mort de son chef.
+        moral_perte_chef,
+        /// Moral perdu par heure de manipulation des corps (personne ne s'y habitue).
+        moral_corps_par_heure,
+        /// Portée où la mort d'un ami se ressent (m).
+        rayon_pertes,
+        /// Sous ce moral, la personne se débande.
+        seuil_debandade,
+        /// Moral à retrouver pour cesser la débandade.
+        sortie_debandade,
+        /// Distance de fuite d'une débandade, à l'opposé de la menace (m).
+        distance_fuite,
+        /// Portée du chef de groupe : moral et précision (m).
+        rayon_chef,
+        /// Précision en plus, chef de groupe vivant à portée (fraction).
+        precision_chef,
+        /// Usure gagnée par heure de combat.
+        usure_combat_par_heure,
+        /// Usure gagnée à la mort d'un ami à portée.
+        usure_perte_ami,
+        /// Usure gagnée par le groupe à la mort de son chef.
+        usure_perte_chef,
+        /// Usure gagnée par heure de manipulation des corps.
+        usure_corps_par_heure,
+        /// Usure perdue par heure de repos en tile sûre.
+        usure_repos_par_heure,
+        /// Usure de l'alerte « relève ».
+        seuil_releve,
+        /// Au-delà, la personne devient blessé psychique.
+        seuil_psychique,
+        /// Le blessé psychique revient avec cette usure de moins que le seuil.
+        marge_retour,
+        /// Inaptitude d'un blessé psychique, en tile sûre (s).
+        duree_psychique,
+        /// Chance d'accident par heure de travail sur un chantier.
+        accident_chantier_par_heure,
+        /// Chance d'accident par heure à bord d'un véhicule terrestre en marche.
+        accident_vehicule_par_heure,
+        /// Le risque d'accident est multiplié par (1 + ce facteur × fatigue).
+        facteur_fatigue,
+        /// Chance d'une blessure par un éclat d'obus ami, au point d'impact (décroît jusqu'au rayon).
+        eclats,
+        /// Part des blessures qui sont graves.
+        part_grave,
+        /// Délai où un blessé grave doit être opéré, sinon il meurt (s).
+        delai_chirurgie,
+        /// Durée d'une opération (s).
+        duree_chirurgie,
+        /// Inaptitude d'un blessé grave opéré (s).
+        duree_convalescence,
+        /// Part des blessés graves opérés qui sont amputés.
+        part_amputation,
+        /// Guérison d'une blessure légère soignée (s).
+        duree_legere,
+        /// Médicaments d'une opération.
+        medicaments_chirurgie,
+        /// Matériel médical d'une opération.
+        materiel_chirurgie,
+        /// Matériel médical d'une blessure légère.
+        materiel_legere,
+        /// Facteur de vitesse d'un blessé grave (porté par ses camarades).
+        vitesse_grave,
+        /// Facteur de précision et de vitesse d'un blessé léger ou d'un malade.
+        malus,
+        /// Lits d'un hôpital fixe (lieu « hopitaux »).
+        lits_hopital,
+        /// Rayon où un hôpital fixe prend les blessés (m).
+        rayon_hopital,
+        /// Un hôpital fixe opère s'il n'a aucun zombie à moins de cette distance (m).
+        rayon_tenu,
+        /// Expérience gagnée par zombie abattu.
+        xp_abattu,
+        /// Expérience gagnée par heure de combat.
+        xp_combat_par_heure,
+        /// Expérience gagnée par heure de travail (ouvriers, sapeurs).
+        xp_travail_par_heure,
+        /// Précision en plus à expérience 1 (fraction).
+        precision_xp,
+        /// Usure gagnée en moins à expérience 1 (fraction).
+        resistance_xp,
+        /// Rendement en plus au travail à expérience 1 (fraction).
+        rendement_xp,
+        /// Risque sanitaire partout, sans source.
+        risque_fond,
+        /// Risque sanitaire par corps dans la case de 100 m.
+        risque_corps,
+        /// Part du risque d'une case qui déborde sur chacune de ses voisines.
+        flou,
+        /// Chance de tomber malade par heure, à risque 1, sans froid, ni faim ni fatigue.
+        maladie_par_heure,
+        /// Température ressentie (°C) sous laquelle on a froid.
+        temperature_froid,
+        /// Écart de température (°C) qui double la chance de tomber malade.
+        echelle_froid,
+        /// Part du froid qu'enlèvent les vêtements chauds.
+        protection_vetements,
+        /// Part du froid qu'enlèvent les couvertures.
+        protection_couvertures,
+        /// Part du froid qu'enlève un abri (à bord).
+        protection_abri,
+        /// Médicaments pour soigner un malade.
+        medicaments_maladie,
+        /// Guérison d'un malade soigné (s).
+        duree_guerison,
+        /// Chance de mourir par heure d'un malade sans médicaments.
+        mortalite_par_heure,
+        /// Risque sanitaire en plus en manipulant les corps (hors équipes sanitaires).
+        risque_decontamination,
+        /// Corps ramassés par minute et par personne qui décontamine.
+        debit_decontamination,
+    }
+}
+
 /// Fichier de textes Fluent d'un mod, tel quel (le client le donne à un
 /// `FluentBundle`, dans l'ordre des mods).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -647,6 +885,10 @@ pub struct Contenu {
     pub constructions: Vec<TypeConstruction>,
     /// Surcharges de marée, triées par identifiant ; une tile n'est surchargée qu'une fois.
     pub surcharges_marees: Vec<SurchargeMaree>,
+    /// Régiments, triés par identifiant ; l'indice est un [`IdRegiment`].
+    pub regiments: Vec<Regiment>,
+    /// Règles de santé (le serveur exige qu'un mod les donne).
+    pub sante: Option<ReglesSante>,
     /// Textes, dans l'ordre des mods.
     pub textes: Vec<Textes>,
 }
@@ -805,6 +1047,22 @@ impl Catalogue {
     pub fn unite(&self, id: IdUnite) -> Option<&TypeUnite> {
         self.contenu.unites.get(id.0 as usize)
     }
+    /// Régiments.
+    pub fn regiments(&self) -> &[Regiment] {
+        &self.contenu.regiments
+    }
+    /// Régiment par identifiant.
+    pub fn id_regiment(&self, id: &str) -> Option<IdRegiment> {
+        self.contenu.regiments.binary_search_by(|x| x.id.as_str().cmp(id)).ok().map(|i| IdRegiment(i as u16))
+    }
+    /// Régiment ; l'indice vient du catalogue lui-même.
+    pub fn regiment(&self, id: IdRegiment) -> Option<&Regiment> {
+        self.contenu.regiments.get(id.0 as usize)
+    }
+    /// Règles de santé, si un mod les donne.
+    pub fn sante(&self) -> Option<&ReglesSante> {
+        self.contenu.sante.as_ref()
+    }
     /// Surcharges de marée (A-11).
     pub fn surcharges_marees(&self) -> &[SurchargeMaree] {
         &self.contenu.surcharges_marees
@@ -934,6 +1192,13 @@ fn encode(c: &Contenu) -> Vec<u8> {
                 ecrire_fret(&mut w, &v.fret);
             }
         }
+        match u.reaffectation {
+            None => w.u8(u8::from(u.sanitaire)),
+            Some(x) => {
+                w.u8(u8::from(u.sanitaire) | 2);
+                w.u16(x.0);
+            }
+        }
     }
     w.varint(c.aeronefs.len() as u64);
     for a in &c.aeronefs {
@@ -985,11 +1250,23 @@ fn encode(c: &Contenu) -> Vec<u8> {
         }
         w.u16(x.batisseurs_min);
         w.f32(x.duree);
-        w.u8(u8::from(x.franchissable) | if x.emplacement.is_some() { 2 } else { 0 });
+        w.u8(u8::from(x.franchissable)
+            | if x.emplacement.is_some() { 2 } else { 0 }
+            | if x.hopital.is_some() { 4 } else { 0 });
         if let Some(e) = x.emplacement {
             w.f32(e.portee);
             w.u8(e.gabarit as u8);
         }
+        if let Some(h) = x.hopital {
+            w.u16(h.lits);
+            w.f32(h.rayon);
+        }
+    }
+    w.varint(c.regiments.len() as u64);
+    for x in &c.regiments {
+        w.string(&x.id);
+        w.f32(x.moral);
+        w.f32(x.debandade);
     }
     w.varint(c.scenarios.len() as u64);
     for s in &c.scenarios {
@@ -1015,6 +1292,13 @@ fn encode(c: &Contenu) -> Vec<u8> {
             w.varint(g.membres.len() as u64);
             for m in &g.membres {
                 w.u16(m.0);
+            }
+            match g.regiment {
+                None => w.u8(0),
+                Some(x) => {
+                    w.u8(1);
+                    w.u16(x.0);
+                }
             }
         }
         w.varint(s.aeronefs.len() as u64);
@@ -1059,6 +1343,13 @@ fn encode(c: &Contenu) -> Vec<u8> {
         w.varint(s.tiles.len() as u64);
         for t in &s.tiles {
             w.tile(*t);
+        }
+    }
+    match &c.sante {
+        None => w.u8(0),
+        Some(x) => {
+            w.u8(1);
+            x.ecrire(&mut w);
         }
     }
     w.varint(c.textes.len() as u64);
@@ -1400,7 +1691,31 @@ fn decode(b: &[u8]) -> Result<Contenu> {
         if armes.iter().any(|d| c.armes[d.arme.0 as usize].tourelle) && !tourelle {
             return Err(Invalid);
         }
-        c.unites.push(TypeUnite { id, itineraire, vitesse_marche, vitesse_course, armes, vehicule, seuil_alerte });
+        let drapeaux = r.u8()?;
+        if drapeaux & !3 != 0 {
+            return Err(Invalid);
+        }
+        // Vérifiée une fois tous les types lus : elle peut viser un type d'après.
+        let reaffectation = if drapeaux & 2 != 0 { Some(IdUnite(r.u16()?)) } else { None };
+        c.unites.push(TypeUnite {
+            id,
+            itineraire,
+            vitesse_marche,
+            vitesse_course,
+            armes,
+            vehicule,
+            seuil_alerte,
+            sanitaire: drapeaux & 1 != 0,
+            reaffectation,
+        });
+    }
+    // Un poste à l'arrière est un fantassin, autre que soi.
+    for (k, u) in c.unites.iter().enumerate() {
+        if let Some(x) = u.reaffectation
+            && (x.0 as usize == k || c.unites.get(x.0 as usize).is_none_or(|t| t.vehicule.is_some()))
+        {
+            return Err(Invalid);
+        }
     }
     let n = r.count()?;
     if n > u16::MAX as usize {
@@ -1506,7 +1821,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
         let batisseurs_min = r.u16()?;
         let duree = fini(&mut r)?;
         let drapeaux = r.u8()?;
-        if drapeaux & !3 != 0 {
+        if drapeaux & !7 != 0 {
             return Err(Invalid);
         }
         let emplacement = if drapeaux & 2 != 0 {
@@ -1515,6 +1830,15 @@ fn decode(b: &[u8]) -> Result<Contenu> {
                 return Err(Invalid);
             }
             Some(Emplacement { portee, gabarit: Gabarit::lire(&mut r)? })
+        } else {
+            None
+        };
+        let hopital = if drapeaux & 4 != 0 {
+            let (lits, rayon) = (r.u16()?, fini(&mut r)?);
+            if lits == 0 || rayon <= 0.0 {
+                return Err(Invalid);
+            }
+            Some(Hopital { lits, rayon })
         } else {
             None
         };
@@ -1539,7 +1863,20 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             duree,
             franchissable: drapeaux & 1 != 0,
             emplacement,
+            hopital,
         });
+    }
+    let n = r.count()?;
+    if n > u16::MAX as usize {
+        return Err(Invalid);
+    }
+    for _ in 0..n {
+        let id = identifiant(&mut r, c.regiments.last().map(|x| x.id.as_str()))?;
+        let (moral, debandade) = (fini(&mut r)?, fini(&mut r)?);
+        if !(0.0..=1.0).contains(&moral) || !(0.0..=1.0).contains(&debandade) {
+            return Err(Invalid);
+        }
+        c.regiments.push(Regiment { id, moral, debandade });
     }
     for _ in 0..r.count()? {
         let id = identifiant(&mut r, c.scenarios.last().map(|s| s.id.as_str()))?;
@@ -1593,7 +1930,18 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             if membres.is_empty() {
                 return Err(Invalid);
             }
-            groupes.push(GroupeInitial { position, cap, membres, rayon_degage });
+            let regiment = match r.u8()? {
+                0 => None,
+                1 => {
+                    let x = IdRegiment(r.u16()?);
+                    if x.0 as usize >= c.regiments.len() {
+                        return Err(Invalid);
+                    }
+                    Some(x)
+                }
+                _ => return Err(Invalid),
+            };
+            groupes.push(GroupeInitial { position, cap, membres, rayon_degage, regiment });
         }
         let mut aeronefs = Vec::new();
         for _ in 0..r.count()? {
@@ -1688,6 +2036,11 @@ fn decode(b: &[u8]) -> Result<Contenu> {
         }
         c.surcharges_marees.push(SurchargeMaree { id, source, tiles });
     }
+    c.sante = match r.u8()? {
+        0 => None,
+        1 => Some(ReglesSante::lire(&mut r, &c)?),
+        _ => return Err(Invalid),
+    };
     for _ in 0..r.count()? {
         let module = r.string()?;
         if !c.mods.iter().any(|(m, _)| *m == module) {
