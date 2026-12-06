@@ -2,10 +2,10 @@
 
 use beta1_common::catalogue::{
     AeronefInitial, Catalogue, Categorie, ClasseItineraire, ConstructionInitiale, Contenu, DepotInitial, Dotation,
-    Emplacement, Fret, Gabarit, GroupeInitial, IdAeronef, IdArme, IdBombe, IdCombustible, IdConstruction, IdItineraire,
-    IdRessource, IdUnite, IdZombie, Motorisation, MunitionArme, Scenario, StocksLieux, SurchargeMaree, Textes,
-    TypeAeronef, TypeArme, TypeBombe, TypeCombustible, TypeConstruction, TypeRessource, TypeUnite, TypeZombie,
-    UniteCompte, VoilureFixe,
+    Emplacement, Fret, Gabarit, GroupeInitial, Hopital, IdAeronef, IdArme, IdBombe, IdCombustible, IdConstruction,
+    IdItineraire, IdRegiment, IdRessource, IdUnite, IdZombie, Motorisation, MunitionArme, Regiment, ReglesSante,
+    Scenario, StocksLieux, SurchargeMaree, Textes, TypeAeronef, TypeArme, TypeBombe, TypeCombustible, TypeConstruction,
+    TypeRessource, TypeUnite, TypeZombie, UniteCompte, VoilureFixe,
 };
 use beta1_common::geo::{Pos, TileId};
 
@@ -60,6 +60,7 @@ fn contenu() -> Contenu {
                 cap: 48,
                 membres: vec![IdUnite(0), IdUnite(1), IdUnite(1)],
                 rayon_degage: 50.0,
+                regiment: Some(IdRegiment(0)),
             }],
             aeronefs: vec![AeronefInitial {
                 genre: IdAeronef(0),
@@ -153,6 +154,8 @@ fn contenu() -> Contenu {
                 seuil_alerte: 0.25,
                 armes: vec![Dotation { arme: IdArme(0), coups: [300, 0, 0, 0] }],
                 vehicule: None,
+                sanitaire: false,
+                reaffectation: Some(IdUnite(1)),
             },
             TypeUnite {
                 id: "fusilier".into(),
@@ -162,6 +165,8 @@ fn contenu() -> Contenu {
                 seuil_alerte: 0.25,
                 armes: vec![],
                 vehicule: None,
+                sanitaire: true,
+                reaffectation: None,
             },
             TypeUnite {
                 id: "vbci".into(),
@@ -187,6 +192,8 @@ fn contenu() -> Contenu {
                     seuil_alerte: 0.25,
                     fret: Some(Fret { masse: 2000.0, volume: 6000.0, citerne: 0.0, debit: 50.0 }),
                 }),
+                sanitaire: false,
+                reaffectation: None,
             },
         ],
         bombes: vec![TypeBombe {
@@ -270,6 +277,7 @@ fn contenu() -> Contenu {
                 duree: 600.0,
                 franchissable: false,
                 emplacement: None,
+                hopital: None,
             },
             TypeConstruction {
                 id: "emplacement-avion".into(),
@@ -284,6 +292,7 @@ fn contenu() -> Contenu {
                 duree: 1800.0,
                 franchissable: true,
                 emplacement: Some(Emplacement { portee: 300.0, gabarit: Gabarit::GrosPorteur }),
+                hopital: Some(Hopital { lits: 4, rayon: 40.0 }),
             },
             TypeConstruction {
                 id: "hesco".into(),
@@ -298,6 +307,7 @@ fn contenu() -> Contenu {
                 duree: 900.0,
                 franchissable: false,
                 emplacement: None,
+                hopital: None,
             },
         ],
         surcharges_marees: vec![SurchargeMaree {
@@ -305,6 +315,8 @@ fn contenu() -> Contenu {
             source: TileId { ix: 124, iy: 6830 },
             tiles: vec![TileId { ix: 143, iy: 6830 }, TileId { ix: 143, iy: 6831 }, TileId { ix: 144, iy: 6830 }],
         }],
+        regiments: vec![Regiment { id: "legion-2e-rei".into(), moral: 0.5, debandade: 0.25 }],
+        sante: Some(ReglesSante { eau: IdRessource(2), ..ReglesSante::uniformes(IdRessource(5), 0.5) }),
         textes: vec![Textes { module: "base".into(), chemin: "locales/fr/base.ftl".into(), source: "a = b\n".into() }],
     }
 }
@@ -370,7 +382,19 @@ fn hash_change_avec_le_contenu() {
 
 #[test]
 fn refus() {
-    let cas: [fn(&mut Contenu); 88] = [
+    let cas: [fn(&mut Contenu); 99] = [
+        // Santé : poste vers soi ou vers un véhicule, régiments, hôpital, règles.
+        |c| c.unites[0].reaffectation = Some(IdUnite(0)),
+        |c| c.unites[0].reaffectation = Some(IdUnite(2)),
+        |c| c.unites[0].reaffectation = Some(IdUnite(9)),
+        |c| c.regiments[0].moral = 1.5,
+        |c| c.regiments[0].debandade = -0.1,
+        |c| c.regiments.push(Regiment { id: "a".into(), moral: 1.0, debandade: 1.0 }),
+        |c| c.scenarios[0].groupes[0].regiment = Some(IdRegiment(1)),
+        |c| c.constructions[1].hopital = Some(Hopital { lits: 0, rayon: 10.0 }),
+        |c| c.constructions[1].hopital = Some(Hopital { lits: 2, rayon: 0.0 }),
+        |c| c.sante.as_mut().unwrap().flou = -1.0,
+        |c| c.sante.as_mut().unwrap().corps = IdRessource(6),
         |c| c.constructions.swap(0, 1),
         |c| c.constructions[0].longueur = 0.0,
         |c| c.constructions[0].hauteur = f32::NAN,
