@@ -15,6 +15,7 @@ fn zombie(id: &str) -> TypeZombie {
         vitesse_errance: 0.5,
         vitesse_course: 3.0,
         ecart_vitesse: 0.18,
+        ecart_direction: 0.35,
         facteur_eau: 0.4,
         periode_cap: 80,
         cos_demi_cone: 0.5,

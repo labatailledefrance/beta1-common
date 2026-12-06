@@ -20,7 +20,7 @@ use crate::codec::{Invalid, Reader, Result, Writer};
 use crate::geo::{Pos, TileId, ZONES};
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 19;
+pub const FORMAT: u8 = 20;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Identifiant d'objet ou de mod : minuscules ASCII, chiffres, tirets, commence par une lettre.
@@ -77,6 +77,8 @@ pub struct TypeZombie {
     pub vitesse_course: f32,
     /// Fraction.
     pub ecart_vitesse: f32,
+    /// Poids de l'écart individuel mêlé à la pente du champ de distance (0 : la pente seule).
+    pub ecart_direction: f32,
     /// Facteur.
     pub facteur_eau: f32,
     /// Ticks.
@@ -1092,7 +1094,7 @@ fn encode(c: &Contenu) -> Vec<u8> {
     w.varint(c.zombies.len() as u64);
     for z in &c.zombies {
         w.string(&z.id);
-        for v in [z.vitesse_errance, z.vitesse_course, z.ecart_vitesse, z.facteur_eau] {
+        for v in [z.vitesse_errance, z.vitesse_course, z.ecart_vitesse, z.ecart_direction, z.facteur_eau] {
             w.f32(v);
         }
         w.u32(z.periode_cap);
@@ -1453,6 +1455,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             vitesse_errance: fini(&mut r)?,
             vitesse_course: fini(&mut r)?,
             ecart_vitesse: fini(&mut r)?,
+            ecart_direction: fini(&mut r)?,
             facteur_eau: fini(&mut r)?,
             periode_cap: r.u32()?,
             cos_demi_cone: fini(&mut r)?,
