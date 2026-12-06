@@ -974,6 +974,7 @@ fn cargaisons_et_alertes() {
             a(42, GenreAlerte::Releve),
             a(42, GenreAlerte::Malade),
             a(42, GenreAlerte::Vivres),
+            a(42, GenreAlerte::Attaquee),
         ],
     };
     let b = m.encode();
