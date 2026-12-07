@@ -21,9 +21,11 @@
 //! - [`meteo`] : prévisions météo réelles d'ARPEGE (`meteo.bin`), chaîne → serveur (A-11) ;
 //! - [`paquets`] : liste des paquets de tiles de chaque département (chaîne → client) ;
 //! - [`piste`] : pistes en dur des tiles et rattachement des emplacements d'avion (serveur et client).
+//! - [`batiment`] : porte et capacité des bâtiments contenants (serveur et client, B-02).
 
 pub mod affichage;
 pub mod astres;
+pub mod batiment;
 pub mod carte;
 pub mod catalogue;
 pub mod codec;

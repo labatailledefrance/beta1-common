@@ -20,7 +20,7 @@ use crate::codec::{Invalid, Reader, Result, Writer};
 use crate::geo::{Pos, TileId, ZONES};
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 20;
+pub const FORMAT: u8 = 21;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Identifiant d'objet ou de mod : minuscules ASCII, chiffres, tirets, commence par une lettre.
@@ -109,6 +109,9 @@ pub struct TypeZombie {
     pub delai_zombification: u32,
     /// Ticks : un zombie en feu avance encore ce temps, puis le feu détruit sa tête (ZOMBIES.md).
     pub duree_brulure: u32,
+    /// Chance, par seconde, qu'un zombie entré dans un bâtiment occupé y expose un humain
+    /// (combat intérieur auto-résolu, B-02).
+    pub morsure_interieur: f32,
 }
 
 /// Indice d'une classe d'itinéraire dans le catalogue.
@@ -1111,6 +1114,7 @@ fn encode(c: &Contenu) -> Vec<u8> {
         w.f32(z.rayon_contact);
         w.u32(z.delai_zombification);
         w.u32(z.duree_brulure);
+        w.f32(z.morsure_interieur);
     }
     w.varint(c.itineraires.len() as u64);
     for i in &c.itineraires {
@@ -1471,6 +1475,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             rayon_contact: fini(&mut r)?,
             delai_zombification: r.u32()?,
             duree_brulure: r.u32()?,
+            morsure_interieur: fini(&mut r)?,
         });
     }
     let n = r.count()?;
