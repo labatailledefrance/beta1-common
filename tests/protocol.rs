@@ -3,8 +3,8 @@
 use beta1_common::codec::{Reader, Writer};
 use beta1_common::geo::{Pos, TileId};
 use beta1_common::protocol::{
-    ClientMessage, Correction, Depart, Destination, Estime, FINGERPRINT, MeteoLocale, Pose, RAYON_MAX, RejectReason,
-    ServerMessage, cap_octet, handshake, vitesse_etat,
+    BatimentVue, ClientMessage, Correction, Depart, Destination, Estime, FINGERPRINT, MeteoLocale, Pose, RAYON_MAX,
+    RejectReason, ServerMessage, cap_octet, handshake, vitesse_etat,
 };
 
 /// Brest, position exacte au 1/64 m.
@@ -438,6 +438,7 @@ fn ordres() {
         ClientMessage::Ordre { unites: vec![1, 2], consigne: Consigne::Embarquer { vehicule: 9 } },
         ClientMessage::Ordre { unites: vec![1], consigne: Consigne::Embarquer { vehicule: u32::MAX } },
         ClientMessage::Ordre { unites: vec![9], consigne: Consigne::Debarquer },
+        ClientMessage::Ordre { unites: vec![9], consigne: Consigne::Entrer { tile: BREST.tile, batiment: 42 } },
         ClientMessage::Ordre { unites: vec![8, 9], consigne: Consigne::Patrouiller(huit()) },
         ClientMessage::Ordre { unites: vec![8], consigne: Consigne::Patrouiller(cercle()) },
         ClientMessage::Ordre {
@@ -600,6 +601,10 @@ fn unites_et_tirs() {
             ExplosionVue { pos: BREST.offset([50.0, 0.0]), rayon: 60, incendiaire: true },
         ],
         munitions: vec![],
+        batiments: vec![
+            BatimentVue { tile: BREST.tile, batiment: 7, occupants: vec![3, 13], zombies: 4 },
+            BatimentVue { tile: BREST.tile, batiment: 1_000_000_000_007, occupants: vec![], zombies: 0 },
+        ],
     };
     assert_eq!(ServerMessage::decode(&m.encode()), Ok(m.clone()));
     let b = m.encode();
@@ -614,6 +619,7 @@ fn unites_et_tirs() {
         tirs: vec![],
         explosions: vec![],
         munitions: vec![],
+        batiments: vec![],
     }
     .encode();
     let k = 1 + 8 + 1 + 1 + 2 + 12 + 1;
@@ -628,6 +634,7 @@ fn unites_et_tirs() {
             tirs: vec![],
             explosions: vec![],
             munitions: vec![],
+            batiments: vec![],
         }
         .encode();
         y[k + 1] = n;
@@ -640,6 +647,7 @@ fn unites_et_tirs() {
         tirs: vec![],
         explosions: vec![],
         munitions: vec![],
+        batiments: vec![],
     };
     assert!(ServerMessage::decode(&trop.encode()).is_err());
 }
@@ -683,6 +691,7 @@ fn aeronefs_vus() {
         tirs: vec![],
         explosions: vec![],
         munitions: vec![],
+        batiments: vec![],
     };
     let b = m.encode();
     assert_eq!(ServerMessage::decode(&b), Ok(m));
@@ -697,6 +706,7 @@ fn aeronefs_vus() {
         tirs: vec![],
         explosions: vec![],
         munitions: vec![],
+        batiments: vec![],
     }
     .encode();
     let k = 1 + 8 + 1 + 1 + 1 + 2 + 12 + 2 + 1;
@@ -712,6 +722,7 @@ fn aeronefs_vus() {
         tirs: vec![],
         explosions: vec![],
         munitions: vec![],
+        batiments: vec![],
     };
     assert!(ServerMessage::decode(&trop.encode()).is_err());
 }
@@ -1016,6 +1027,7 @@ fn munitions_en_vol() {
         tirs: vec![],
         explosions: vec![],
         munitions: vec![m(20), m(21), MunitionVue { tireur: u32::MAX, reste: 0, hauteur: 0, ..m(4000) }],
+        batiments: vec![],
     };
     let b = x.encode();
     assert_eq!(ServerMessage::decode(&b), Ok(x));
@@ -1030,6 +1042,7 @@ fn munitions_en_vol() {
         tirs: vec![],
         explosions: vec![],
         munitions: (0..MAX_MUNITIONS_VUES as u32 + 1).map(m).collect(),
+        batiments: vec![],
     };
     assert!(ServerMessage::decode(&trop.encode()).is_err());
 }

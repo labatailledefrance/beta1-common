@@ -115,6 +115,10 @@ pub const MAX_AERONEFS_VUS: usize = 256;
 pub const MAX_EXPLOSIONS_VUES: usize = 64;
 /// Munitions en vol au plus dans un [`ServerMessage::Unites`].
 pub const MAX_MUNITIONS_VUES: usize = 64;
+/// Bâtiments occupés au plus dans un [`ServerMessage::Unites`].
+pub const MAX_BATIMENTS_VUS: usize = 4096;
+/// Occupants au plus d'un [`BatimentVue`].
+pub const MAX_OCCUPANTS_VUS: usize = 1024;
 
 /// Cases de 2 m d'une tile (500 × 500), indice `j * 500 + i`, j = 0 au sud.
 pub const CASES_TILE: u32 = 250_000;
@@ -224,6 +228,20 @@ pub struct MunitionVue {
     pub but: Pos,
     /// Ticks avant l'impact.
     pub reste: u16,
+}
+
+/// Un bâtiment occupé vu par le client (B-02) : ses humains, par leur numéro, et le
+/// nombre de zombies entrés. Ses occupants sont à sa porte, dans la liste des unités.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BatimentVue {
+    /// Tile qui possède le bâtiment.
+    pub tile: TileId,
+    /// Identifiant du bâtiment (BD TOPO, celui de la tile).
+    pub batiment: u64,
+    /// Numéros des unités entrées, croissants.
+    pub occupants: Vec<u32>,
+    /// Zombies entrés.
+    pub zombies: u32,
 }
 
 /// Une explosion vue par le client (bombe) : où, sa taille, et si elle allume un feu.
@@ -788,6 +806,15 @@ pub enum Consigne {
     },
     /// Un aéronef posé, ou un véhicule, fait descendre tous ses passagers autour de lui.
     Debarquer,
+    /// Entrer dans un bâtiment par sa porte, et y rester (B-02) : les unités à pied seulement,
+    /// jusqu'à sa capacité ; les autres attendent devant. Un autre ordre que `Tenir` les en fait
+    /// sortir.
+    Entrer {
+        /// Tile qui possède le bâtiment.
+        tile: TileId,
+        /// Identifiant du bâtiment (BD TOPO, celui de la tile).
+        batiment: u64,
+    },
     /// Un aéronef patrouille ce circuit à sa hauteur de croisière, jusqu'à sa réserve de
     /// carburant ; plusieurs aéronefs s'y espacent. Les unités au sol l'ignorent.
     Patrouiller(Patrouille),
@@ -1222,6 +1249,9 @@ pub enum ServerMessage {
         explosions: Vec<ExplosionVue>,
         /// Munitions en vol, numéros strictement croissants.
         munitions: Vec<MunitionVue>,
+        /// Bâtiments occupés à moins de [`RAYON_UNITES`] de la vue, (tile, identifiant)
+        /// strictement croissants.
+        batiments: Vec<BatimentVue>,
     },
     /// Population des tiles : le niveau ([`niveau`]) de celles qui ne sont plus
     /// à ce que le client croit (départ, ou dernier compte reçu).
@@ -1323,6 +1353,7 @@ const CONSIGNE_CHARGER: u8 = 8;
 const CONSIGNE_NAVETTE: u8 = 9;
 const CONSIGNE_RAVITAILLER: u8 = 10;
 const CONSIGNE_DECONTAMINER: u8 = 11;
+const CONSIGNE_ENTRER: u8 = 12;
 const VERS_DEPOT: u8 = 0;
 const VERS_POINT: u8 = 1;
 const VERS_UNITE: u8 = 2;
@@ -1391,6 +1422,11 @@ impl ClientMessage {
                         w.varint(u64::from(*vehicule));
                     }
                     Consigne::Debarquer => w.u8(CONSIGNE_DEBARQUER),
+                    Consigne::Entrer { tile, batiment } => {
+                        w.u8(CONSIGNE_ENTRER);
+                        w.tile(*tile);
+                        w.varint(*batiment);
+                    }
                     Consigne::Patrouiller(p) => {
                         w.u8(CONSIGNE_PATROUILLER);
                         ecrire_patrouille(&mut w, p);
@@ -1485,6 +1521,7 @@ impl ClientMessage {
                         Consigne::Embarquer { vehicule: u32::try_from(r.varint()?).map_err(|_| Invalid)? }
                     }
                     CONSIGNE_DEBARQUER => Consigne::Debarquer,
+                    CONSIGNE_ENTRER => Consigne::Entrer { tile: r.tile()?, batiment: r.varint()? },
                     CONSIGNE_PATROUILLER => Consigne::Patrouiller(lire_patrouille(&mut r)?),
                     CONSIGNE_FRAPPER => Consigne::Frapper { de: r.pos()?, a: r.pos()? },
                     CONSIGNE_CONSTRUIRE => {
@@ -1610,7 +1647,7 @@ impl ServerMessage {
                     }
                 }
             }
-            ServerMessage::Unites { tick, unites, aeronefs, tirs, explosions, munitions } => {
+            ServerMessage::Unites { tick, unites, aeronefs, tirs, explosions, munitions, batiments } => {
                 w.u8(S_UNITES);
                 w.u64(*tick);
                 w.varint(unites.len() as u64);
@@ -1706,6 +1743,18 @@ impl ServerMessage {
                     w.varint(u64::from(m.tireur));
                     w.pos(m.but);
                     w.u16(m.reste);
+                }
+                w.varint(batiments.len() as u64);
+                for b in batiments {
+                    w.tile(b.tile);
+                    w.varint(b.batiment);
+                    w.varint(b.occupants.len() as u64);
+                    let mut suivant = 0u64;
+                    for &n in &b.occupants {
+                        w.varint(u64::from(n).saturating_sub(suivant));
+                        suivant = u64::from(n) + 1;
+                    }
+                    w.varint(u64::from(b.zombies));
                 }
             }
             ServerMessage::Feux { tick, tiles } => {
@@ -2112,7 +2161,32 @@ impl ServerMessage {
                     let (but, reste) = (r.pos()?, r.u16()?);
                     munitions.push(MunitionVue { numero, bombe, pos, hauteur, cap, tireur, but, reste });
                 }
-                ServerMessage::Unites { tick, unites, aeronefs, tirs, explosions, munitions }
+                let n = r.count()?;
+                if n > MAX_BATIMENTS_VUS {
+                    return Err(Invalid);
+                }
+                let mut batiments: Vec<BatimentVue> = Vec::with_capacity(n / 8);
+                for _ in 0..n {
+                    let (tile, batiment) = (r.tile()?, r.varint()?);
+                    if batiments.last().is_some_and(|p| (p.tile, p.batiment) >= (tile, batiment)) {
+                        return Err(Invalid);
+                    }
+                    let k = r.count()?;
+                    if k > MAX_OCCUPANTS_VUS {
+                        return Err(Invalid);
+                    }
+                    let mut occupants = Vec::with_capacity(k / 8);
+                    let mut suivant = 0u64;
+                    for _ in 0..k {
+                        let numero = suivant.checked_add(r.varint()?).ok_or(Invalid)?;
+                        let numero = u32::try_from(numero).map_err(|_| Invalid)?;
+                        suivant = u64::from(numero) + 1;
+                        occupants.push(numero);
+                    }
+                    let zombies = u32::try_from(r.varint()?).map_err(|_| Invalid)?;
+                    batiments.push(BatimentVue { tile, batiment, occupants, zombies });
+                }
+                ServerMessage::Unites { tick, unites, aeronefs, tirs, explosions, munitions, batiments }
             }
             S_FEUX => {
                 let tick = r.u64()?;

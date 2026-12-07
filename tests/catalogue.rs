@@ -31,6 +31,7 @@ fn zombie(id: &str) -> TypeZombie {
         rayon_contact: 1.0,
         delai_zombification: 200,
         duree_brulure: 600,
+        morsure_interieur: 0.2,
     }
 }
 
