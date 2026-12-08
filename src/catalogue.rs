@@ -20,7 +20,7 @@ use crate::codec::{Invalid, Reader, Result, Writer};
 use crate::geo::{Pos, TileId, ZONES};
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 21;
+pub const FORMAT: u8 = 22;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Identifiant d'objet ou de mod : minuscules ASCII, chiffres, tirets, commence par une lettre.
@@ -177,6 +177,21 @@ pub struct TypeArme {
     /// qui tourne vers la cible à la vitesse du véhicule ; sinon, tout autour (tourelleau,
     /// arme individuelle).
     pub tourelle: bool,
+    /// Tir indirect (artillerie) : l'arme ne choisit pas ses cibles, elle tire sur ordre
+    /// (mission de feu, D-02) des obus qui volent jusqu'à leur point d'impact ; ses
+    /// munitions ont chacune leur obus. Elle ne tire jamais au contact.
+    pub indirect: Option<TirIndirect>,
+}
+
+/// Tir indirect d'une arme (artillerie) : mètres, secondes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TirIndirect {
+    /// Portée minimale (m).
+    pub portee_min: f32,
+    /// Portée maximale (m) : une mission de feu plus loin est refusée.
+    pub portee_max: f32,
+    /// Mise en batterie, de l'arrêt au premier coup (s).
+    pub mise_en_batterie: f32,
 }
 
 /// Munitions au plus d'une arme.
@@ -193,6 +208,9 @@ pub struct MunitionArme {
     /// Efficacité sur un zombie, dans [0, 1] : facteur de la probabilité d'abattre (un obus
     /// flèche traverse le zombie sans l'arrêter : faible).
     pub efficacite: f32,
+    /// Tir indirect : l'obus tiré (vol, souffle, feu, bruit), décrit comme une bombe ; `None`
+    /// pour une arme à tir direct.
+    pub obus: Option<IdBombe>,
 }
 
 impl TypeArme {
@@ -388,6 +406,8 @@ pub struct TypeAeronef {
     pub voilure_fixe: Option<VoilureFixe>,
     /// Bombes emportées, plein fait : (bombe, nombre).
     pub emport: Option<(IdBombe, u16)>,
+    /// Largage de fret en plateformes sous voile (ordre Larguer), s'il en est capable.
+    pub largage: Option<LargageFret>,
     /// Fret : des lots de ressources, comme un véhicule logistique (un avion de transport) ;
     /// chargés et déchargés posé, à un dépôt à portée.
     pub fret: Option<Fret>,
@@ -430,6 +450,22 @@ impl Gabarit {
     fn lire(r: &mut Reader<'_>) -> Result<Gabarit> {
         Gabarit::TOUS.get(usize::from(r.u8()?)).copied().ok_or(Invalid)
     }
+}
+
+/// Largage de fret d'un aéronef (D-05) : sa cargaison part en plateformes de largage
+/// lourd, qui descendent sous voile et deviennent au sol des dépôts. Mètres, secondes, kg.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LargageFret {
+    /// Construction posée à l'arrivée au sol (la plateforme, bâtie).
+    pub plateforme: IdConstruction,
+    /// Masse au plus sur une plateforme (kg).
+    pub charge: f32,
+    /// Hauteur de largage au-dessus du sol (m).
+    pub hauteur: f32,
+    /// Vitesse de descente sous voile (m/s).
+    pub descente: f32,
+    /// Écart entre deux plateformes le long de l'axe (m).
+    pub intervalle: f32,
 }
 
 /// Indice d'un type de construction dans le catalogue.
@@ -564,6 +600,8 @@ pub struct AeronefInitial {
     pub cap: u8,
     /// Remplissage du réservoir, dans [0, 1].
     pub carburant: f32,
+    /// Fret à bord au départ (ressource, quantité), dans la limite de son fret.
+    pub cargaison: Vec<(IdRessource, f32)>,
 }
 
 /// Construction déjà bâtie au départ (G-06), sans coût ni chantier ; le serveur la refuse
@@ -1135,6 +1173,13 @@ fn encode(c: &Contenu) -> Vec<u8> {
             w.u16(m.ressource.0);
             w.f32(m.rayon_effet);
             w.f32(m.efficacite);
+            match m.obus {
+                None => w.u8(0),
+                Some(b) => {
+                    w.u8(1);
+                    w.u16(b.0);
+                }
+            }
         }
         for v in [a.portee, a.portee_errants, a.intervalle] {
             w.f32(v);
@@ -1151,6 +1196,15 @@ fn encode(c: &Contenu) -> Vec<u8> {
         w.f32(a.facteur_mouvement);
         w.f32(a.portee_bruit);
         w.u8(u8::from(a.tourelle));
+        match a.indirect {
+            None => w.u8(0),
+            Some(t) => {
+                w.u8(1);
+                for v in [t.portee_min, t.portee_max, t.mise_en_batterie] {
+                    w.f32(v);
+                }
+            }
+        }
     }
     w.varint(c.bombes.len() as u64);
     for b in &c.bombes {
@@ -1236,6 +1290,16 @@ fn encode(c: &Contenu) -> Vec<u8> {
             }
         }
         ecrire_fret(&mut w, &a.fret);
+        match a.largage {
+            None => w.u8(0),
+            Some(l) => {
+                w.u8(1);
+                w.u16(l.plateforme.0);
+                for v in [l.charge, l.hauteur, l.descente, l.intervalle] {
+                    w.f32(v);
+                }
+            }
+        }
     }
     w.varint(c.constructions.len() as u64);
     for x in &c.constructions {
@@ -1313,6 +1377,11 @@ fn encode(c: &Contenu) -> Vec<u8> {
             w.pos(a.position);
             w.u8(a.cap);
             w.f32(a.carburant);
+            w.varint(a.cargaison.len() as u64);
+            for (x, q) in &a.cargaison {
+                w.u16(x.0);
+                w.f32(*q);
+            }
         }
         w.varint(s.depots.len() as u64);
         for d in &s.depots {
@@ -1512,6 +1581,11 @@ fn decode(b: &[u8]) -> Result<Contenu> {
                 ressource: ressource(&mut r, &c)?,
                 rayon_effet: fini(&mut r)?,
                 efficacite: fini(&mut r)?,
+                obus: match r.u8()? {
+                    0 => None,
+                    1 => Some(IdBombe(r.u16()?)),
+                    _ => return Err(Invalid),
+                },
             };
             if m.rayon_effet < 0.0
                 || !(0.0..=1.0).contains(&m.efficacite)
@@ -1535,6 +1609,21 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             1 => true,
             _ => return Err(Invalid),
         };
+        let indirect = match r.u8()? {
+            0 => None,
+            1 => {
+                let (portee_min, portee_max, mise_en_batterie) = (fini(&mut r)?, fini(&mut r)?, fini(&mut r)?);
+                if !(0.0..portee_max).contains(&portee_min) || mise_en_batterie < 0.0 {
+                    return Err(Invalid);
+                }
+                Some(TirIndirect { portee_min, portee_max, mise_en_batterie })
+            }
+            _ => return Err(Invalid),
+        };
+        // Tir indirect : chaque munition a son obus ; tir direct : aucune.
+        if munitions.iter().any(|m| m.obus.is_some() != indirect.is_some()) {
+            return Err(Invalid);
+        }
         let valide = portee > 0.0
             && (0.0..=portee).contains(&portee_errants)
             && intervalle > 0.0
@@ -1566,6 +1655,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             facteur_mouvement,
             portee_bruit,
             tourelle,
+            indirect,
         });
     }
     let n = r.count()?;
@@ -1599,6 +1689,10 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             rayon_feu,
             portee_bruit,
         });
+    }
+    // Obus des armes à tir indirect : des bombes du catalogue.
+    if c.armes.iter().flat_map(|a| &a.munitions).filter_map(|m| m.obus).any(|b| b.0 as usize >= c.bombes.len()) {
+        return Err(Invalid);
     }
     let n = r.count()?;
     if n > crate::tile::codes::VEGETATION.len() {
@@ -1777,6 +1871,20 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             _ => return Err(Invalid),
         };
         let fret = lire_fret(&mut r)?;
+        let largage = match r.u8()? {
+            0 => None,
+            1 => {
+                let plateforme = IdConstruction(r.u16()?);
+                let (charge, hauteur) = (fini(&mut r)?, fini(&mut r)?);
+                let (descente, intervalle) = (fini(&mut r)?, fini(&mut r)?);
+                // Il largue ce qu'il porte : il lui faut du fret.
+                if charge <= 0.0 || hauteur <= 0.0 || descente <= 0.0 || intervalle <= 0.0 || fret.is_none() {
+                    return Err(Invalid);
+                }
+                Some(LargageFret { plateforme, charge, hauteur, descente, intervalle })
+            }
+            _ => return Err(Invalid),
+        };
         c.aeronefs.push(TypeAeronef {
             id,
             vitesse,
@@ -1791,6 +1899,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             voilure_fixe,
             emport,
             fret,
+            largage,
         });
     }
     let n = r.count()?;
@@ -1873,6 +1982,10 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             emplacement,
             hopital,
         });
+    }
+    // Plateformes de largage : des constructions du catalogue.
+    if c.aeronefs.iter().filter_map(|a| a.largage).any(|l| l.plateforme.0 as usize >= c.constructions.len()) {
+        return Err(Invalid);
     }
     let n = r.count()?;
     if n > u16::MAX as usize {
@@ -1960,7 +2073,21 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             if genre.0 as usize >= c.aeronefs.len() || !(0.0..=1.0).contains(&carburant) {
                 return Err(Invalid);
             }
-            aeronefs.push(AeronefInitial { genre, position, cap, carburant });
+            let k = r.count()?;
+            let mut cargaison: Vec<(IdRessource, f32)> = Vec::with_capacity(k / 8);
+            for _ in 0..k {
+                let x = ressource(&mut r, &c)?;
+                let q = fini(&mut r)?;
+                if q <= 0.0 || cargaison.last().is_some_and(|p| p.0 >= x) {
+                    return Err(Invalid);
+                }
+                cargaison.push((x, q));
+            }
+            // Du fret seulement à bord d'un aéronef qui en a.
+            if !cargaison.is_empty() && c.aeronefs[genre.0 as usize].fret.is_none() {
+                return Err(Invalid);
+            }
+            aeronefs.push(AeronefInitial { genre, position, cap, carburant, cargaison });
         }
         let mut depots = Vec::new();
         for _ in 0..r.count()? {

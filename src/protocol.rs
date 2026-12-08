@@ -115,6 +115,12 @@ pub const MAX_AERONEFS_VUS: usize = 256;
 pub const MAX_EXPLOSIONS_VUES: usize = 64;
 /// Munitions en vol au plus dans un [`ServerMessage::Unites`].
 pub const MAX_MUNITIONS_VUES: usize = 64;
+/// Plateformes de largage sous voile au plus dans un [`ServerMessage::Unites`].
+pub const MAX_PLATEFORMES_VUES: usize = 64;
+/// Vitesse du temps au plus ([`ServerMessage::Welcome`]).
+pub const VITESSE_MAX: u8 = 16;
+/// Rayon au plus d'une mission de feu (m).
+pub const RAYON_MISSION_MAX: u16 = 2000;
 /// Bâtiments occupés au plus dans un [`ServerMessage::Unites`].
 pub const MAX_BATIMENTS_VUS: usize = 4096;
 /// Occupants au plus d'un [`BatimentVue`].
@@ -207,14 +213,14 @@ pub struct AeronefVue {
     pub emplacement: Option<u32>,
 }
 
-/// Une munition en vol vue par le client (bombe larguée, plus tard missile) : elle a
-/// son numéro, dans la suite de ceux des unités, et se suit comme un véhicule ; elle
-/// ne reçoit pas d'ordre.
+/// Une munition en vol vue par le client (bombe larguée, obus d'artillerie, plus tard
+/// missile) : elle a son numéro, dans la suite de ceux des unités, et se suit comme un
+/// véhicule ; elle ne reçoit pas d'ordre.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct MunitionVue {
     /// Numéro (même suite que les unités et les aéronefs).
     pub numero: u32,
-    /// Bombe (indice dans les bombes du catalogue).
+    /// Bombe ou obus (indice dans les bombes du catalogue).
     pub bombe: u16,
     /// Position au sol, sous la munition.
     pub pos: Pos,
@@ -222,12 +228,26 @@ pub struct MunitionVue {
     pub hauteur: u16,
     /// Cap, en 1/256 de tour.
     pub cap: u8,
-    /// Numéro de l'aéronef qui l'a larguée.
+    /// Numéro de l'aéronef qui l'a larguée, ou de l'unité qui a tiré l'obus.
     pub tireur: u32,
     /// Point d'impact.
     pub but: Pos,
     /// Ticks avant l'impact.
     pub reste: u16,
+}
+
+/// Une plateforme de largage sous voile vue par le client : elle descend à la verticale,
+/// dérivée par le vent ; au sol, elle devient un dépôt (sa cargaison) et une construction.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PlateformeVue {
+    /// Numéro (même suite que les unités et les aéronefs).
+    pub numero: u32,
+    /// Position au sol, sous elle.
+    pub pos: Pos,
+    /// Hauteur au-dessus du sol (dm).
+    pub hauteur: u16,
+    /// Ressource qu'elle porte (indice dans les ressources du catalogue).
+    pub ressource: u16,
 }
 
 /// Un bâtiment occupé vu par le client (B-02) : ses humains, par leur numéro, et le
@@ -413,6 +433,8 @@ pub struct DepotVue {
     /// (ressource, quantité), ressources strictement croissantes (indices dans les ressources
     /// du catalogue).
     pub stocks: Vec<(u16, f32)>,
+    /// Dépôt d'une mairie (LOCATIONS.md) : utilisable une fois la mairie reprise.
+    pub mairie: bool,
 }
 
 /// Lots au plus d'une [`CargaisonVue`].
@@ -873,6 +895,29 @@ pub enum Consigne {
         /// Dépôt où charger.
         depot: u32,
     },
+    /// Mission de feu sur zone (D-02, ordonnée par le joueur) : les unités qui ont une arme à
+    /// tir indirect (artillerie) se mettent en batterie là où elles sont et tirent `coups`
+    /// coups chacune, répartis au hasard dans le disque de centre `centre` et de rayon
+    /// `rayon`, puis tiennent. Une unité dont la portée ne couvre pas le centre l'ignore,
+    /// comme les autres.
+    MissionDeFeu {
+        /// Centre de la zone.
+        centre: Pos,
+        /// Rayon de la zone (m), au plus [`RAYON_MISSION_MAX`].
+        rayon: u16,
+        /// Coups par pièce, au moins 1.
+        coups: u16,
+    },
+    /// Largage de fret (D-05) : un aéronef qui en est capable vole le long de la droite de
+    /// `de` à `a` à sa hauteur de largage et y largue toute sa cargaison en plateformes sous
+    /// voile, réparties régulièrement, puis rentre se poser d'où il est parti. Les autres
+    /// l'ignorent.
+    Larguer {
+        /// Début de l'axe.
+        de: Pos,
+        /// Fin de l'axe.
+        a: Pos,
+    },
     /// Décontaminer la zone autour de `zone` (A-16) : les fantassins y ramassent les corps et
     /// les rassemblent en un tas au centre (un dépôt au sol de corps), à charger ensuite. Les
     /// véhicules l'ignorent.
@@ -1189,6 +1234,9 @@ pub enum ServerMessage {
         tick: u64,
         /// Heure UTC de ce tick (millisecondes depuis 1970) ; un tick dure 50 ms.
         heure: i64,
+        /// Vitesse du temps : ticks par tick de 50 ms réelles, de 1 à [`VITESSE_MAX`] ; 1 en
+        /// partie officielle (A-02), plus seulement en essai local (tournage).
+        vitesse: u8,
         /// Où placer la caméra au départ.
         camera: Pos,
         /// Population de départ des tiles.
@@ -1249,6 +1297,8 @@ pub enum ServerMessage {
         explosions: Vec<ExplosionVue>,
         /// Munitions en vol, numéros strictement croissants.
         munitions: Vec<MunitionVue>,
+        /// Plateformes de largage sous voile, numéros strictement croissants.
+        plateformes: Vec<PlateformeVue>,
         /// Bâtiments occupés à moins de [`RAYON_UNITES`] de la vue, (tile, identifiant)
         /// strictement croissants.
         batiments: Vec<BatimentVue>,
@@ -1354,6 +1404,8 @@ const CONSIGNE_NAVETTE: u8 = 9;
 const CONSIGNE_RAVITAILLER: u8 = 10;
 const CONSIGNE_DECONTAMINER: u8 = 11;
 const CONSIGNE_ENTRER: u8 = 12;
+const CONSIGNE_MISSION_DE_FEU: u8 = 13;
+const CONSIGNE_LARGUER: u8 = 14;
 const VERS_DEPOT: u8 = 0;
 const VERS_POINT: u8 = 1;
 const VERS_UNITE: u8 = 2;
@@ -1456,6 +1508,17 @@ impl ClientMessage {
                         w.u8(CONSIGNE_DECONTAMINER);
                         w.pos(*zone);
                     }
+                    Consigne::MissionDeFeu { centre, rayon, coups } => {
+                        w.u8(CONSIGNE_MISSION_DE_FEU);
+                        w.pos(*centre);
+                        w.u16(*rayon);
+                        w.u16(*coups);
+                    }
+                    Consigne::Larguer { de, a } => {
+                        w.u8(CONSIGNE_LARGUER);
+                        w.pos(*de);
+                        w.pos(*a);
+                    }
                     Consigne::Charger { depot, ressource, quantite, vers, navette } => {
                         w.u8(if *navette { CONSIGNE_NAVETTE } else { CONSIGNE_CHARGER });
                         w.varint(u64::from(*depot));
@@ -1533,6 +1596,14 @@ impl ClientMessage {
                     }
                     CONSIGNE_BATIR => Consigne::Batir { zone: r.pos()? },
                     CONSIGNE_DECONTAMINER => Consigne::Decontaminer { zone: r.pos()? },
+                    CONSIGNE_MISSION_DE_FEU => {
+                        let (centre, rayon, coups) = (r.pos()?, r.u16()?, r.u16()?);
+                        if rayon > RAYON_MISSION_MAX || coups == 0 {
+                            return Err(Invalid);
+                        }
+                        Consigne::MissionDeFeu { centre, rayon, coups }
+                    }
+                    CONSIGNE_LARGUER => Consigne::Larguer { de: r.pos()?, a: r.pos()? },
                     CONSIGNE_RAVITAILLER => Consigne::Ravitailler {
                         unite: u32::try_from(r.varint()?).map_err(|_| Invalid)?,
                         depot: u32::try_from(r.varint()?).map_err(|_| Invalid)?,
@@ -1576,10 +1647,11 @@ impl ServerMessage {
     pub fn encode(&self) -> Vec<u8> {
         let mut w = Writer::default();
         match self {
-            ServerMessage::Welcome { tick, heure, camera, depart, catalogue, affichage } => {
+            ServerMessage::Welcome { tick, heure, vitesse, camera, depart, catalogue, affichage } => {
                 w.u8(S_WELCOME);
                 w.u64(*tick);
                 w.i64(*heure);
+                w.u8(*vitesse);
                 w.pos(*camera);
                 w.string(&depart.publication);
                 w.f32(depart.densite);
@@ -1647,7 +1719,7 @@ impl ServerMessage {
                     }
                 }
             }
-            ServerMessage::Unites { tick, unites, aeronefs, tirs, explosions, munitions, batiments } => {
+            ServerMessage::Unites { tick, unites, aeronefs, tirs, explosions, munitions, plateformes, batiments } => {
                 w.u8(S_UNITES);
                 w.u64(*tick);
                 w.varint(unites.len() as u64);
@@ -1744,6 +1816,15 @@ impl ServerMessage {
                     w.pos(m.but);
                     w.u16(m.reste);
                 }
+                w.varint(plateformes.len() as u64);
+                let mut suivant = 0u64;
+                for p in plateformes {
+                    w.varint(u64::from(p.numero).saturating_sub(suivant));
+                    suivant = u64::from(p.numero) + 1;
+                    w.pos(p.pos);
+                    w.u16(p.hauteur);
+                    w.u16(p.ressource);
+                }
                 w.varint(batiments.len() as u64);
                 for b in batiments {
                     w.tile(b.tile);
@@ -1799,6 +1880,7 @@ impl ServerMessage {
                     suivant = u64::from(d.numero) + 1;
                     w.pos(d.pos);
                     w.f32(d.rayon);
+                    w.u8(u8::from(d.mairie));
                     w.varint(d.stocks.len() as u64);
                     for (ressource, quantite) in &d.stocks {
                         w.u16(*ressource);
@@ -1926,7 +2008,7 @@ impl ServerMessage {
         let mut r = Reader::new(b);
         let m = match r.u8()? {
             S_WELCOME => {
-                let (tick, heure, camera) = (r.u64()?, r.i64()?, r.pos()?);
+                let (tick, heure, vitesse, camera) = (r.u64()?, r.i64()?, r.u8()?, r.pos()?);
                 let publication = r.string()?;
                 let densite = r.f32()?;
                 let zones = r.u8()?;
@@ -1950,12 +2032,14 @@ impl ServerMessage {
                     || densite < 0.0
                     || densite.to_bits() == (-0.0f32).to_bits()
                     || zones & !ZONES_VALIDES != 0
+                    || !(1..=VITESSE_MAX).contains(&vitesse)
                 {
                     return Err(Invalid);
                 }
                 ServerMessage::Welcome {
                     tick,
                     heure,
+                    vitesse,
                     camera,
                     depart: Depart { publication, densite, zones, sans_zombie },
                     catalogue,
@@ -2162,6 +2246,19 @@ impl ServerMessage {
                     munitions.push(MunitionVue { numero, bombe, pos, hauteur, cap, tireur, but, reste });
                 }
                 let n = r.count()?;
+                if n > MAX_PLATEFORMES_VUES {
+                    return Err(Invalid);
+                }
+                let mut plateformes = Vec::with_capacity(n / 8);
+                let mut suivant = 0u64;
+                for _ in 0..n {
+                    let numero = suivant.checked_add(r.varint()?).ok_or(Invalid)?;
+                    let numero = u32::try_from(numero).map_err(|_| Invalid)?;
+                    suivant = u64::from(numero) + 1;
+                    let (pos, hauteur, ressource) = (r.pos()?, r.u16()?, r.u16()?);
+                    plateformes.push(PlateformeVue { numero, pos, hauteur, ressource });
+                }
+                let n = r.count()?;
                 if n > MAX_BATIMENTS_VUS {
                     return Err(Invalid);
                 }
@@ -2186,7 +2283,7 @@ impl ServerMessage {
                     let zombies = u32::try_from(r.varint()?).map_err(|_| Invalid)?;
                     batiments.push(BatimentVue { tile, batiment, occupants, zombies });
                 }
-                ServerMessage::Unites { tick, unites, aeronefs, tirs, explosions, munitions, batiments }
+                ServerMessage::Unites { tick, unites, aeronefs, tirs, explosions, munitions, plateformes, batiments }
             }
             S_FEUX => {
                 let tick = r.u64()?;
@@ -2265,6 +2362,11 @@ impl ServerMessage {
                     if !(rayon.is_finite() && rayon >= 0.0) || rayon.to_bits() == (-0.0f32).to_bits() {
                         return Err(Invalid);
                     }
+                    let mairie = match r.u8()? {
+                        0 => false,
+                        1 => true,
+                        _ => return Err(Invalid),
+                    };
                     let k = r.count()?;
                     if k > MAX_STOCKS_DEPOT {
                         return Err(Invalid);
@@ -2282,7 +2384,7 @@ impl ServerMessage {
                         }
                         stocks.push((ressource, quantite));
                     }
-                    depots.push(DepotVue { numero, pos, rayon, stocks });
+                    depots.push(DepotVue { numero, pos, rayon, stocks, mairie });
                 }
                 ServerMessage::Depots { tick, depots }
             }
@@ -2564,14 +2666,16 @@ fn lire_numeros<T>(r: &mut Reader<'_>, mut charge: impl FnMut(&mut Reader<'_>, u
 }
 
 /// Réponse du serveur au premier message d'un client ; `heure` : heure UTC du
-/// tick `tick` (ms depuis 1970) ; `camera` : où le placer
+/// tick `tick` (ms depuis 1970) ; `vitesse` : vitesse du temps ; `camera` : où le placer
 /// au départ ; `depart` : population de départ des tiles ; `catalogue` :
 /// catalogue compilé, encodé ([`Catalogue::octets`](crate::catalogue::Catalogue::octets)) ;
 /// `affichage` : affichage compilé ([`Affichage::octets`](crate::affichage::Affichage::octets)).
+#[allow(clippy::too_many_arguments)]
 pub fn handshake(
     first: &[u8],
     tick: u64,
     heure: i64,
+    vitesse: u8,
     camera: Pos,
     depart: &Depart,
     catalogue: &[u8],
@@ -2581,6 +2685,7 @@ pub fn handshake(
         Ok(ClientMessage::Hello { fingerprint }) if fingerprint == FINGERPRINT => ServerMessage::Welcome {
             tick,
             heure,
+            vitesse,
             camera,
             depart: depart.clone(),
             catalogue: catalogue.to_vec(),
