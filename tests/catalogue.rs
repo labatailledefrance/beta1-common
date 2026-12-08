@@ -3,9 +3,9 @@
 use beta1_common::catalogue::{
     AeronefInitial, Catalogue, Categorie, ClasseItineraire, ConstructionInitiale, Contenu, DepotInitial, Dotation,
     Emplacement, Fret, Gabarit, GroupeInitial, Hopital, IdAeronef, IdArme, IdBombe, IdCombustible, IdConstruction,
-    IdItineraire, IdRegiment, IdRessource, IdUnite, IdZombie, Motorisation, MunitionArme, Regiment, ReglesSante,
-    Scenario, StocksLieux, SurchargeMaree, Textes, TypeAeronef, TypeArme, TypeBombe, TypeCombustible, TypeConstruction,
-    TypeRessource, TypeUnite, TypeZombie, UniteCompte, VoilureFixe,
+    IdItineraire, IdRegiment, IdRessource, IdUnite, IdZombie, LargageFret, Motorisation, MunitionArme, Regiment,
+    ReglesSante, Scenario, StocksLieux, SurchargeMaree, Textes, TirIndirect, TypeAeronef, TypeArme, TypeBombe,
+    TypeCombustible, TypeConstruction, TypeRessource, TypeUnite, TypeZombie, UniteCompte, VoilureFixe,
 };
 use beta1_common::geo::{Pos, TileId};
 
@@ -69,6 +69,7 @@ fn contenu() -> Contenu {
                 position: Pos { tile: TileId { ix: 103, iy: 6848 }, local: [-40.0, 120.0] },
                 cap: 200,
                 carburant: 1.0,
+                cargaison: vec![(IdRessource(2), 800.0), (IdRessource(5), 40.0)],
             }],
             depots: vec![DepotInitial {
                 position: Pos { tile: TileId { ix: 103, iy: 6848 }, local: [0.0, 100.0] },
@@ -109,7 +110,12 @@ fn contenu() -> Contenu {
         armes: vec![
             TypeArme {
                 id: "hk416f".into(),
-                munitions: vec![MunitionArme { ressource: IdRessource(4), rayon_effet: 0.0, efficacite: 1.0 }],
+                munitions: vec![MunitionArme {
+                    ressource: IdRessource(4),
+                    rayon_effet: 0.0,
+                    efficacite: 1.0,
+                    obus: None,
+                }],
                 portee: 250.0,
                 portee_errants: 80.0,
                 intervalle: 60.0 / 850.0,
@@ -124,12 +130,13 @@ fn contenu() -> Contenu {
                 facteur_mouvement: 0.5,
                 portee_bruit: 500.0,
                 tourelle: false,
+                indirect: None,
             },
             TypeArme {
                 id: "m811".into(),
                 munitions: vec![
-                    MunitionArme { ressource: IdRessource(3), rayon_effet: 3.0, efficacite: 1.0 },
-                    MunitionArme { ressource: IdRessource(2), rayon_effet: 0.0, efficacite: 0.2 },
+                    MunitionArme { ressource: IdRessource(3), rayon_effet: 3.0, efficacite: 1.0, obus: None },
+                    MunitionArme { ressource: IdRessource(2), rayon_effet: 0.0, efficacite: 0.2, obus: None },
                 ],
                 portee: 1500.0,
                 portee_errants: 400.0,
@@ -145,6 +152,32 @@ fn contenu() -> Contenu {
                 facteur_mouvement: 0.3,
                 portee_bruit: 2500.0,
                 tourelle: true,
+                indirect: None,
+            },
+            // Artillerie : tir indirect, un obus par munition.
+            TypeArme {
+                id: "z-canon-155".into(),
+                munitions: vec![MunitionArme {
+                    ressource: IdRessource(3),
+                    rayon_effet: 0.0,
+                    efficacite: 1.0,
+                    obus: Some(IdBombe(0)),
+                }],
+                portee: 1.0,
+                portee_errants: 0.0,
+                intervalle: 10.0,
+                rafale: [1, 1],
+                pause: [10.0, 12.0],
+                chargeur: 18,
+                rechargement: 600.0,
+                reaction: [0.0, 0.0],
+                touche_pres: 0.0,
+                distance_touche: 1.0,
+                touche_plancher: 0.0,
+                facteur_mouvement: 0.0,
+                portee_bruit: 15_000.0,
+                tourelle: false,
+                indirect: Some(TirIndirect { portee_min: 4500.0, portee_max: 40_000.0, mise_en_batterie: 60.0 }),
             },
         ],
         unites: vec![
@@ -242,6 +275,13 @@ fn contenu() -> Contenu {
                 voilure_fixe: None,
                 emport: None,
                 fret: Some(Fret { masse: 4000.0, volume: 10_000.0, citerne: 0.0, debit: 40.0 }),
+                largage: Some(LargageFret {
+                    plateforme: IdConstruction(0),
+                    charge: 1000.0,
+                    hauteur: 300.0,
+                    descente: 7.0,
+                    intervalle: 60.0,
+                }),
             },
             TypeAeronef {
                 id: "rafale-c-aasm".into(),
@@ -263,6 +303,7 @@ fn contenu() -> Contenu {
                 }),
                 emport: Some((IdBombe(0), 6)),
                 fret: None,
+                largage: None,
             },
         ],
         constructions: vec![
@@ -384,7 +425,7 @@ fn hash_change_avec_le_contenu() {
 
 #[test]
 fn refus() {
-    let cas: [fn(&mut Contenu); 99] = [
+    let cas: [fn(&mut Contenu); 106] = [
         // Santé : poste vers soi ou vers un véhicule, régiments, hôpital, règles.
         |c| c.unites[0].reaffectation = Some(IdUnite(0)),
         |c| c.unites[0].reaffectation = Some(IdUnite(2)),
@@ -462,7 +503,7 @@ fn refus() {
         |c| c.scenarios[0].constructions[1].genre = IdConstruction(0),
         |c| c.scenarios[0].constructions[1].niveau = 2,
         |c| c.scenarios[0].depots[0].stocks[0].1 = -1.0,
-        |c| c.unites[0].armes[0].arme = IdArme(2),
+        |c| c.unites[0].armes[0].arme = IdArme(3),
         // Arme en tourelle sur un fantassin ; véhicule sans tourelle ; deux fois la même arme.
         |c| c.unites[0].armes[0].arme = IdArme(1),
         |c| c.unites[2].vehicule.as_mut().unwrap().vitesse_tourelle = 0.0,
@@ -492,6 +533,15 @@ fn refus() {
         |c| c.scenarios[0].tiles_actives.reverse(),
         |c| c.textes[0].module = "autre".into(),
         |c| c.mods.push(("base".into(), "0.2.0".into())),
+        // Tir indirect : munition sans obus, obus d'une arme à tir direct, obus inconnu, portées.
+        |c| c.armes[2].munitions[0].obus = None,
+        |c| c.armes[0].munitions[0].obus = Some(IdBombe(0)),
+        |c| c.armes[2].munitions[0].obus = Some(IdBombe(1)),
+        |c| c.armes[2].indirect.as_mut().unwrap().portee_min = 50_000.0,
+        // Largage sans fret, plateforme inconnue ; fret au départ d'un aéronef qui n'en a pas.
+        |c| c.aeronefs[0].fret = None,
+        |c| c.aeronefs[0].largage.as_mut().unwrap().plateforme = IdConstruction(9),
+        |c| c.scenarios[0].aeronefs[0].genre = IdAeronef(1),
     ];
     for (k, f) in cas.iter().enumerate() {
         let mut c = contenu();

@@ -4,7 +4,7 @@ use beta1_common::codec::{Reader, Writer};
 use beta1_common::geo::{Pos, TileId};
 use beta1_common::protocol::{
     BatimentVue, ClientMessage, Correction, Depart, Destination, Estime, FINGERPRINT, MeteoLocale, Pose, RAYON_MAX,
-    RejectReason, ServerMessage, cap_octet, handshake, vitesse_etat,
+    RejectReason, ServerMessage, VITESSE_MAX, cap_octet, handshake, vitesse_etat,
 };
 
 /// Brest, position exacte au 1/64 m.
@@ -26,6 +26,7 @@ fn welcome(tick: u64) -> ServerMessage {
     ServerMessage::Welcome {
         tick,
         heure: HEURE,
+        vitesse: 1,
         camera: BREST,
         depart: depart(),
         catalogue: b"CATA".to_vec(),
@@ -159,22 +160,22 @@ fn estime_et_pose() {
 #[test]
 fn handshake_selon_le_fingerprint() {
     let bon = ClientMessage::Hello { fingerprint: FINGERPRINT }.encode();
-    assert_eq!(handshake(&bon, 7, HEURE, BREST, &depart(), b"CATA", b"AFFI"), welcome(7));
+    assert_eq!(handshake(&bon, 7, HEURE, 1, BREST, &depart(), b"CATA", b"AFFI"), welcome(7));
     let mut autre = FINGERPRINT;
     autre[0] ^= 1;
     let mauvais = ClientMessage::Hello { fingerprint: autre }.encode();
     assert_eq!(
-        handshake(&mauvais, 7, HEURE, BREST, &depart(), b"CATA", b"AFFI"),
+        handshake(&mauvais, 7, HEURE, 1, BREST, &depart(), b"CATA", b"AFFI"),
         ServerMessage::Rejected { reason: RejectReason::Version }
     );
     assert_eq!(
-        handshake(&[0xFF], 7, HEURE, BREST, &depart(), b"CATA", b"AFFI"),
+        handshake(&[0xFF], 7, HEURE, 1, BREST, &depart(), b"CATA", b"AFFI"),
         ServerMessage::Rejected { reason: RejectReason::Invalid }
     );
     // Une vue avant le Hello : refusée.
     let vue = ClientMessage::Vue { centre: BREST, rayon: 1.0 }.encode();
     assert_eq!(
-        handshake(&vue, 7, HEURE, BREST, &depart(), b"CATA", b"AFFI"),
+        handshake(&vue, 7, HEURE, 1, BREST, &depart(), b"CATA", b"AFFI"),
         ServerMessage::Rejected { reason: RejectReason::Invalid }
     );
 }
@@ -389,6 +390,7 @@ fn welcome_strict() {
         ServerMessage::Welcome {
             tick: 1,
             heure: -1,
+            vitesse: 16,
             camera: BREST,
             depart: d,
             catalogue: Vec::new(),
@@ -412,6 +414,19 @@ fn welcome_strict() {
     }
     let tout = Depart { publication: "a".repeat(64), densite: 10.0, zones: 0b11_1111, sans_zombie: Vec::new() };
     assert!(ServerMessage::decode(&avec(tout)).is_ok());
+    // Vitesse du temps : de 1 à VITESSE_MAX.
+    for vitesse in [0, VITESSE_MAX + 1] {
+        let w = ServerMessage::Welcome {
+            tick: 1,
+            heure: -1,
+            vitesse,
+            camera: BREST,
+            depart: depart(),
+            catalogue: Vec::new(),
+            affichage: Vec::new(),
+        };
+        assert!(ServerMessage::decode(&w.encode()).is_err(), "vitesse {vitesse}");
+    }
 }
 
 #[test]
@@ -487,6 +502,14 @@ fn ordres() {
         },
         ClientMessage::Ordre { unites: vec![7], consigne: Consigne::Ravitailler { unite: 30, depot: 1 } },
         ClientMessage::Ordre { unites: vec![8, 9], consigne: Consigne::Decontaminer { zone: BREST } },
+        ClientMessage::Ordre {
+            unites: vec![3, 4],
+            consigne: Consigne::MissionDeFeu { centre: BREST, rayon: 300, coups: 6 },
+        },
+        ClientMessage::Ordre {
+            unites: vec![12],
+            consigne: Consigne::Larguer { de: BREST, a: BREST.offset([800.0, 0.0]) },
+        },
     ] {
         let b = c.encode();
         assert!(b.len() <= beta1_common::protocol::MAX_CLIENT_MESSAGE);
@@ -601,6 +624,7 @@ fn unites_et_tirs() {
             ExplosionVue { pos: BREST.offset([50.0, 0.0]), rayon: 60, incendiaire: true },
         ],
         munitions: vec![],
+        plateformes: vec![],
         batiments: vec![
             BatimentVue { tile: BREST.tile, batiment: 7, occupants: vec![3, 13], zombies: 4 },
             BatimentVue { tile: BREST.tile, batiment: 1_000_000_000_007, occupants: vec![], zombies: 0 },
@@ -619,6 +643,7 @@ fn unites_et_tirs() {
         tirs: vec![],
         explosions: vec![],
         munitions: vec![],
+        plateformes: vec![],
         batiments: vec![],
     }
     .encode();
@@ -634,6 +659,7 @@ fn unites_et_tirs() {
             tirs: vec![],
             explosions: vec![],
             munitions: vec![],
+            plateformes: vec![],
             batiments: vec![],
         }
         .encode();
@@ -647,6 +673,7 @@ fn unites_et_tirs() {
         tirs: vec![],
         explosions: vec![],
         munitions: vec![],
+        plateformes: vec![],
         batiments: vec![],
     };
     assert!(ServerMessage::decode(&trop.encode()).is_err());
@@ -691,6 +718,7 @@ fn aeronefs_vus() {
         tirs: vec![],
         explosions: vec![],
         munitions: vec![],
+        plateformes: vec![],
         batiments: vec![],
     };
     let b = m.encode();
@@ -706,6 +734,7 @@ fn aeronefs_vus() {
         tirs: vec![],
         explosions: vec![],
         munitions: vec![],
+        plateformes: vec![],
         batiments: vec![],
     }
     .encode();
@@ -722,6 +751,7 @@ fn aeronefs_vus() {
         tirs: vec![],
         explosions: vec![],
         munitions: vec![],
+        plateformes: vec![],
         batiments: vec![],
     };
     assert!(ServerMessage::decode(&trop.encode()).is_err());
@@ -934,8 +964,10 @@ fn constructions_et_depots() {
         tiles: vec![t(1, vec![ConstructionVue { niveau: beta1_common::catalogue::MAX_NIVEAUX, ..c(5, 0, 0) }])],
     });
 
-    let d = |numero| DepotVue { numero, pos: BREST, rayon: 600.0, stocks: vec![(3, 30_000.0), (12, 0.0)] };
-    let m = ServerMessage::Depots { tick: 81, depots: vec![d(0), d(7), DepotVue { stocks: vec![], ..d(8) }] };
+    let d =
+        |numero| DepotVue { numero, pos: BREST, rayon: 600.0, stocks: vec![(3, 30_000.0), (12, 0.0)], mairie: false };
+    let m =
+        ServerMessage::Depots { tick: 81, depots: vec![d(0), d(7), DepotVue { stocks: vec![], mairie: true, ..d(8) }] };
     let b = m.encode();
     assert_eq!(ServerMessage::decode(&b), Ok(m.clone()));
     for n in 0..b.len() {
@@ -1009,7 +1041,7 @@ fn cargaisons_et_alertes() {
 
 #[test]
 fn munitions_en_vol() {
-    use beta1_common::protocol::{MAX_MUNITIONS_VUES, MunitionVue};
+    use beta1_common::protocol::{MAX_MUNITIONS_VUES, MAX_PLATEFORMES_VUES, MunitionVue, PlateformeVue};
     let m = |numero| MunitionVue {
         numero,
         bombe: 1,
@@ -1027,6 +1059,10 @@ fn munitions_en_vol() {
         tirs: vec![],
         explosions: vec![],
         munitions: vec![m(20), m(21), MunitionVue { tireur: u32::MAX, reste: 0, hauteur: 0, ..m(4000) }],
+        plateformes: vec![
+            PlateformeVue { numero: 30, pos: BREST, hauteur: 3000, ressource: 4 },
+            PlateformeVue { numero: 4001, pos: BREST.offset([-20.0, 5.0]), hauteur: 0, ressource: 65_535 },
+        ],
         batiments: vec![],
     };
     let b = x.encode();
@@ -1042,6 +1078,20 @@ fn munitions_en_vol() {
         tirs: vec![],
         explosions: vec![],
         munitions: (0..MAX_MUNITIONS_VUES as u32 + 1).map(m).collect(),
+        plateformes: vec![],
+        batiments: vec![],
+    };
+    assert!(ServerMessage::decode(&trop.encode()).is_err());
+    // Trop de plateformes : refusé.
+    let p = |numero| PlateformeVue { numero, pos: BREST, hauteur: 10, ressource: 0 };
+    let trop = ServerMessage::Unites {
+        tick: 1,
+        unites: vec![],
+        aeronefs: vec![],
+        tirs: vec![],
+        explosions: vec![],
+        munitions: vec![],
+        plateformes: (0..MAX_PLATEFORMES_VUES as u32 + 1).map(p).collect(),
         batiments: vec![],
     };
     assert!(ServerMessage::decode(&trop.encode()).is_err());
