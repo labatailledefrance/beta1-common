@@ -3,9 +3,10 @@
 use beta1_common::catalogue::{
     AeronefInitial, Catalogue, Categorie, ClasseItineraire, ConstructionInitiale, Contenu, DepotInitial, Dotation,
     Emplacement, Fret, Gabarit, GroupeInitial, Hopital, IdAeronef, IdArme, IdBombe, IdCombustible, IdConstruction,
-    IdItineraire, IdRegiment, IdRessource, IdUnite, IdZombie, LargageFret, Motorisation, MunitionArme, Regiment,
-    ReglesSante, Scenario, StocksLieux, SurchargeMaree, Textes, TirIndirect, TypeAeronef, TypeArme, TypeBombe,
-    TypeCombustible, TypeConstruction, TypeRessource, TypeUnite, TypeZombie, UniteCompte, VoilureFixe,
+    IdItineraire, IdNavire, IdRegiment, IdRessource, IdUnite, IdZombie, LargageFret, Motorisation, MunitionArme,
+    NavireInitial, Regiment, ReglesSante, Scenario, StocksLieux, SurchargeMaree, Textes, TirIndirect, TypeAeronef,
+    TypeArme, TypeBombe, TypeCombustible, TypeConstruction, TypeNavire, TypeRessource, TypeUnite, TypeZombie,
+    UniteCompte, VoilureFixe,
 };
 use beta1_common::geo::{Pos, TileId};
 
@@ -57,13 +58,39 @@ fn contenu() -> Contenu {
             zones_peuplees: vec![0],
             tiles_actives: vec![TileId { ix: 146, iy: 6839 }, TileId { ix: 146, iy: 6840 }],
             sans_zombie: vec![TileId { ix: 102, iy: 6847 }],
-            groupes: vec![GroupeInitial {
-                position: Pos { tile: TileId { ix: 146, iy: 6839 }, local: [12.5, -3.25] },
-                cap: 48,
-                membres: vec![IdUnite(0), IdUnite(1), IdUnite(1)],
-                rayon_degage: 50.0,
-                regiment: Some(IdRegiment(0)),
-            }],
+            groupes: vec![
+                GroupeInitial {
+                    position: Pos { tile: TileId { ix: 146, iy: 6839 }, local: [12.5, -3.25] },
+                    cap: 48,
+                    membres: vec![IdUnite(0), IdUnite(1), IdUnite(1)],
+                    rayon_degage: 50.0,
+                    regiment: Some(IdRegiment(0)),
+                    navire: None,
+                },
+                // Débarqués par l'EDA-R, à bord du PHA au départ.
+                GroupeInitial {
+                    position: Pos { tile: TileId { ix: 140, iy: 6829 }, local: [0.0, 0.0] },
+                    cap: 0,
+                    membres: vec![IdUnite(0)],
+                    rayon_degage: 0.0,
+                    regiment: None,
+                    navire: Some(1),
+                },
+            ],
+            navires: vec![
+                NavireInitial {
+                    genre: IdNavire(1),
+                    position: Pos { tile: TileId { ix: 140, iy: 6829 }, local: [0.0, 0.0] },
+                    cap: 64,
+                    porteur: None,
+                },
+                NavireInitial {
+                    genre: IdNavire(0),
+                    position: Pos { tile: TileId { ix: 140, iy: 6829 }, local: [0.0, 0.0] },
+                    cap: 64,
+                    porteur: Some(0),
+                },
+            ],
             aeronefs: vec![AeronefInitial {
                 genre: IdAeronef(0),
                 position: Pos { tile: TileId { ix: 103, iy: 6848 }, local: [-40.0, 120.0] },
@@ -304,6 +331,34 @@ fn contenu() -> Contenu {
                 emport: Some((IdBombe(0), 6)),
                 fret: None,
                 largage: None,
+            },
+        ],
+        navires: vec![
+            TypeNavire {
+                id: "eda-r".into(),
+                vitesse: 9.0,
+                virage: 0.1,
+                tirant_eau: 1.3,
+                longueur: 30.0,
+                largeur: 12.8,
+                passagers: 30,
+                vehicules: 4,
+                embarcations: 0,
+                embarcation: true,
+                portee_bruit: 1500.0,
+            },
+            TypeNavire {
+                id: "pha-mistral".into(),
+                vitesse: 9.0,
+                virage: 0.02,
+                tirant_eau: 6.3,
+                longueur: 199.0,
+                largeur: 32.0,
+                passagers: 450,
+                vehicules: 40,
+                embarcations: 2,
+                embarcation: false,
+                portee_bruit: 3000.0,
             },
         ],
         constructions: vec![

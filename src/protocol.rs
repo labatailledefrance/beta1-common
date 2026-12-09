@@ -111,6 +111,8 @@ pub const ARMES_VUES: usize = crate::catalogue::MAX_ARMES_UNITE;
 
 /// Aéronefs au plus dans un [`ServerMessage::Unites`].
 pub const MAX_AERONEFS_VUS: usize = 256;
+/// Navires au plus dans un [`ServerMessage::Unites`].
+pub const MAX_NAVIRES_VUS: usize = 256;
 /// Explosions au plus dans un [`ServerMessage::Unites`].
 pub const MAX_EXPLOSIONS_VUES: usize = 64;
 /// Munitions en vol au plus dans un [`ServerMessage::Unites`].
@@ -211,6 +213,29 @@ pub struct AeronefVue {
     /// Avion : numéro de l'emplacement où il stationne ou vers lequel il roule ; posé
     /// sans emplacement, il bloque la piste (bases aériennes).
     pub emplacement: Option<u32>,
+}
+
+/// Un navire à flot ou échoué vu par le client (un navire à bord d'un autre n'est pas vu).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct NavireVue {
+    /// Numéro (celui des ordres ; même suite que les unités).
+    pub numero: u32,
+    /// Type (indice dans les navires du catalogue).
+    pub genre: u16,
+    /// Position (milieu du navire, à la flottaison).
+    pub pos: Pos,
+    /// Cap, en 1/256 de tour.
+    pub cap: u8,
+    /// Échoué : son étrave touche le fond ou la grève (il débarque, s'il est une embarcation).
+    pub echoue: bool,
+    /// Point qu'il rejoint, s'il en a un.
+    pub but: Option<Pos>,
+    /// Circuit qu'il patrouille, s'il en a un.
+    pub patrouille: Option<Patrouille>,
+    /// Unités à bord.
+    pub unites: u8,
+    /// Embarcations à bord.
+    pub embarcations: u8,
 }
 
 /// Une munition en vol vue par le client (bombe larguée, obus d'artillerie, plus tard
@@ -815,7 +840,9 @@ pub enum Consigne {
     /// Tenir sa position et se défendre.
     Tenir,
     /// Rejoindre un point et y rester ; plusieurs unités s'y placent en formation.
-    /// Un aéronef y vole et se pose sur la case libre la plus proche.
+    /// Un aéronef y vole et se pose sur la case libre la plus proche. Un navire y va
+    /// en ligne droite et s'arrête où la mer devient trop peu profonde ; une embarcation
+    /// envoyée sur la grève s'y échoue.
     Rejoindre {
         /// Point à rejoindre.
         but: Pos,
@@ -827,6 +854,8 @@ pub enum Consigne {
         vehicule: u32,
     },
     /// Un aéronef posé, ou un véhicule, fait descendre tous ses passagers autour de lui.
+    /// Une embarcation échouée débarque ses unités devant elle, sur les cases découvertes
+    /// seulement ; un navire à radier met ses embarcations à l'eau derrière lui.
     Debarquer,
     /// Entrer dans un bâtiment par sa porte, et y rester (B-02) : les unités à pied seulement,
     /// jusqu'à sa capacité ; les autres attendent devant. Un autre ordre que `Tenir` les en fait
@@ -838,7 +867,8 @@ pub enum Consigne {
         batiment: u64,
     },
     /// Un aéronef patrouille ce circuit à sa hauteur de croisière, jusqu'à sa réserve de
-    /// carburant ; plusieurs aéronefs s'y espacent. Les unités au sol l'ignorent.
+    /// carburant ; plusieurs aéronefs s'y espacent. Un navire le parcourt sans fin, là où
+    /// la mer le porte. Les unités au sol l'ignorent.
     Patrouiller(Patrouille),
     /// Axe de frappe (D-02, ordonné par le joueur) : un aéronef qui emporte des bombes
     /// vole le long de la droite de `de` à `a` et les y largue toutes, réparties
@@ -1291,6 +1321,8 @@ pub enum ServerMessage {
         unites: Vec<UniteVue>,
         /// Aéronefs, numéros strictement croissants.
         aeronefs: Vec<AeronefVue>,
+        /// Navires, numéros strictement croissants.
+        navires: Vec<NavireVue>,
         /// Tirs depuis l'état précédent.
         tirs: Vec<TirVue>,
         /// Explosions depuis l'état précédent, à moins de [`RAYON_UNITES`].
@@ -1719,7 +1751,17 @@ impl ServerMessage {
                     }
                 }
             }
-            ServerMessage::Unites { tick, unites, aeronefs, tirs, explosions, munitions, plateformes, batiments } => {
+            ServerMessage::Unites {
+                tick,
+                unites,
+                aeronefs,
+                navires,
+                tirs,
+                explosions,
+                munitions,
+                plateformes,
+                batiments,
+            } => {
                 w.u8(S_UNITES);
                 w.u64(*tick);
                 w.varint(unites.len() as u64);
@@ -1786,6 +1828,26 @@ impl ServerMessage {
                     }
                     if let Some(e) = a.emplacement {
                         w.varint(u64::from(e));
+                    }
+                }
+                w.varint(navires.len() as u64);
+                let mut suivant = 0u64;
+                for n in navires {
+                    w.varint(u64::from(n.numero).saturating_sub(suivant));
+                    suivant = u64::from(n.numero) + 1;
+                    w.u16(n.genre);
+                    w.pos(n.pos);
+                    w.u8(n.cap);
+                    let but = if n.but.is_some() { 0x80 } else { 0 };
+                    let patrouille = if n.patrouille.is_some() { 0x40 } else { 0 };
+                    w.u8(u8::from(n.echoue) | but | patrouille);
+                    w.u8(n.unites);
+                    w.u8(n.embarcations);
+                    if let Some(b) = n.but {
+                        w.pos(b);
+                    }
+                    if let Some(p) = &n.patrouille {
+                        ecrire_patrouille(&mut w, p);
                     }
                 }
                 w.varint(tirs.len() as u64);
@@ -2194,6 +2256,38 @@ impl ServerMessage {
                     });
                 }
                 let n = r.count()?;
+                if n > MAX_NAVIRES_VUS {
+                    return Err(Invalid);
+                }
+                let mut navires = Vec::with_capacity(n / 8);
+                let mut suivant = 0u64;
+                for _ in 0..n {
+                    let numero = suivant.checked_add(r.varint()?).ok_or(Invalid)?;
+                    let numero = u32::try_from(numero).map_err(|_| Invalid)?;
+                    suivant = u64::from(numero) + 1;
+                    let genre = r.u16()?;
+                    let pos = r.pos()?;
+                    let cap = r.u8()?;
+                    let d = r.u8()?;
+                    if d & 0x3e != 0 {
+                        return Err(Invalid);
+                    }
+                    let (unites, embarcations) = (r.u8()?, r.u8()?);
+                    let but = if d & 0x80 != 0 { Some(r.pos()?) } else { None };
+                    let patrouille = if d & 0x40 != 0 { Some(lire_patrouille(&mut r)?) } else { None };
+                    navires.push(NavireVue {
+                        numero,
+                        genre,
+                        pos,
+                        cap,
+                        echoue: d & 1 != 0,
+                        but,
+                        patrouille,
+                        unites,
+                        embarcations,
+                    });
+                }
+                let n = r.count()?;
                 if n > MAX_TIRS_VUS {
                     return Err(Invalid);
                 }
@@ -2283,7 +2377,17 @@ impl ServerMessage {
                     let zombies = u32::try_from(r.varint()?).map_err(|_| Invalid)?;
                     batiments.push(BatimentVue { tile, batiment, occupants, zombies });
                 }
-                ServerMessage::Unites { tick, unites, aeronefs, tirs, explosions, munitions, plateformes, batiments }
+                ServerMessage::Unites {
+                    tick,
+                    unites,
+                    aeronefs,
+                    navires,
+                    tirs,
+                    explosions,
+                    munitions,
+                    plateformes,
+                    batiments,
+                }
             }
             S_FEUX => {
                 let tick = r.u64()?;
