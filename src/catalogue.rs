@@ -20,7 +20,7 @@ use crate::codec::{Invalid, Reader, Result, Writer};
 use crate::geo::{Pos, TileId, ZONES};
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 22;
+pub const FORMAT: u8 = 23;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Identifiant d'objet ou de mod : minuscules ASCII, chiffres, tirets, commence par une lettre.
@@ -378,6 +378,40 @@ pub struct Fret {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct IdAeronef(pub u16);
 
+/// Indice d'un type de navire dans le catalogue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct IdNavire(pub u16);
+
+/// Type de navire compilé (UNITS.md, naval), version minimale : il navigue là où la mer
+/// dépasse son tirant d'eau (G-02), porte des unités et des embarcations ; ni armes, ni
+/// carburant, ni avions.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TypeNavire {
+    /// Identifiant.
+    pub id: String,
+    /// Vitesse (m/s).
+    pub vitesse: f32,
+    /// Taux de virage (rad/s).
+    pub virage: f32,
+    /// Tirant d'eau (m) : il ne va pas là où la mer est moins profonde.
+    pub tirant_eau: f32,
+    /// Longueur hors tout (m).
+    pub longueur: f32,
+    /// Largeur (m).
+    pub largeur: f32,
+    /// Unités à pied à bord au plus.
+    pub passagers: u16,
+    /// Véhicules terrestres à bord au plus.
+    pub vehicules: u16,
+    /// Embarcations à bord au plus (radier), mises à l'eau par `Debarquer`.
+    pub embarcations: u16,
+    /// Engin de débarquement : il s'échoue sur l'estran pour débarquer ses unités, et se
+    /// met à l'eau depuis le radier d'un autre navire.
+    pub embarcation: bool,
+    /// Portée du bruit de ses moteurs en marche (m) : les zombies qui l'entendent y vont.
+    pub portee_bruit: f32,
+}
+
 /// Type d'aéronef compilé (UNITS.md, aérien) : vol, emport, carburant.
 /// Mètres, secondes, litres.
 #[derive(Debug, Clone, PartialEq)]
@@ -587,6 +621,22 @@ pub struct GroupeInitial {
     pub rayon_degage: f32,
     /// Régiment, dont les traits s'appliquent à ses membres (SYSTEMES, traits de régiment).
     pub regiment: Option<IdRegiment>,
+    /// À bord de ce navire au départ (indice dans les navires du scénario) ; sa position
+    /// est alors celle du navire.
+    pub navire: Option<u16>,
+}
+
+/// Navire placé au départ, à flot, ou à bord d'un autre (une embarcation sur le radier).
+#[derive(Debug, Clone, PartialEq)]
+pub struct NavireInitial {
+    /// Type.
+    pub genre: IdNavire,
+    /// Position (celle du porteur s'il est à bord).
+    pub position: Pos,
+    /// Cap ([`cap_scenario`]).
+    pub cap: u8,
+    /// À bord de ce navire (indice plus petit dans les navires du scénario).
+    pub porteur: Option<u16>,
 }
 
 /// Aéronef placé au départ, posé.
@@ -650,6 +700,8 @@ pub struct Scenario {
     pub groupes: Vec<GroupeInitial>,
     /// Aéronefs placés au départ.
     pub aeronefs: Vec<AeronefInitial>,
+    /// Navires placés au départ, un porteur avant ce qu'il porte.
+    pub navires: Vec<NavireInitial>,
     /// Dépôts placés au départ.
     pub depots: Vec<DepotInitial>,
     /// Constructions bâties au départ, dans l'ordre du fichier (un élément empilé après celui du dessous).
@@ -924,6 +976,8 @@ pub struct Contenu {
     pub unites: Vec<TypeUnite>,
     /// Types d'aéronefs, triés par identifiant ; l'indice est un [`IdAeronef`].
     pub aeronefs: Vec<TypeAeronef>,
+    /// Types de navires, triés par identifiant ; l'indice est un [`IdNavire`].
+    pub navires: Vec<TypeNavire>,
     /// Types de constructions, triés par identifiant ; l'indice est un [`IdConstruction`].
     pub constructions: Vec<TypeConstruction>,
     /// Surcharges de marée, triées par identifiant ; une tile n'est surchargée qu'une fois.
@@ -1052,6 +1106,18 @@ impl Catalogue {
     /// Type d'aéronef ; l'indice vient du catalogue lui-même.
     pub fn aeronef(&self, id: IdAeronef) -> Option<&TypeAeronef> {
         self.contenu.aeronefs.get(id.0 as usize)
+    }
+    /// Types de navires.
+    pub fn navires(&self) -> &[TypeNavire] {
+        &self.contenu.navires
+    }
+    /// Type de navire par identifiant.
+    pub fn id_navire(&self, id: &str) -> Option<IdNavire> {
+        self.contenu.navires.binary_search_by(|a| a.id.as_str().cmp(id)).ok().map(|i| IdNavire(i as u16))
+    }
+    /// Type de navire ; l'indice vient du catalogue lui-même.
+    pub fn navire(&self, id: IdNavire) -> Option<&TypeNavire> {
+        self.contenu.navires.get(id.0 as usize)
     }
     /// Types de constructions.
     pub fn constructions(&self) -> &[TypeConstruction] {
@@ -1301,6 +1367,17 @@ fn encode(c: &Contenu) -> Vec<u8> {
             }
         }
     }
+    w.varint(c.navires.len() as u64);
+    for n in &c.navires {
+        w.string(&n.id);
+        for v in [n.vitesse, n.virage, n.tirant_eau, n.longueur, n.largeur, n.portee_bruit] {
+            w.f32(v);
+        }
+        for v in [n.passagers, n.vehicules, n.embarcations] {
+            w.u16(v);
+        }
+        w.u8(u8::from(n.embarcation));
+    }
     w.varint(c.constructions.len() as u64);
     for x in &c.constructions {
         w.string(&x.id);
@@ -1370,6 +1447,14 @@ fn encode(c: &Contenu) -> Vec<u8> {
                     w.u16(x.0);
                 }
             }
+            ecrire_navire(&mut w, g.navire);
+        }
+        w.varint(s.navires.len() as u64);
+        for n in &s.navires {
+            w.u16(n.genre.0);
+            w.pos(n.position);
+            w.u8(n.cap);
+            ecrire_navire(&mut w, n.porteur);
         }
         w.varint(s.aeronefs.len() as u64);
         for a in &s.aeronefs {
@@ -1443,6 +1528,26 @@ fn fini(r: &mut Reader<'_>) -> Result<f32> {
 }
 
 /// Fret d'un véhicule ou d'un aéronef : absent, ou charge utile, volume, citerne et débit.
+/// Navire du scénario à bord duquel on est, s'il y en a un.
+fn ecrire_navire(w: &mut Writer, navire: Option<u16>) {
+    match navire {
+        None => w.u8(0),
+        Some(n) => {
+            w.u8(1);
+            w.u16(n);
+        }
+    }
+}
+
+/// Relit [`ecrire_navire`].
+fn lire_navire(r: &mut Reader) -> Result<Option<u16>> {
+    match r.u8()? {
+        0 => Ok(None),
+        1 => Ok(Some(r.u16()?)),
+        _ => Err(Invalid),
+    }
+}
+
 fn ecrire_fret(w: &mut Writer, fret: &Option<Fret>) {
     match fret {
         None => w.u8(0),
@@ -1907,6 +2012,46 @@ fn decode(b: &[u8]) -> Result<Contenu> {
         return Err(Invalid);
     }
     for _ in 0..n {
+        let id = identifiant(&mut r, c.navires.last().map(|x| x.id.as_str()))?;
+        let mut f = [0.0f32; 6];
+        for v in &mut f {
+            *v = fini(&mut r)?;
+        }
+        let [vitesse, virage, tirant_eau, longueur, largeur, portee_bruit] = f;
+        let (passagers, vehicules, embarcations) = (r.u16()?, r.u16()?, r.u16()?);
+        let embarcation = match r.u8()? {
+            0 => false,
+            1 => true,
+            _ => return Err(Invalid),
+        };
+        if vitesse <= 0.0
+            || virage <= 0.0
+            || tirant_eau < 0.0
+            || longueur <= 0.0
+            || largeur <= 0.0
+            || portee_bruit < 0.0
+        {
+            return Err(Invalid);
+        }
+        c.navires.push(TypeNavire {
+            id,
+            vitesse,
+            virage,
+            tirant_eau,
+            longueur,
+            largeur,
+            passagers,
+            vehicules,
+            embarcations,
+            embarcation,
+            portee_bruit,
+        });
+    }
+    let n = r.count()?;
+    if n > u16::MAX as usize {
+        return Err(Invalid);
+    }
+    for _ in 0..n {
         let id = identifiant(&mut r, c.constructions.last().map(|x| x.id.as_str()))?;
         let categorie = match r.u8()? {
             0 => Categorie::Defenses,
@@ -2062,7 +2207,30 @@ fn decode(b: &[u8]) -> Result<Contenu> {
                 }
                 _ => return Err(Invalid),
             };
-            groupes.push(GroupeInitial { position, cap, membres, rayon_degage, regiment });
+            let navire = lire_navire(&mut r)?;
+            groupes.push(GroupeInitial { position, cap, membres, rayon_degage, regiment, navire });
+        }
+        let mut navires: Vec<NavireInitial> = Vec::new();
+        for k in 0..r.count()? {
+            let genre = IdNavire(r.u16()?);
+            let position = r.pos()?;
+            let cap = r.u8()?;
+            let porteur = lire_navire(&mut r)?;
+            // Un porteur avant ce qu'il porte, qui est une embarcation et lui a un radier.
+            let valide = c.navires.get(genre.0 as usize).is_some_and(|t| {
+                porteur.is_none_or(|p| {
+                    usize::from(p) < k
+                        && t.embarcation
+                        && navires.get(usize::from(p)).is_some_and(|x| c.navires[x.genre.0 as usize].embarcations > 0)
+                })
+            });
+            if !valide {
+                return Err(Invalid);
+            }
+            navires.push(NavireInitial { genre, position, cap, porteur });
+        }
+        if groupes.iter().any(|g| g.navire.is_some_and(|n| usize::from(n) >= navires.len())) {
+            return Err(Invalid);
         }
         let mut aeronefs = Vec::new();
         for _ in 0..r.count()? {
@@ -2150,6 +2318,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             sans_zombie,
             groupes,
             aeronefs,
+            navires,
             depots,
             constructions,
             stocks_lieux,

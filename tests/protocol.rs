@@ -618,6 +618,7 @@ fn unites_et_tirs() {
             },
         ],
         aeronefs: vec![],
+        navires: vec![],
         tirs: vec![tir, TirVue { abat: false, arme: 65_535, ..tir }],
         explosions: vec![
             ExplosionVue { pos: BREST, rayon: 80, incendiaire: false },
@@ -640,6 +641,7 @@ fn unites_et_tirs() {
         tick: 1,
         unites: vec![u(3, None)],
         aeronefs: vec![],
+        navires: vec![],
         tirs: vec![],
         explosions: vec![],
         munitions: vec![],
@@ -656,6 +658,7 @@ fn unites_et_tirs() {
             tick: 1,
             unites: vec![UniteVue { munitions: [Some(1), None, None, None], ..u(3, None) }],
             aeronefs: vec![],
+            navires: vec![],
             tirs: vec![],
             explosions: vec![],
             munitions: vec![],
@@ -670,12 +673,59 @@ fn unites_et_tirs() {
         tick: 1,
         unites: (0..MAX_UNITES_VUES as u32 + 1).map(|n| u(n, None)).collect(),
         aeronefs: vec![],
+        navires: vec![],
         tirs: vec![],
         explosions: vec![],
         munitions: vec![],
         plateformes: vec![],
         batiments: vec![],
     };
+    assert!(ServerMessage::decode(&trop.encode()).is_err());
+}
+
+#[test]
+fn navires_vus() {
+    use beta1_common::protocol::{MAX_NAVIRES_VUS, NavireVue};
+    let n = |numero| NavireVue {
+        numero,
+        genre: 1,
+        pos: BREST,
+        cap: 200,
+        echoue: false,
+        but: None,
+        patrouille: None,
+        unites: 0,
+        embarcations: 2,
+    };
+    let vide = |navires| ServerMessage::Unites {
+        tick: 5,
+        unites: vec![],
+        aeronefs: vec![],
+        navires,
+        tirs: vec![],
+        explosions: vec![],
+        munitions: vec![],
+        plateformes: vec![],
+        batiments: vec![],
+    };
+    let m = vide(vec![
+        n(4),
+        NavireVue { echoue: true, unites: 10, embarcations: 0, but: Some(BREST.offset([300.0, 40.0])), ..n(9) },
+        NavireVue { patrouille: Some(cercle()), ..n(70_000) },
+    ]);
+    assert_eq!(ServerMessage::decode(&m.encode()), Ok(m.clone()));
+    let b = m.encode();
+    for k in 0..b.len() {
+        assert!(ServerMessage::decode(&b[..k]).is_err());
+    }
+    // Drapeau inconnu, trop de navires : refusés.
+    let mut x = vide(vec![n(3)]).encode();
+    // Après les drapeaux : unités et embarcations à bord, puis les cinq listes vides.
+    let k = x.len() - 8;
+    assert_eq!(x[k], 0);
+    x[k] |= 0x02;
+    assert!(ServerMessage::decode(&x).is_err());
+    let trop = vide((0..MAX_NAVIRES_VUS as u32 + 1).map(n).collect());
     assert!(ServerMessage::decode(&trop.encode()).is_err());
 }
 
@@ -715,6 +765,7 @@ fn aeronefs_vus() {
             AeronefVue { emplacement: Some(70_000), ..a(45, PhaseVol::Taxi, None) },
             AeronefVue { emplacement: Some(12), ..a(46, PhaseVol::Pose, Some(BREST)) },
         ],
+        navires: vec![],
         tirs: vec![],
         explosions: vec![],
         munitions: vec![],
@@ -731,6 +782,7 @@ fn aeronefs_vus() {
         tick: 1,
         unites: vec![],
         aeronefs: vec![a(3, PhaseVol::Pose, None)],
+        navires: vec![],
         tirs: vec![],
         explosions: vec![],
         munitions: vec![],
@@ -748,6 +800,7 @@ fn aeronefs_vus() {
         tick: 1,
         unites: vec![],
         aeronefs: (0..MAX_AERONEFS_VUS as u32 + 1).map(|n| a(n, PhaseVol::Pose, None)).collect(),
+        navires: vec![],
         tirs: vec![],
         explosions: vec![],
         munitions: vec![],
@@ -1056,6 +1109,7 @@ fn munitions_en_vol() {
         tick: 40,
         unites: vec![],
         aeronefs: vec![],
+        navires: vec![],
         tirs: vec![],
         explosions: vec![],
         munitions: vec![m(20), m(21), MunitionVue { tireur: u32::MAX, reste: 0, hauteur: 0, ..m(4000) }],
@@ -1075,6 +1129,7 @@ fn munitions_en_vol() {
         tick: 1,
         unites: vec![],
         aeronefs: vec![],
+        navires: vec![],
         tirs: vec![],
         explosions: vec![],
         munitions: (0..MAX_MUNITIONS_VUES as u32 + 1).map(m).collect(),
@@ -1088,6 +1143,7 @@ fn munitions_en_vol() {
         tick: 1,
         unites: vec![],
         aeronefs: vec![],
+        navires: vec![],
         tirs: vec![],
         explosions: vec![],
         munitions: vec![],

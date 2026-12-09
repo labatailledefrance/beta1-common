@@ -111,13 +111,15 @@ pub enum GenreModele {
     Aeronef = 1,
     /// Type de construction.
     Construction = 2,
+    /// Type de navire.
+    Navire = 3,
 }
 
 impl GenreModele {
     /// Fichier de la publication d'assets où sont les modèles de ce genre.
     pub fn fichier(self) -> &'static str {
         match self {
-            GenreModele::Unite | GenreModele::Aeronef => "modeles/vehicules.p24v",
+            GenreModele::Unite | GenreModele::Aeronef | GenreModele::Navire => "modeles/vehicules.p24v",
             GenreModele::Construction => "modeles/constructions.p24v",
         }
     }
@@ -304,6 +306,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             0 => GenreModele::Unite,
             1 => GenreModele::Aeronef,
             2 => GenreModele::Construction,
+            3 => GenreModele::Navire,
             _ => return Err(Invalid),
         };
         let (id, modele) = (r.string()?, r.string()?);
