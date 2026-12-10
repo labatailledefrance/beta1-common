@@ -142,6 +142,7 @@ fn contenu() -> Contenu {
                     rayon_effet: 0.0,
                     efficacite: 1.0,
                     obus: None,
+                    incendiaire: false,
                 }],
                 portee: 250.0,
                 portee_errants: 80.0,
@@ -158,12 +159,25 @@ fn contenu() -> Contenu {
                 portee_bruit: 500.0,
                 tourelle: false,
                 indirect: None,
+                groupe_min: 1,
             },
             TypeArme {
                 id: "m811".into(),
                 munitions: vec![
-                    MunitionArme { ressource: IdRessource(3), rayon_effet: 3.0, efficacite: 1.0, obus: None },
-                    MunitionArme { ressource: IdRessource(2), rayon_effet: 0.0, efficacite: 0.2, obus: None },
+                    MunitionArme {
+                        ressource: IdRessource(3),
+                        rayon_effet: 3.0,
+                        efficacite: 1.0,
+                        obus: None,
+                        incendiaire: true,
+                    },
+                    MunitionArme {
+                        ressource: IdRessource(2),
+                        rayon_effet: 0.0,
+                        efficacite: 0.2,
+                        obus: None,
+                        incendiaire: false,
+                    },
                 ],
                 portee: 1500.0,
                 portee_errants: 400.0,
@@ -180,6 +194,7 @@ fn contenu() -> Contenu {
                 portee_bruit: 2500.0,
                 tourelle: true,
                 indirect: None,
+                groupe_min: 3,
             },
             // Artillerie : tir indirect, un obus par munition.
             TypeArme {
@@ -189,6 +204,7 @@ fn contenu() -> Contenu {
                     rayon_effet: 0.0,
                     efficacite: 1.0,
                     obus: Some(IdBombe(0)),
+                    incendiaire: false,
                 }],
                 portee: 1.0,
                 portee_errants: 0.0,
@@ -205,6 +221,7 @@ fn contenu() -> Contenu {
                 portee_bruit: 15_000.0,
                 tourelle: false,
                 indirect: Some(TirIndirect { portee_min: 4500.0, portee_max: 40_000.0, mise_en_batterie: 60.0 }),
+                groupe_min: 1,
             },
         ],
         unites: vec![
@@ -218,6 +235,10 @@ fn contenu() -> Contenu {
                 vehicule: None,
                 sanitaire: false,
                 reaffectation: Some(IdUnite(1)),
+                infirmier: false,
+                guidage: 3000.0,
+                reconnaissance: 0.0,
+                experience: 0.3,
             },
             TypeUnite {
                 id: "fusilier".into(),
@@ -229,6 +250,10 @@ fn contenu() -> Contenu {
                 vehicule: None,
                 sanitaire: true,
                 reaffectation: None,
+                infirmier: true,
+                guidage: 0.0,
+                reconnaissance: 2000.0,
+                experience: 0.0,
             },
             TypeUnite {
                 id: "vbci".into(),
@@ -256,6 +281,10 @@ fn contenu() -> Contenu {
                 }),
                 sanitaire: false,
                 reaffectation: None,
+                infirmier: false,
+                guidage: 0.0,
+                reconnaissance: 0.0,
+                experience: 0.0,
             },
         ],
         bombes: vec![TypeBombe {
@@ -264,6 +293,7 @@ fn contenu() -> Contenu {
             portee_largage: 5000.0,
             vitesse: 250.0,
             precision: 10.0,
+            ecart_sans_guidage: 30.0,
             rayon_letal: 30.0,
             rayon_souffle: 80.0,
             rayon_feu: 0.0,
@@ -480,7 +510,7 @@ fn hash_change_avec_le_contenu() {
 
 #[test]
 fn refus() {
-    let cas: [fn(&mut Contenu); 106] = [
+    let cas: [fn(&mut Contenu); 115] = [
         // Santé : poste vers soi ou vers un véhicule, régiments, hôpital, règles.
         |c| c.unites[0].reaffectation = Some(IdUnite(0)),
         |c| c.unites[0].reaffectation = Some(IdUnite(2)),
@@ -597,6 +627,17 @@ fn refus() {
         |c| c.aeronefs[0].fret = None,
         |c| c.aeronefs[0].largage.as_mut().unwrap().plateforme = IdConstruction(9),
         |c| c.scenarios[0].aeronefs[0].genre = IdAeronef(1),
+        // Nouvelles unités : obus incendiaire, groupe nul, écart sans guidage sous la précision,
+        // infirmier en véhicule, guidage, drones et expérience hors bornes, stabilisation > 1.
+        |c| c.armes[2].munitions[0].incendiaire = true,
+        |c| c.armes[1].groupe_min = 0,
+        |c| c.bombes[0].ecart_sans_guidage = 5.0,
+        |c| c.unites[2].infirmier = true,
+        |c| c.unites[0].guidage = -1.0,
+        |c| c.unites[0].guidage = 50_000.0,
+        |c| c.unites[1].reconnaissance = 9_000.0,
+        |c| c.unites[0].experience = 1.5,
+        |c| c.sante.as_mut().unwrap().stabilisation = 1.5,
     ];
     for (k, f) in cas.iter().enumerate() {
         let mut c = contenu();

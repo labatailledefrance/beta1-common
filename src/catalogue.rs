@@ -20,7 +20,7 @@ use crate::codec::{Invalid, Reader, Result, Writer};
 use crate::geo::{Pos, TileId, ZONES};
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 23;
+pub const FORMAT: u8 = 24;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Identifiant d'objet ou de mod : minuscules ASCII, chiffres, tirets, commence par une lettre.
@@ -181,6 +181,10 @@ pub struct TypeArme {
     /// (mission de feu, D-02) des obus qui volent jusqu'à leur point d'impact ; ses
     /// munitions ont chacune leur obus. Elle ne tire jamais au contact.
     pub indirect: Option<TirIndirect>,
+    /// Zombies au moins dans le rayon d'effet de sa munition, autour de la cible, pour
+    /// qu'elle tire (au moins 1) : une roquette ou un missile antichar ne part que sur un
+    /// groupe, pas sur un zombie seul (1 : tout zombie).
+    pub groupe_min: u16,
 }
 
 /// Tir indirect d'une arme (artillerie) : mètres, secondes.
@@ -211,6 +215,10 @@ pub struct MunitionArme {
     /// Tir indirect : l'obus tiré (vol, souffle, feu, bruit), décrit comme une bombe ; `None`
     /// pour une arme à tir direct.
     pub obus: Option<IdBombe>,
+    /// Munition incendiaire (lance-flammes, grenade incendiaire ; tir direct seulement) : au
+    /// lieu d'abattre, elle enflamme le zombie touché (ceux de son rayon d'effet) et allume la
+    /// végétation au point d'impact.
+    pub incendiaire: bool,
 }
 
 impl TypeArme {
@@ -238,8 +246,11 @@ pub struct TypeBombe {
     pub portee_largage: f32,
     /// Vitesse moyenne de son vol, du largage à l'impact (m/s).
     pub vitesse: f32,
-    /// Écart de l'impact au point visé, au plus (m).
+    /// Écart de l'impact au point visé, au plus (m), quand un JTAC guide la frappe
+    /// ([`TypeUnite::guidage`]).
     pub precision: f32,
+    /// Écart de l'impact au point visé, au plus (m), sans JTAC : au moins la précision.
+    pub ecart_sans_guidage: f32,
     /// Rayon où le souffle tue à coup sûr (m).
     pub rayon_letal: f32,
     /// Rayon où le souffle peut encore tuer, de moins en moins (m), au moins le rayon létal.
@@ -300,10 +311,25 @@ pub struct TypeUnite {
     /// Poste à l'arrière d'un amputé de ce type, pertinent pour son métier (A-18) : un autre
     /// type d'unité, non combattant ; sans poste, l'amputé devient blessé de guerre.
     pub reaffectation: Option<IdUnite>,
+    /// Infirmier de combat (A-18), un fantassin : il soigne les blessés légers à portée avec
+    /// sa trousse et stabilise les blessés graves ([`ReglesSante`]).
+    pub infirmier: bool,
+    /// JTAC : distance (m) sous laquelle il guide une frappe (bombe, obus, roquette) sur son
+    /// point visé, qui a alors la précision de sa bombe ; 0 : il ne guide pas.
+    pub guidage: f32,
+    /// Rayon (m) de ses drones de reconnaissance : les tiles à cette distance s'activent ;
+    /// 0 : sans drones.
+    pub reconnaissance: f32,
+    /// Expérience au départ, dans [0, 1] (A-18) : celle des forces spéciales.
+    pub experience: f32,
 }
 
 /// Armes d'une unité au plus.
 pub const MAX_ARMES_UNITE: usize = 4;
+/// Portée de guidage d'un JTAC au plus (m).
+pub const GUIDAGE_MAX: f32 = 20_000.0;
+/// Rayon des drones de reconnaissance au plus (m) : il active les tiles qu'il couvre.
+pub const RECONNAISSANCE_MAX: f32 = 5_000.0;
 
 /// Une arme d'une unité et ses coups au départ, munition par munition.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -938,6 +964,14 @@ regles_sante! {
         risque_decontamination,
         /// Corps ramassés par minute et par personne qui décontamine.
         debit_decontamination,
+        /// Portée des soins d'un infirmier (m).
+        rayon_soins,
+        /// Matériel médical de la trousse d'un infirmier.
+        trousse,
+        /// Vitesse du délai avant la mort d'un blessé grave stabilisé par un infirmier, dans [0, 1].
+        stabilisation,
+        /// Matériel médical par heure pour stabiliser un blessé grave.
+        materiel_stabilisation_par_heure,
     }
 }
 
@@ -1246,6 +1280,7 @@ fn encode(c: &Contenu) -> Vec<u8> {
                     w.u16(b.0);
                 }
             }
+            w.u8(u8::from(m.incendiaire));
         }
         for v in [a.portee, a.portee_errants, a.intervalle] {
             w.f32(v);
@@ -1271,6 +1306,7 @@ fn encode(c: &Contenu) -> Vec<u8> {
                 }
             }
         }
+        w.u16(a.groupe_min);
     }
     w.varint(c.bombes.len() as u64);
     for b in &c.bombes {
@@ -1280,6 +1316,7 @@ fn encode(c: &Contenu) -> Vec<u8> {
         {
             w.f32(v);
         }
+        w.f32(b.ecart_sans_guidage);
     }
     w.varint(c.combustibles.len() as u64);
     for x in &c.combustibles {
@@ -1318,12 +1355,13 @@ fn encode(c: &Contenu) -> Vec<u8> {
                 ecrire_fret(&mut w, &v.fret);
             }
         }
-        match u.reaffectation {
-            None => w.u8(u8::from(u.sanitaire)),
-            Some(x) => {
-                w.u8(u8::from(u.sanitaire) | 2);
-                w.u16(x.0);
-            }
+        let drapeaux = u8::from(u.sanitaire) | u8::from(u.reaffectation.is_some()) << 1 | u8::from(u.infirmier) << 2;
+        w.u8(drapeaux);
+        if let Some(x) = u.reaffectation {
+            w.u16(x.0);
+        }
+        for v in [u.guidage, u.reconnaissance, u.experience] {
+            w.f32(v);
         }
     }
     w.varint(c.aeronefs.len() as u64);
@@ -1691,9 +1729,15 @@ fn decode(b: &[u8]) -> Result<Contenu> {
                     1 => Some(IdBombe(r.u16()?)),
                     _ => return Err(Invalid),
                 },
+                incendiaire: match r.u8()? {
+                    0 => false,
+                    1 => true,
+                    _ => return Err(Invalid),
+                },
             };
             if m.rayon_effet < 0.0
                 || !(0.0..=1.0).contains(&m.efficacite)
+                || (m.incendiaire && m.obus.is_some())
                 || munitions.iter().any(|x| x.ressource == m.ressource)
             {
                 return Err(Invalid);
@@ -1729,6 +1773,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
         if munitions.iter().any(|m| m.obus.is_some() != indirect.is_some()) {
             return Err(Invalid);
         }
+        let groupe_min = r.u16()?;
         let valide = portee > 0.0
             && (0.0..=portee).contains(&portee_errants)
             && intervalle > 0.0
@@ -1739,6 +1784,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             && (0.0..=reaction[1]).contains(&reaction[0])
             && distance_touche > 0.0
             && portee_bruit >= 0.0
+            && groupe_min >= 1
             && [touche_pres, touche_plancher, facteur_mouvement].iter().all(|p| (0.0..=1.0).contains(p));
         if !valide {
             return Err(Invalid);
@@ -1761,6 +1807,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             portee_bruit,
             tourelle,
             indirect,
+            groupe_min,
         });
     }
     let n = r.count()?;
@@ -1773,9 +1820,11 @@ fn decode(b: &[u8]) -> Result<Contenu> {
         let (portee_largage, vitesse, precision) = (fini(&mut r)?, fini(&mut r)?, fini(&mut r)?);
         let (rayon_letal, rayon_souffle, rayon_feu, portee_bruit) =
             (fini(&mut r)?, fini(&mut r)?, fini(&mut r)?, fini(&mut r)?);
+        let ecart_sans_guidage = fini(&mut r)?;
         let valide = portee_largage > 0.0
             && vitesse > 0.0
             && precision >= 0.0
+            && ecart_sans_guidage >= precision
             && rayon_letal >= 0.0
             && rayon_souffle >= rayon_letal
             && rayon_feu >= 0.0
@@ -1789,6 +1838,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             portee_largage,
             vitesse,
             precision,
+            ecart_sans_guidage,
             rayon_letal,
             rayon_souffle,
             rayon_feu,
@@ -1899,11 +1949,21 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             return Err(Invalid);
         }
         let drapeaux = r.u8()?;
-        if drapeaux & !3 != 0 {
+        if drapeaux & !7 != 0 {
             return Err(Invalid);
         }
         // Vérifiée une fois tous les types lus : elle peut viser un type d'après.
         let reaffectation = if drapeaux & 2 != 0 { Some(IdUnite(r.u16()?)) } else { None };
+        let infirmier = drapeaux & 4 != 0;
+        let (guidage, reconnaissance, experience) = (fini(&mut r)?, fini(&mut r)?, fini(&mut r)?);
+        // Un infirmier est un fantassin ; drones et guidage à portée bornée.
+        let valide = !(infirmier && vehicule.is_some())
+            && (0.0..=GUIDAGE_MAX).contains(&guidage)
+            && (0.0..=RECONNAISSANCE_MAX).contains(&reconnaissance)
+            && (0.0..=1.0).contains(&experience);
+        if !valide {
+            return Err(Invalid);
+        }
         c.unites.push(TypeUnite {
             id,
             itineraire,
@@ -1914,6 +1974,10 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             seuil_alerte,
             sanitaire: drapeaux & 1 != 0,
             reaffectation,
+            infirmier,
+            guidage,
+            reconnaissance,
+            experience,
         });
     }
     // Un poste à l'arrière est un fantassin, autre que soi.
@@ -2345,6 +2409,10 @@ fn decode(b: &[u8]) -> Result<Contenu> {
         1 => Some(ReglesSante::lire(&mut r, &c)?),
         _ => return Err(Invalid),
     };
+    // Un facteur de vitesse du délai : au plus 1.
+    if c.sante.is_some_and(|s| s.stabilisation > 1.0) {
+        return Err(Invalid);
+    }
     for _ in 0..r.count()? {
         let module = r.string()?;
         if !c.mods.iter().any(|(m, _)| *m == module) {
