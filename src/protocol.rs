@@ -532,23 +532,35 @@ pub struct AlerteVue {
     pub depuis: u64,
 }
 
-/// Unités et aéronefs au plus dans un [`ServerMessage::Positions`] : environ 6 octets
+/// Unités, aéronefs et navires au plus dans un [`ServerMessage::Positions`] : environ 6 octets
 /// chacun, soit 100 ko toutes les 2 s au plus ; au-delà de quelques milliers
 /// d'unités, n'envoyer que ce qui a bougé (H-05).
 pub const MAX_POSITIONS: usize = 16_384;
 /// Cases d'une [`PositionVue`] par côté de tile : 256 cases de 3,9 m.
 pub const CASES_POSITION: usize = 256;
 
-/// Une unité ou un aéronef, où qu'il soit : de quoi le montrer sur la carte et le
-/// globe (C-02), à la case de 3,9 m près.
+/// Ce qu'est une [`PositionVue`] : son `genre` est un indice dans la liste du catalogue
+/// de cette sorte.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Sorte {
+    /// Une unité (soldat ou véhicule terrestre).
+    Unite = 0,
+    /// Un aéronef.
+    Aeronef = 1,
+    /// Un navire.
+    Navire = 2,
+}
+
+/// Une unité, un aéronef ou un navire, où qu'il soit : de quoi le montrer sur la carte
+/// et le globe (C-02), à la case de 3,9 m près.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PositionVue {
-    /// Numéro (même suite que les unités et les aéronefs).
+    /// Numéro (même suite que les unités, les aéronefs et les navires).
     pub numero: u32,
-    /// Type : indice dans les unités du catalogue, ou dans ses aéronefs.
+    /// Type : indice dans les unités, les aéronefs ou les navires du catalogue, selon `sorte`.
     pub genre: u16,
-    /// C'est un aéronef.
-    pub aeronef: bool,
+    /// Unité, aéronef ou navire.
+    pub sorte: Sorte,
     /// Tile.
     pub tile: TileId,
     /// Case dans la tile, sur chaque axe (de -500 m à +500 m).
@@ -557,11 +569,11 @@ pub struct PositionVue {
 
 impl PositionVue {
     /// Position `pos` ramenée à sa case.
-    pub fn new(numero: u32, genre: u16, aeronef: bool, pos: Pos) -> PositionVue {
+    pub fn new(numero: u32, genre: u16, sorte: Sorte, pos: Pos) -> PositionVue {
         let p = pos.normalized();
         let n = CASES_POSITION as f32;
         let case = |x: f32| ((x + 500.0) / 1000.0 * n).floor().clamp(0.0, n - 1.0) as u8;
-        PositionVue { numero, genre, aeronef, tile: p.tile, case: [case(p.local[0]), case(p.local[1])] }
+        PositionVue { numero, genre, sorte, tile: p.tile, case: [case(p.local[0]), case(p.local[1])] }
     }
 
     /// Centre de sa case.
@@ -1408,7 +1420,7 @@ pub enum ServerMessage {
         /// Alertes, (unité, genre) strictement croissants, [`MAX_ALERTES`] au plus.
         alertes: Vec<AlerteVue>,
     },
-    /// Toutes les unités et tous les aéronefs du monde, toutes les 2 s, le même message
+    /// Toutes les unités, tous les aéronefs et tous les navires à flot du monde, toutes les 2 s, le même message
     /// pour tous les clients : la carte et le globe les montrent en permanence (C-02),
     /// au-delà des unités proches de la vue ([`ServerMessage::Unites`]).
     Positions {
@@ -2004,7 +2016,7 @@ impl ServerMessage {
                     for p in g {
                         w.varint(u64::from(p.numero).saturating_sub(suivant));
                         suivant = u64::from(p.numero) + 1;
-                        w.varint(u64::from(p.genre) << 1 | u64::from(p.aeronef));
+                        w.varint(u64::from(p.genre) << 2 | p.sorte as u64);
                         w.u8(p.case[0]);
                         w.u8(p.case[1]);
                     }
@@ -2595,9 +2607,15 @@ impl ServerMessage {
                         let numero = u32::try_from(numero).map_err(|_| Invalid)?;
                         suivant = u64::from(numero) + 1;
                         let g = r.varint()?;
-                        let genre = u16::try_from(g >> 1).map_err(|_| Invalid)?;
+                        let genre = u16::try_from(g >> 2).map_err(|_| Invalid)?;
+                        let sorte = match g & 3 {
+                            0 => Sorte::Unite,
+                            1 => Sorte::Aeronef,
+                            2 => Sorte::Navire,
+                            _ => return Err(Invalid),
+                        };
                         let case = [r.u8()?, r.u8()?];
-                        positions.push(PositionVue { numero, genre, aeronef: g & 1 == 1, tile, case });
+                        positions.push(PositionVue { numero, genre, sorte, tile, case });
                     }
                 }
                 ServerMessage::Positions { tick, positions }
