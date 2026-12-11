@@ -20,7 +20,7 @@ use crate::codec::{Invalid, Reader, Result, Writer};
 use crate::geo::{Pos, TileId, ZONES};
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 24;
+pub const FORMAT: u8 = 25;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Identifiant d'objet ou de mod : minuscules ASCII, chiffres, tirets, commence par une lettre.
@@ -471,6 +471,9 @@ pub struct TypeAeronef {
     /// Fret : des lots de ressources, comme un véhicule logistique (un avion de transport) ;
     /// chargés et déchargés posé, à un dépôt à portée.
     pub fret: Option<Fret>,
+    /// Rayon (m) de sa reconnaissance en vol (drone : Spy'Ranger) : les tiles à cette
+    /// distance de son point d'observation s'activent ; 0 : aucune.
+    pub reconnaissance: f32,
 }
 
 /// Ce qu'un avion a de plus qu'un hélicoptère : il roule sur une piste et ne tient pas en l'air sur place.
@@ -1404,6 +1407,7 @@ fn encode(c: &Contenu) -> Vec<u8> {
                 }
             }
         }
+        w.f32(a.reconnaissance);
     }
     w.varint(c.navires.len() as u64);
     for n in &c.navires {
@@ -2054,6 +2058,10 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             }
             _ => return Err(Invalid),
         };
+        let reconnaissance = fini(&mut r)?;
+        if !(0.0..=RECONNAISSANCE_MAX).contains(&reconnaissance) {
+            return Err(Invalid);
+        }
         c.aeronefs.push(TypeAeronef {
             id,
             vitesse,
@@ -2069,6 +2077,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             emport,
             fret,
             largage,
+            reconnaissance,
         });
     }
     let n = r.count()?;
