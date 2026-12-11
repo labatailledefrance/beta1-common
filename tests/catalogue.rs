@@ -339,6 +339,7 @@ fn contenu() -> Contenu {
                     descente: 7.0,
                     intervalle: 60.0,
                 }),
+                reconnaissance: 0.0,
             },
             TypeAeronef {
                 id: "rafale-c-aasm".into(),
@@ -361,6 +362,7 @@ fn contenu() -> Contenu {
                 emport: Some((IdBombe(0), 6)),
                 fret: None,
                 largage: None,
+                reconnaissance: 3000.0,
             },
         ],
         navires: vec![
@@ -510,7 +512,7 @@ fn hash_change_avec_le_contenu() {
 
 #[test]
 fn refus() {
-    let cas: [fn(&mut Contenu); 115] = [
+    let cas: [fn(&mut Contenu); 117] = [
         // Santé : poste vers soi ou vers un véhicule, régiments, hôpital, règles.
         |c| c.unites[0].reaffectation = Some(IdUnite(0)),
         |c| c.unites[0].reaffectation = Some(IdUnite(2)),
@@ -638,6 +640,9 @@ fn refus() {
         |c| c.unites[1].reconnaissance = 9_000.0,
         |c| c.unites[0].experience = 1.5,
         |c| c.sante.as_mut().unwrap().stabilisation = 1.5,
+        // Reconnaissance d'un aéronef hors bornes.
+        |c| c.aeronefs[1].reconnaissance = -1.0,
+        |c| c.aeronefs[1].reconnaissance = 9_000.0,
     ];
     for (k, f) in cas.iter().enumerate() {
         let mut c = contenu();
