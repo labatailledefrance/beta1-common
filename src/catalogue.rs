@@ -20,7 +20,7 @@ use crate::codec::{Invalid, Reader, Result, Writer};
 use crate::geo::{Pos, TileId, ZONES};
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 25;
+pub const FORMAT: u8 = 26;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Identifiant d'objet ou de mod : minuscules ASCII, chiffres, tirets, commence par une lettre.
@@ -587,6 +587,21 @@ pub struct TypeConstruction {
     pub emplacement: Option<Emplacement>,
     /// Hôpital de campagne : on y opère les blessés graves (A-18).
     pub hopital: Option<Hopital>,
+    /// Incinérateur : on y brûle les corps (A-16) ; un par commune au plus.
+    pub incinerateur: Option<Incinerateur>,
+}
+
+/// Ce qu'un incinérateur a de plus qu'une autre construction (A-16) : bâti, il est aussi un
+/// dépôt, où l'on porte les corps et le combustible.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Incinerateur {
+    /// Corps brûlés par heure, au plus.
+    pub debit: f32,
+    /// Distance où ses équipes cherchent les corps, dans sa commune (m).
+    pub portee: f32,
+    /// Combustible brûlé par corps : (ressource, quantité) ; sans combustible, il s'arrête.
+    /// Aucun : il brûle sans.
+    pub combustible: Option<(IdRessource, f32)>,
 }
 
 /// Ce qu'un hôpital de campagne a de plus qu'une autre construction (A-18).
@@ -1441,7 +1456,8 @@ fn encode(c: &Contenu) -> Vec<u8> {
         w.f32(x.duree);
         w.u8(u8::from(x.franchissable)
             | if x.emplacement.is_some() { 2 } else { 0 }
-            | if x.hopital.is_some() { 4 } else { 0 });
+            | if x.hopital.is_some() { 4 } else { 0 }
+            | if x.incinerateur.is_some() { 8 } else { 0 });
         if let Some(e) = x.emplacement {
             w.f32(e.portee);
             w.u8(e.gabarit as u8);
@@ -1449,6 +1465,18 @@ fn encode(c: &Contenu) -> Vec<u8> {
         if let Some(h) = x.hopital {
             w.u16(h.lits);
             w.f32(h.rayon);
+        }
+        if let Some(i) = x.incinerateur {
+            w.f32(i.debit);
+            w.f32(i.portee);
+            match i.combustible {
+                Some((r, q)) => {
+                    w.u8(1);
+                    w.u16(r.0);
+                    w.f32(q);
+                }
+                None => w.u8(0),
+            }
         }
     }
     w.varint(c.regiments.len() as u64);
@@ -2156,7 +2184,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
         let batisseurs_min = r.u16()?;
         let duree = fini(&mut r)?;
         let drapeaux = r.u8()?;
-        if drapeaux & !7 != 0 {
+        if drapeaux & !15 != 0 {
             return Err(Invalid);
         }
         let emplacement = if drapeaux & 2 != 0 {
@@ -2174,6 +2202,27 @@ fn decode(b: &[u8]) -> Result<Contenu> {
                 return Err(Invalid);
             }
             Some(Hopital { lits, rayon })
+        } else {
+            None
+        };
+        let incinerateur = if drapeaux & 8 != 0 {
+            let (debit, portee) = (fini(&mut r)?, fini(&mut r)?);
+            let combustible = match r.u8()? {
+                0 => None,
+                1 => {
+                    let x = ressource(&mut r, &c)?;
+                    let q = fini(&mut r)?;
+                    if q <= 0.0 {
+                        return Err(Invalid);
+                    }
+                    Some((x, q))
+                }
+                _ => return Err(Invalid),
+            };
+            if debit <= 0.0 || portee <= 0.0 {
+                return Err(Invalid);
+            }
+            Some(Incinerateur { debit, portee, combustible })
         } else {
             None
         };
@@ -2199,6 +2248,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             franchissable: drapeaux & 1 != 0,
             emplacement,
             hopital,
+            incinerateur,
         });
     }
     // Plateformes de largage : des constructions du catalogue.

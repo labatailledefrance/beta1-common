@@ -532,6 +532,36 @@ pub struct AlerteVue {
     pub depuis: u64,
 }
 
+/// Totaux de la partie, au bandeau (D-04), les mêmes pour tous les joueurs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Bilan {
+    /// Zombies éliminés depuis le début (tirs, souffle, feu).
+    pub elimines: u64,
+    /// Corps de zombies brûlés dans un incinérateur.
+    pub incineres: u64,
+    /// Zombies encore en vie dans la partie.
+    pub restants: u64,
+}
+
+/// État d'une commune dans la vue contrôle (C-02, A-19) : sa couleur s'en déduit
+/// (rouge : zombies ; sinon jaune : cadavres ; sinon vert si la mairie est reprise).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EtatCommune {
+    /// Code numérique de la commune ([`commune_code`](crate::tile::codes::commune_code)).
+    pub code: u32,
+    /// Zombies en vie sur sa surface.
+    pub zombies: u32,
+    /// Cadavres restants sur sa surface (au sol et en tas).
+    pub corps: u32,
+    /// Sa mairie est reprise.
+    pub mairie: bool,
+    /// Un incinérateur y est posé, en chantier ou bâti : on n'en pose pas un second (A-16).
+    pub incinerateur: bool,
+}
+
+/// Communes au plus dans un [`ServerMessage::Controle`] : environ 7 octets chacune.
+pub const MAX_COMMUNES_CONTROLE: usize = 4096;
+
 /// Unités, aéronefs et navires au plus dans un [`ServerMessage::Positions`] : environ 6 octets
 /// chacun, soit 100 ko toutes les 2 s au plus ; au-delà de quelques milliers
 /// d'unités, n'envoyer que ce qui a bougé (H-05).
@@ -966,6 +996,14 @@ pub enum Consigne {
     Decontaminer {
         /// Centre de la zone.
         zone: Pos,
+    },
+    /// Affectation à un incinérateur (A-16) : les personnes sanitaires (le catalogue le dit)
+    /// vont seules chercher les corps de sa commune, le plus proche d'abord, et les y portent ;
+    /// un véhicule qui a du fret y devient leur camion : il s'arrête près des corps, elles le
+    /// chargent au maximum, il les ramène à l'incinérateur. Les autres l'ignorent.
+    Incinerer {
+        /// Numéro de l'incinérateur (une construction).
+        site: u32,
     },
 }
 
@@ -1429,6 +1467,17 @@ pub enum ServerMessage {
         /// Positions, (tile, numéro) strictement croissants, [`MAX_POSITIONS`] au plus.
         positions: Vec<PositionVue>,
     },
+    /// Vue contrôle (C-02) et bandeau (D-04) : les totaux de la partie, et l'état des
+    /// communes qui ont changé depuis le dernier envoi à ce client (à la connexion, toutes,
+    /// en plusieurs messages, les plus proches de la vue d'abord).
+    Controle {
+        /// Tick de cet état.
+        tick: u64,
+        /// Totaux de la partie.
+        bilan: Bilan,
+        /// Communes, codes strictement croissants, [`MAX_COMMUNES_CONTROLE`] au plus.
+        communes: Vec<EtatCommune>,
+    },
 }
 
 const C_HELLO: u8 = 1;
@@ -1450,6 +1499,7 @@ const CONSIGNE_DECONTAMINER: u8 = 11;
 const CONSIGNE_ENTRER: u8 = 12;
 const CONSIGNE_MISSION_DE_FEU: u8 = 13;
 const CONSIGNE_LARGUER: u8 = 14;
+const CONSIGNE_INCINERER: u8 = 15;
 const VERS_DEPOT: u8 = 0;
 const VERS_POINT: u8 = 1;
 const VERS_UNITE: u8 = 2;
@@ -1469,6 +1519,7 @@ const S_CORPS: u8 = 13;
 const S_CARGAISONS: u8 = 14;
 const S_ALERTES: u8 = 15;
 const S_POSITIONS: u8 = 16;
+const S_CONTROLE: u8 = 17;
 /// Bit des drapeaux d'un aéronef : il suit un axe de frappe.
 const A_FRAPPE: u8 = 0x20;
 /// Bit des drapeaux d'un aéronef : il a un emplacement.
@@ -1551,6 +1602,10 @@ impl ClientMessage {
                     Consigne::Decontaminer { zone } => {
                         w.u8(CONSIGNE_DECONTAMINER);
                         w.pos(*zone);
+                    }
+                    Consigne::Incinerer { site } => {
+                        w.u8(CONSIGNE_INCINERER);
+                        w.varint(u64::from(*site));
                     }
                     Consigne::MissionDeFeu { centre, rayon, coups } => {
                         w.u8(CONSIGNE_MISSION_DE_FEU);
@@ -1640,6 +1695,9 @@ impl ClientMessage {
                     }
                     CONSIGNE_BATIR => Consigne::Batir { zone: r.pos()? },
                     CONSIGNE_DECONTAMINER => Consigne::Decontaminer { zone: r.pos()? },
+                    CONSIGNE_INCINERER => {
+                        Consigne::Incinerer { site: u32::try_from(r.varint()?).map_err(|_| Invalid)? }
+                    }
                     CONSIGNE_MISSION_DE_FEU => {
                         let (centre, rayon, coups) = (r.pos()?, r.u16()?, r.u16()?);
                         if rayon > RAYON_MISSION_MAX || coups == 0 {
@@ -2020,6 +2078,22 @@ impl ServerMessage {
                         w.u8(p.case[0]);
                         w.u8(p.case[1]);
                     }
+                }
+            }
+            ServerMessage::Controle { tick, bilan, communes } => {
+                w.u8(S_CONTROLE);
+                w.u64(*tick);
+                w.varint(bilan.elimines);
+                w.varint(bilan.incineres);
+                w.varint(bilan.restants);
+                w.varint(communes.len() as u64);
+                let mut suivant = 0u64;
+                for c in communes {
+                    w.varint(u64::from(c.code).saturating_sub(suivant));
+                    suivant = u64::from(c.code) + 1;
+                    w.varint(u64::from(c.zombies));
+                    w.varint(u64::from(c.corps));
+                    w.u8(u8::from(c.mairie) | if c.incinerateur { 2 } else { 0 });
                 }
             }
             ServerMessage::Itineraires { tick, itineraires } => {
@@ -2619,6 +2693,35 @@ impl ServerMessage {
                     }
                 }
                 ServerMessage::Positions { tick, positions }
+            }
+            S_CONTROLE => {
+                let tick = r.u64()?;
+                let bilan = Bilan { elimines: r.varint()?, incineres: r.varint()?, restants: r.varint()? };
+                let n = r.count()?;
+                if n > MAX_COMMUNES_CONTROLE {
+                    return Err(Invalid);
+                }
+                let mut communes = Vec::with_capacity(n);
+                let mut suivant = 0u64;
+                for _ in 0..n {
+                    let code = suivant.checked_add(r.varint()?).ok_or(Invalid)?;
+                    let code = u32::try_from(code).map_err(|_| Invalid)?;
+                    suivant = u64::from(code) + 1;
+                    let zombies = u32::try_from(r.varint()?).map_err(|_| Invalid)?;
+                    let corps = u32::try_from(r.varint()?).map_err(|_| Invalid)?;
+                    let drapeaux = r.u8()?;
+                    if drapeaux & !3 != 0 {
+                        return Err(Invalid);
+                    }
+                    communes.push(EtatCommune {
+                        code,
+                        zombies,
+                        corps,
+                        mairie: drapeaux & 1 != 0,
+                        incinerateur: drapeaux & 2 != 0,
+                    });
+                }
+                ServerMessage::Controle { tick, bilan, communes }
             }
             S_ITINERAIRES => {
                 let tick = r.u64()?;

@@ -463,6 +463,30 @@ pub struct Communes {
     pub outside: Option<Bitmap>,
 }
 
+impl Communes {
+    /// Code de la commune au point `local` (m, centré sur la tile), case de 2 m ; `None` en
+    /// mer ou à l'étranger.
+    pub fn code_en(&self, local: [f32; 2]) -> Option<u32> {
+        let case = |v: f32| (((v + 500.0) / 2.0).floor().max(0.0) as usize).min(GRID - 1);
+        let (a, b) = (case(local[0]), case(local[1]));
+        let k = match (&self.map, &self.outside) {
+            (Some(m), _) => usize::from(*m.get(b * GRID + a)?),
+            (None, Some(o)) if o.get(a, b) => return None,
+            _ => 0,
+        };
+        self.fragments.get(k).map(|f| f.code)
+    }
+
+    /// Code de la commune de la case de 10 m des corps qui contient `local` : celui de son
+    /// centre. Le serveur et le client y rattachent un incinérateur (un par commune, A-16).
+    pub fn code_10m(&self, local: [f32; 2]) -> Option<u32> {
+        use crate::protocol::{CASE_CORPS, CASES_CORPS};
+        let n = (CASES_CORPS - 1) as f32;
+        let centre = |v: f32| (((v + 500.0) / CASE_CORPS).floor().clamp(0.0, n) + 0.5) * CASE_CORPS - 500.0;
+        self.code_en([centre(local[0]), centre(local[1])])
+    }
+}
+
 /// Section [`SectionId::Communes`](super::SectionId::Communes).
 pub fn communes(b: &[u8]) -> Result<Communes> {
     let mut r = Reader::new(b);

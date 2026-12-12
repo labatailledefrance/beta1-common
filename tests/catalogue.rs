@@ -3,10 +3,10 @@
 use beta1_common::catalogue::{
     AeronefInitial, Catalogue, Categorie, ClasseItineraire, ConstructionInitiale, Contenu, DepotInitial, Dotation,
     Emplacement, Fret, Gabarit, GroupeInitial, Hopital, IdAeronef, IdArme, IdBombe, IdCombustible, IdConstruction,
-    IdItineraire, IdNavire, IdRegiment, IdRessource, IdUnite, IdZombie, LargageFret, Motorisation, MunitionArme,
-    NavireInitial, Regiment, ReglesSante, Scenario, StocksLieux, SurchargeMaree, Textes, TirIndirect, TypeAeronef,
-    TypeArme, TypeBombe, TypeCombustible, TypeConstruction, TypeNavire, TypeRessource, TypeUnite, TypeZombie,
-    UniteCompte, VoilureFixe,
+    IdItineraire, IdNavire, IdRegiment, IdRessource, IdUnite, IdZombie, Incinerateur, LargageFret, Motorisation,
+    MunitionArme, NavireInitial, Regiment, ReglesSante, Scenario, StocksLieux, SurchargeMaree, Textes, TirIndirect,
+    TypeAeronef, TypeArme, TypeBombe, TypeCombustible, TypeConstruction, TypeNavire, TypeRessource, TypeUnite,
+    TypeZombie, UniteCompte, VoilureFixe,
 };
 use beta1_common::geo::{Pos, TileId};
 
@@ -408,6 +408,7 @@ fn contenu() -> Contenu {
                 franchissable: false,
                 emplacement: None,
                 hopital: None,
+                incinerateur: None,
             },
             TypeConstruction {
                 id: "emplacement-avion".into(),
@@ -423,6 +424,11 @@ fn contenu() -> Contenu {
                 franchissable: true,
                 emplacement: Some(Emplacement { portee: 300.0, gabarit: Gabarit::GrosPorteur }),
                 hopital: Some(Hopital { lits: 4, rayon: 40.0 }),
+                incinerateur: Some(Incinerateur {
+                    debit: 30.0,
+                    portee: 4000.0,
+                    combustible: Some((IdRessource(1), 0.5)),
+                }),
             },
             TypeConstruction {
                 id: "hesco".into(),
@@ -438,6 +444,7 @@ fn contenu() -> Contenu {
                 franchissable: false,
                 emplacement: None,
                 hopital: None,
+                incinerateur: Some(Incinerateur { debit: 12.0, portee: 2500.0, combustible: None }),
             },
         ],
         surcharges_marees: vec![SurchargeMaree {
@@ -512,7 +519,7 @@ fn hash_change_avec_le_contenu() {
 
 #[test]
 fn refus() {
-    let cas: [fn(&mut Contenu); 117] = [
+    let cas: [fn(&mut Contenu); 121] = [
         // Santé : poste vers soi ou vers un véhicule, régiments, hôpital, règles.
         |c| c.unites[0].reaffectation = Some(IdUnite(0)),
         |c| c.unites[0].reaffectation = Some(IdUnite(2)),
@@ -523,6 +530,16 @@ fn refus() {
         |c| c.scenarios[0].groupes[0].regiment = Some(IdRegiment(1)),
         |c| c.constructions[1].hopital = Some(Hopital { lits: 0, rayon: 10.0 }),
         |c| c.constructions[1].hopital = Some(Hopital { lits: 2, rayon: 0.0 }),
+        |c| c.constructions[1].incinerateur = Some(Incinerateur { debit: 0.0, portee: 10.0, combustible: None }),
+        |c| c.constructions[1].incinerateur = Some(Incinerateur { debit: 1.0, portee: -1.0, combustible: None }),
+        |c| {
+            c.constructions[1].incinerateur =
+                Some(Incinerateur { debit: 1.0, portee: 10.0, combustible: Some((IdRessource(1), 0.0)) })
+        },
+        |c| {
+            c.constructions[1].incinerateur =
+                Some(Incinerateur { debit: 1.0, portee: 10.0, combustible: Some((IdRessource(99), 1.0)) })
+        },
         |c| c.sante.as_mut().unwrap().flou = -1.0,
         |c| c.sante.as_mut().unwrap().corps = IdRessource(6),
         |c| c.constructions.swap(0, 1),
