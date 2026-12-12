@@ -555,6 +555,8 @@ pub struct EtatCommune {
     pub corps: u32,
     /// Sa mairie est reprise.
     pub mairie: bool,
+    /// Un incinérateur y est posé, en chantier ou bâti : on n'en pose pas un second (A-16).
+    pub incinerateur: bool,
 }
 
 /// Communes au plus dans un [`ServerMessage::Controle`] : environ 7 octets chacune.
@@ -994,6 +996,14 @@ pub enum Consigne {
     Decontaminer {
         /// Centre de la zone.
         zone: Pos,
+    },
+    /// Affectation à un incinérateur (A-16) : les personnes sanitaires (le catalogue le dit)
+    /// vont seules chercher les corps de sa commune, le plus proche d'abord, et les y portent ;
+    /// un véhicule qui a du fret y devient leur camion : il s'arrête près des corps, elles le
+    /// chargent au maximum, il les ramène à l'incinérateur. Les autres l'ignorent.
+    Incinerer {
+        /// Numéro de l'incinérateur (une construction).
+        site: u32,
     },
 }
 
@@ -1489,6 +1499,7 @@ const CONSIGNE_DECONTAMINER: u8 = 11;
 const CONSIGNE_ENTRER: u8 = 12;
 const CONSIGNE_MISSION_DE_FEU: u8 = 13;
 const CONSIGNE_LARGUER: u8 = 14;
+const CONSIGNE_INCINERER: u8 = 15;
 const VERS_DEPOT: u8 = 0;
 const VERS_POINT: u8 = 1;
 const VERS_UNITE: u8 = 2;
@@ -1592,6 +1603,10 @@ impl ClientMessage {
                         w.u8(CONSIGNE_DECONTAMINER);
                         w.pos(*zone);
                     }
+                    Consigne::Incinerer { site } => {
+                        w.u8(CONSIGNE_INCINERER);
+                        w.varint(u64::from(*site));
+                    }
                     Consigne::MissionDeFeu { centre, rayon, coups } => {
                         w.u8(CONSIGNE_MISSION_DE_FEU);
                         w.pos(*centre);
@@ -1680,6 +1695,9 @@ impl ClientMessage {
                     }
                     CONSIGNE_BATIR => Consigne::Batir { zone: r.pos()? },
                     CONSIGNE_DECONTAMINER => Consigne::Decontaminer { zone: r.pos()? },
+                    CONSIGNE_INCINERER => {
+                        Consigne::Incinerer { site: u32::try_from(r.varint()?).map_err(|_| Invalid)? }
+                    }
                     CONSIGNE_MISSION_DE_FEU => {
                         let (centre, rayon, coups) = (r.pos()?, r.u16()?, r.u16()?);
                         if rayon > RAYON_MISSION_MAX || coups == 0 {
@@ -2075,7 +2093,7 @@ impl ServerMessage {
                     suivant = u64::from(c.code) + 1;
                     w.varint(u64::from(c.zombies));
                     w.varint(u64::from(c.corps));
-                    w.u8(u8::from(c.mairie));
+                    w.u8(u8::from(c.mairie) | if c.incinerateur { 2 } else { 0 });
                 }
             }
             ServerMessage::Itineraires { tick, itineraires } => {
@@ -2691,12 +2709,17 @@ impl ServerMessage {
                     suivant = u64::from(code) + 1;
                     let zombies = u32::try_from(r.varint()?).map_err(|_| Invalid)?;
                     let corps = u32::try_from(r.varint()?).map_err(|_| Invalid)?;
-                    let mairie = match r.u8()? {
-                        0 => false,
-                        1 => true,
-                        _ => return Err(Invalid),
-                    };
-                    communes.push(EtatCommune { code, zombies, corps, mairie });
+                    let drapeaux = r.u8()?;
+                    if drapeaux & !3 != 0 {
+                        return Err(Invalid);
+                    }
+                    communes.push(EtatCommune {
+                        code,
+                        zombies,
+                        corps,
+                        mairie: drapeaux & 1 != 0,
+                        incinerateur: drapeaux & 2 != 0,
+                    });
                 }
                 ServerMessage::Controle { tick, bilan, communes }
             }

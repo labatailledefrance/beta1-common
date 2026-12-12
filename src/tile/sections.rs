@@ -476,6 +476,15 @@ impl Communes {
         };
         self.fragments.get(k).map(|f| f.code)
     }
+
+    /// Code de la commune de la case de 10 m des corps qui contient `local` : celui de son
+    /// centre. Le serveur et le client y rattachent un incinérateur (un par commune, A-16).
+    pub fn code_10m(&self, local: [f32; 2]) -> Option<u32> {
+        use crate::protocol::{CASE_CORPS, CASES_CORPS};
+        let n = (CASES_CORPS - 1) as f32;
+        let centre = |v: f32| (((v + 500.0) / CASE_CORPS).floor().clamp(0.0, n) + 0.5) * CASE_CORPS - 500.0;
+        self.code_en([centre(local[0]), centre(local[1])])
+    }
 }
 
 /// Section [`SectionId::Communes`](super::SectionId::Communes).

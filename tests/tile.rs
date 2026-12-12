@@ -220,6 +220,12 @@ fn sections_diverses() {
     assert_eq!(c.code_en([-100.0, 0.0]), Some(29019));
     assert_eq!(c.code_en([100.0, 0.0]), Some(29075));
     assert_eq!(c.code_en([495.0, 0.0]), None, "mer");
+    // Case de 10 m : la commune de son centre.
+    assert_eq!(c.code_10m([1.0, 0.0]), Some(29075));
+    assert_eq!(c.code_10m([-1.0, 0.0]), Some(29019));
+    assert_eq!(c.code_10m([478.0, 3.0]), Some(29075));
+    assert_eq!(c.code_10m([481.0, 0.0]), None, "case de 10 m en mer");
+    assert_eq!(c.code_10m([-600.0, 0.0]), Some(29019), "bornée à la tile");
 
     // Lieux.
     let mut w = Writer::default();

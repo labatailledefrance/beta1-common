@@ -502,6 +502,7 @@ fn ordres() {
         },
         ClientMessage::Ordre { unites: vec![7], consigne: Consigne::Ravitailler { unite: 30, depot: 1 } },
         ClientMessage::Ordre { unites: vec![8, 9], consigne: Consigne::Decontaminer { zone: BREST } },
+        ClientMessage::Ordre { unites: vec![8, 9, 31], consigne: Consigne::Incinerer { site: 70_000 } },
         ClientMessage::Ordre {
             unites: vec![3, 4],
             consigne: Consigne::MissionDeFeu { centre: BREST, rayon: 300, coups: 6 },
@@ -1283,12 +1284,16 @@ fn positions_de_toutes_les_unites() {
 #[test]
 fn controle_des_communes() {
     use beta1_common::protocol::{Bilan, EtatCommune, MAX_COMMUNES_CONTROLE};
-    let c = |code, zombies, corps, mairie| EtatCommune { code, zombies, corps, mairie };
+    let c = |code, zombies, corps, mairie| EtatCommune { code, zombies, corps, mairie, incinerateur: false };
     let bilan = Bilan { elimines: 1_250_000, incineres: 3_400, restants: 41_000_000 };
     let m = ServerMessage::Controle {
         tick: 72_000,
         bilan,
-        communes: vec![c(29_022, 0, 0, true), c(29_240, 812, 35, false), c(97_411, 0, 0, false)],
+        communes: vec![
+            c(29_022, 0, 0, true),
+            EtatCommune { incinerateur: true, ..c(29_238, 812, 35, false) },
+            c(97_411, 0, 0, false),
+        ],
     };
     let b = m.encode();
     assert_eq!(ServerMessage::decode(&b), Ok(m.clone()));
@@ -1298,9 +1303,9 @@ fn controle_des_communes() {
     // Sans commune : les totaux seuls.
     let seul = ServerMessage::Controle { tick: 1, bilan, communes: vec![] };
     assert_eq!(ServerMessage::decode(&seul.encode()), Ok(seul));
-    // Une mairie qui n'est ni 0 ni 1 ; trop de communes.
+    // Des drapeaux inconnus ; trop de communes.
     let mut b = ServerMessage::Controle { tick: 1, bilan, communes: vec![c(1, 0, 0, true)] }.encode();
-    *b.last_mut().unwrap() = 2;
+    *b.last_mut().unwrap() = 4;
     assert!(ServerMessage::decode(&b).is_err());
     let trop = (0..MAX_COMMUNES_CONTROLE as u32 + 1).map(|k| c(k, 1, 0, false)).collect();
     assert!(ServerMessage::decode(&ServerMessage::Controle { tick: 1, bilan, communes: trop }.encode()).is_err());
