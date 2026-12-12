@@ -532,6 +532,34 @@ pub struct AlerteVue {
     pub depuis: u64,
 }
 
+/// Totaux de la partie, au bandeau (D-04), les mêmes pour tous les joueurs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Bilan {
+    /// Zombies éliminés depuis le début (tirs, souffle, feu).
+    pub elimines: u64,
+    /// Corps de zombies brûlés dans un incinérateur.
+    pub incineres: u64,
+    /// Zombies encore en vie dans la partie.
+    pub restants: u64,
+}
+
+/// État d'une commune dans la vue contrôle (C-02, A-19) : sa couleur s'en déduit
+/// (rouge : zombies ; sinon jaune : cadavres ; sinon vert si la mairie est reprise).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EtatCommune {
+    /// Code numérique de la commune ([`commune_code`](crate::tile::codes::commune_code)).
+    pub code: u32,
+    /// Zombies en vie sur sa surface.
+    pub zombies: u32,
+    /// Cadavres restants sur sa surface (au sol et en tas).
+    pub corps: u32,
+    /// Sa mairie est reprise.
+    pub mairie: bool,
+}
+
+/// Communes au plus dans un [`ServerMessage::Controle`] : environ 7 octets chacune.
+pub const MAX_COMMUNES_CONTROLE: usize = 4096;
+
 /// Unités, aéronefs et navires au plus dans un [`ServerMessage::Positions`] : environ 6 octets
 /// chacun, soit 100 ko toutes les 2 s au plus ; au-delà de quelques milliers
 /// d'unités, n'envoyer que ce qui a bougé (H-05).
@@ -1429,6 +1457,17 @@ pub enum ServerMessage {
         /// Positions, (tile, numéro) strictement croissants, [`MAX_POSITIONS`] au plus.
         positions: Vec<PositionVue>,
     },
+    /// Vue contrôle (C-02) et bandeau (D-04) : les totaux de la partie, et l'état des
+    /// communes qui ont changé depuis le dernier envoi à ce client (à la connexion, toutes,
+    /// en plusieurs messages, les plus proches de la vue d'abord).
+    Controle {
+        /// Tick de cet état.
+        tick: u64,
+        /// Totaux de la partie.
+        bilan: Bilan,
+        /// Communes, codes strictement croissants, [`MAX_COMMUNES_CONTROLE`] au plus.
+        communes: Vec<EtatCommune>,
+    },
 }
 
 const C_HELLO: u8 = 1;
@@ -1469,6 +1508,7 @@ const S_CORPS: u8 = 13;
 const S_CARGAISONS: u8 = 14;
 const S_ALERTES: u8 = 15;
 const S_POSITIONS: u8 = 16;
+const S_CONTROLE: u8 = 17;
 /// Bit des drapeaux d'un aéronef : il suit un axe de frappe.
 const A_FRAPPE: u8 = 0x20;
 /// Bit des drapeaux d'un aéronef : il a un emplacement.
@@ -2020,6 +2060,22 @@ impl ServerMessage {
                         w.u8(p.case[0]);
                         w.u8(p.case[1]);
                     }
+                }
+            }
+            ServerMessage::Controle { tick, bilan, communes } => {
+                w.u8(S_CONTROLE);
+                w.u64(*tick);
+                w.varint(bilan.elimines);
+                w.varint(bilan.incineres);
+                w.varint(bilan.restants);
+                w.varint(communes.len() as u64);
+                let mut suivant = 0u64;
+                for c in communes {
+                    w.varint(u64::from(c.code).saturating_sub(suivant));
+                    suivant = u64::from(c.code) + 1;
+                    w.varint(u64::from(c.zombies));
+                    w.varint(u64::from(c.corps));
+                    w.u8(u8::from(c.mairie));
                 }
             }
             ServerMessage::Itineraires { tick, itineraires } => {
@@ -2619,6 +2675,30 @@ impl ServerMessage {
                     }
                 }
                 ServerMessage::Positions { tick, positions }
+            }
+            S_CONTROLE => {
+                let tick = r.u64()?;
+                let bilan = Bilan { elimines: r.varint()?, incineres: r.varint()?, restants: r.varint()? };
+                let n = r.count()?;
+                if n > MAX_COMMUNES_CONTROLE {
+                    return Err(Invalid);
+                }
+                let mut communes = Vec::with_capacity(n);
+                let mut suivant = 0u64;
+                for _ in 0..n {
+                    let code = suivant.checked_add(r.varint()?).ok_or(Invalid)?;
+                    let code = u32::try_from(code).map_err(|_| Invalid)?;
+                    suivant = u64::from(code) + 1;
+                    let zombies = u32::try_from(r.varint()?).map_err(|_| Invalid)?;
+                    let corps = u32::try_from(r.varint()?).map_err(|_| Invalid)?;
+                    let mairie = match r.u8()? {
+                        0 => false,
+                        1 => true,
+                        _ => return Err(Invalid),
+                    };
+                    communes.push(EtatCommune { code, zombies, corps, mairie });
+                }
+                ServerMessage::Controle { tick, bilan, communes }
             }
             S_ITINERAIRES => {
                 let tick = r.u64()?;

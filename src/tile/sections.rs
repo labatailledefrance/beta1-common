@@ -463,6 +463,21 @@ pub struct Communes {
     pub outside: Option<Bitmap>,
 }
 
+impl Communes {
+    /// Code de la commune au point `local` (m, centré sur la tile), case de 2 m ; `None` en
+    /// mer ou à l'étranger.
+    pub fn code_en(&self, local: [f32; 2]) -> Option<u32> {
+        let case = |v: f32| (((v + 500.0) / 2.0).floor().max(0.0) as usize).min(GRID - 1);
+        let (a, b) = (case(local[0]), case(local[1]));
+        let k = match (&self.map, &self.outside) {
+            (Some(m), _) => usize::from(*m.get(b * GRID + a)?),
+            (None, Some(o)) if o.get(a, b) => return None,
+            _ => 0,
+        };
+        self.fragments.get(k).map(|f| f.code)
+    }
+}
+
 /// Section [`SectionId::Communes`](super::SectionId::Communes).
 pub fn communes(b: &[u8]) -> Result<Communes> {
     let mut r = Reader::new(b);

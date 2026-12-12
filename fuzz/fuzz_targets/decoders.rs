@@ -7,6 +7,7 @@ use beta1_common::affichage::Affichage;
 use beta1_common::carte::Tuile;
 use beta1_common::catalogue::Catalogue;
 use beta1_common::communes::Communes;
+use beta1_common::fragments::Fragments;
 use beta1_common::graph::RoadGraph;
 use beta1_common::index::NationalIndex;
 use beta1_common::lieux::Lieux;
@@ -62,6 +63,9 @@ fuzz_target!(|b: &[u8]| {
     }
     if let Ok(c) = Communes::decode_body(b) {
         assert_eq!(c.encode_body(), b);
+    }
+    if let Ok(f) = Fragments::decode_body(b) {
+        assert_eq!(f.encode_body(), b);
     }
     if let Ok(p) = Paquets::decode_body(b) {
         assert_eq!(p.encode_body(), b);

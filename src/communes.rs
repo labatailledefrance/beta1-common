@@ -7,7 +7,8 @@
 //!   [`lieux::CATEGORIES`] : `cnpe` ou `barrages`), position ([`Writer::pos`]), nom ;
 //! - usines d'eau potable : nombre, puis par usine : position, nom ;
 //! - communes, codes ([`commune_code`](crate::tile::codes::commune_code)) strictement
-//!   croissants : nombre, puis par commune : code (varint), mairie (u8 0 ou 1, puis
+//!   croissants : nombre, puis par commune : code (varint), nom (chaîne, version 2),
+//!   mairie (u8 0 ou 1, puis
 //!   la position si 1 ; absente : le serveur prend le plus grand bâtiment), centrale
 //!   (varint, indice + 1 ; 0 : aucune, électricité d'office), usine d'eau (idem),
 //!   voisines (varint n, puis le premier code, puis les écarts `code − précédent − 1`).
@@ -24,7 +25,7 @@ use crate::lieux::{CATEGORIES, MAX_NOM};
 /// Signature du fichier.
 pub const MAGIC: &[u8; 4] = b"B1CM";
 /// Version du format.
-pub const VERSION: u8 = 1;
+pub const VERSION: u8 = 2;
 /// Communes au plus (environ 35 000, arrondissements compris) : borne contre un fichier hostile.
 pub const MAX_COMMUNES: usize = 40_000;
 /// Centrales au plus.
@@ -64,6 +65,8 @@ pub struct Usine {
 pub struct Commune {
     /// Code numérique ([`commune_code`](crate::tile::codes::commune_code)).
     pub code: u32,
+    /// Nom (référence nationale de l'IGN), [`MAX_NOM`] octets au plus.
+    pub nom: String,
     /// Mairie (centre de la zone « Mairie » des tiles), si les données en ont une.
     pub mairie: Option<Pos>,
     /// Centrale qui l'alimente (indice dans les centrales) ; aucune : électricité d'office.
@@ -139,6 +142,7 @@ impl Communes {
             || self.communes.len() > MAX_COMMUNES
             || self.centrales.iter().any(|c| !categorie_de_centrale(c.categorie))
             || noms.clone().any(|n| n.len() > MAX_NOM)
+            || self.communes.iter().any(|c| c.nom.len() > MAX_NOM)
         {
             return Err(Invalid);
         }
@@ -175,6 +179,7 @@ impl Communes {
         w.varint(self.communes.len() as u64);
         for c in &self.communes {
             w.varint(u64::from(c.code));
+            w.string(&c.nom);
             match c.mairie {
                 Some(p) => {
                     w.u8(1);
@@ -226,6 +231,7 @@ impl Communes {
         let mut communes = Vec::with_capacity(n.min(4096));
         for _ in 0..n {
             let code = u32::try_from(r.varint()?).map_err(|_| Invalid)?;
+            let nom = r.string()?;
             let mairie = match r.u8()? {
                 0 => None,
                 1 => Some(r.pos()?),
@@ -245,7 +251,7 @@ impl Communes {
                 voisines.push(v);
                 suivant = u64::from(v) + 1;
             }
-            communes.push(Commune { code, mairie, centrale, usine, voisines });
+            communes.push(Commune { code, nom, mairie, centrale, usine, voisines });
         }
         r.finish()?;
         let x = Communes { centrales, usines, communes };
@@ -274,7 +280,14 @@ mod tests {
     }
 
     fn commune(code: u32, voisines: &[u32]) -> Commune {
-        Commune { code, mairie: Some(pos(100)), centrale: Some(0), usine: None, voisines: voisines.to_vec() }
+        Commune {
+            code,
+            nom: format!("Commune {code}"),
+            mairie: Some(pos(100)),
+            centrale: Some(0),
+            usine: None,
+            voisines: voisines.to_vec(),
+        }
     }
 
     fn exemple() -> Communes {
@@ -319,6 +332,8 @@ mod tests {
         // Code en double, voisine en double.
         assert_eq!(refuse(vec![commune(1, &[]), commune(1, &[])]), Err(Invalid));
         assert_eq!(refuse(vec![commune(1, &[2, 2]), commune(2, &[1])]), Err(Invalid));
+        // Un nom trop long.
+        assert_eq!(refuse(vec![Commune { nom: "x".repeat(MAX_NOM + 1), ..commune(1, &[]) }]), Err(Invalid));
         // Une centrale qui n'est ni un CNPE ni un barrage.
         let mairies = CATEGORIES.iter().position(|c| *c == "mairies").unwrap() as u8;
         let c = vec![Centrale { categorie: mairies, pos: pos(1), nom: String::new() }];

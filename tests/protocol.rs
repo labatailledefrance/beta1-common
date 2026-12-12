@@ -1279,3 +1279,29 @@ fn positions_de_toutes_les_unites() {
     b[k] |= 3;
     assert!(ServerMessage::decode(&b).is_err());
 }
+
+#[test]
+fn controle_des_communes() {
+    use beta1_common::protocol::{Bilan, EtatCommune, MAX_COMMUNES_CONTROLE};
+    let c = |code, zombies, corps, mairie| EtatCommune { code, zombies, corps, mairie };
+    let bilan = Bilan { elimines: 1_250_000, incineres: 3_400, restants: 41_000_000 };
+    let m = ServerMessage::Controle {
+        tick: 72_000,
+        bilan,
+        communes: vec![c(29_022, 0, 0, true), c(29_240, 812, 35, false), c(97_411, 0, 0, false)],
+    };
+    let b = m.encode();
+    assert_eq!(ServerMessage::decode(&b), Ok(m.clone()));
+    for n in 0..b.len() {
+        assert!(ServerMessage::decode(&b[..n]).is_err());
+    }
+    // Sans commune : les totaux seuls.
+    let seul = ServerMessage::Controle { tick: 1, bilan, communes: vec![] };
+    assert_eq!(ServerMessage::decode(&seul.encode()), Ok(seul));
+    // Une mairie qui n'est ni 0 ni 1 ; trop de communes.
+    let mut b = ServerMessage::Controle { tick: 1, bilan, communes: vec![c(1, 0, 0, true)] }.encode();
+    *b.last_mut().unwrap() = 2;
+    assert!(ServerMessage::decode(&b).is_err());
+    let trop = (0..MAX_COMMUNES_CONTROLE as u32 + 1).map(|k| c(k, 1, 0, false)).collect();
+    assert!(ServerMessage::decode(&ServerMessage::Controle { tick: 1, bilan, communes: trop }.encode()).is_err());
+}

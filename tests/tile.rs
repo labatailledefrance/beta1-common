@@ -191,8 +191,35 @@ fn sections_diverses() {
     w.bytes(&vec![0u8; BITMAP_LEN]);
     let c = sections::communes(&w.buf).unwrap();
     assert_eq!(c.fragments[0].code, 29019);
-    assert_eq!(c.outside.map(|b| b.count()), Some(0));
+    assert_eq!(c.outside.as_ref().map(|b| b.count()), Some(0));
+    assert_eq!(c.code_en([0.0, 0.0]), Some(29019));
+    assert_eq!(c.code_en([-499.0, 499.9]), Some(29019), "bords de la tile");
     assert!(sections::communes(&w.buf[..w.buf.len() - 1]).is_err());
+
+    // Communes : deux fragments, carte à 2 m (ouest : 29019, est : 29075, bande de mer).
+    let mut w = Writer::default();
+    w.varint(2);
+    for (code, cases, habitants) in [(29019, 125_000, 900), (29075, 120_000, 300)] {
+        w.varint(code);
+        w.varint(cases);
+        w.varint(habitants);
+    }
+    let carte: Vec<u8> = (0..CELLS)
+        .map(|k| {
+            if k % 500 < 250 {
+                0
+            } else if k % 500 < 490 {
+                1
+            } else {
+                255
+            }
+        })
+        .collect();
+    w.bytes(&carte);
+    let c = sections::communes(&w.buf).unwrap();
+    assert_eq!(c.code_en([-100.0, 0.0]), Some(29019));
+    assert_eq!(c.code_en([100.0, 0.0]), Some(29075));
+    assert_eq!(c.code_en([495.0, 0.0]), None, "mer");
 
     // Lieux.
     let mut w = Writer::default();
