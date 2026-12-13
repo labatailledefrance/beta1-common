@@ -35,12 +35,14 @@
 //! la vue, si elles ont changé depuis le dernier envoi ([`ServerMessage::Feux`]) :
 //! cases en feu et cases brûlées, en plages de cases consécutives.
 //!
-//! Les constructions (CONSTRUCTIONS.md) : un joueur pose un chantier par l'ordre
-//! [`Consigne::Construire`], même sans unité ; des bâtisseurs le bâtissent
-//! ([`Consigne::Batir`]). Toutes les 0,5 s, chaque client reçoit les constructions
-//! (chantiers compris) des tiles proches de sa vue qui ont changé
-//! ([`ServerMessage::Constructions`]), et les dépôts proches quand leurs stocks
-//! changent ([`ServerMessage::Depots`]).
+//! Les constructions (CONSTRUCTIONS.md) : un joueur pose des chantiers par l'ordre
+//! [`Consigne::Construire`], même sans unité : un élément, une ligne ou une part d'un
+//! plan, en un seul ordre ; le serveur juge chaque élément et répond à son seul auteur
+//! ([`ServerMessage::AccusePose`]). Des bâtisseurs les bâtissent ([`Consigne::Batir`]),
+//! un véhicule logistique les approvisionne ([`Consigne::Approvisionner`]). Toutes les
+//! 0,5 s, chaque client reçoit les constructions (chantiers compris, avec ce qui leur
+//! manque) des tiles proches de sa vue qui ont changé ([`ServerMessage::Constructions`]),
+//! et les dépôts proches quand leurs stocks changent ([`ServerMessage::Depots`]).
 //!
 //! Les corps (A-16) : comptés par case de 10 m, pas des entités. Toutes les 2 s,
 //! chaque client reçoit le compte des tiles proches de sa vue qui ont changé
@@ -405,6 +407,15 @@ pub const C_MATERIAUX: u8 = 1;
 pub const C_BATISSEURS: u8 = 2;
 /// Drapeau d'un chantier : son emprise est occupée (zombies, unités, corps), le travail attend.
 pub const C_OCCUPEE: u8 = 4;
+/// Drapeau d'un chantier : bloqué, il n'avance plus depuis [`ATTENTE_BLOQUE`] avec des bâtisseurs
+/// à pied d'œuvre ; une alerte [`GenreAlerte::ChantierBloque`] le signale (D-04).
+pub const C_BLOQUE: u8 = 8;
+/// Ticks sans avancer, des bâtisseurs à pied d'œuvre, après lesquels un chantier est bloqué : 2 min.
+pub const ATTENTE_BLOQUE: u32 = 120 * TICKS_PER_SECOND;
+/// Éléments au plus d'une pose ([`Consigne::Construire`]) : une ligne, ou une part d'un plan.
+pub const MAX_ELEMENTS_POSE: usize = 128;
+/// Matériaux manquants au plus d'une tile dans un [`ServerMessage::Constructions`].
+pub const MAX_MANQUES_TILE: usize = 1024;
 /// Dépôts au plus dans un [`ServerMessage::Depots`].
 pub const MAX_DEPOTS_VUS: usize = 64;
 /// Ressources au plus d'un dépôt vu.
@@ -430,6 +441,17 @@ pub struct ConstructionVue {
     pub drapeaux: u8,
 }
 
+/// Ce qui manque encore à un chantier : une ressource, une quantité dans son unité de compte.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ManqueChantier {
+    /// Numéro du chantier.
+    pub numero: u32,
+    /// Ressource (indice dans les ressources du catalogue).
+    pub ressource: u16,
+    /// Quantité qui manque, plus de zéro.
+    pub quantite: f32,
+}
+
 /// Constructions d'une tile, numéros strictement croissants ; une liste vide : il n'y en a plus.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ConstructionsTile {
@@ -437,12 +459,14 @@ pub struct ConstructionsTile {
     pub tile: TileId,
     /// Constructions.
     pub liste: Vec<ConstructionVue>,
+    /// Matériaux qui manquent aux chantiers de la liste, (numéro, ressource) strictement croissants.
+    pub manques: Vec<ManqueChantier>,
 }
 
 impl ConstructionsTile {
     /// Taille encodée (octets), au plus.
     pub fn taille(&self) -> usize {
-        8 + 3 + self.liste.len() * 15
+        8 + 6 + self.liste.len() * 15 + self.manques.len() * 11
     }
 }
 
@@ -501,11 +525,14 @@ pub enum GenreAlerte {
     /// Le groupe est au combat : un de ses membres a tiré ou a été mordu récemment ; une
     /// alerte par groupe, sur son membre de plus petit rang (D-04).
     Attaquee = 9,
+    /// Un chantier n'avance plus depuis [`ATTENTE_BLOQUE`], des bâtisseurs à pied d'œuvre
+    /// (matériaux, bâtisseurs en nombre, emprise occupée) ; `unite` est le numéro du chantier.
+    ChantierBloque = 10,
 }
 
 impl GenreAlerte {
     /// Tous les genres, dans l'ordre de leur code.
-    pub const TOUS: [GenreAlerte; 10] = [
+    pub const TOUS: [GenreAlerte; 11] = [
         GenreAlerte::MunitionsBasses,
         GenreAlerte::CarburantBas,
         GenreAlerte::PisteBloquee,
@@ -516,13 +543,14 @@ impl GenreAlerte {
         GenreAlerte::Malade,
         GenreAlerte::Vivres,
         GenreAlerte::Attaquee,
+        GenreAlerte::ChantierBloque,
     ];
 }
 
 /// Une alerte commune : la même pour tous les joueurs (D-04).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AlerteVue {
-    /// Unité concernée.
+    /// Unité concernée (le chantier, pour [`GenreAlerte::ChantierBloque`] : même suite de numéros).
     pub unite: u32,
     /// Genre.
     pub genre: GenreAlerte,
@@ -876,8 +904,50 @@ impl TirVue {
 /// Unités au plus dans un [`ClientMessage::Ordre`].
 pub const MAX_UNITES_ORDRE: usize = 256;
 
-/// Ce qu'un ordre demande (D-02) : l'état désiré des unités.
+/// Un élément à poser en chantier ([`Consigne::Construire`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ElementPose {
+    /// Type (indice dans les constructions du catalogue).
+    pub construction: u16,
+    /// Centre de l'emprise au sol.
+    pub pos: Pos,
+    /// Cap de son axe, en 1/256 de tour depuis l'est.
+    pub cap: u8,
+    /// Niveau : 0 au sol, 1 sur un élément du même type, etc.
+    pub niveau: u8,
+}
+
+/// Pourquoi le serveur refuse un élément d'une pose ([`ServerMessage::AccusePose`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum RefusChantier {
+    /// Type inconnu, ou niveau au-delà de ceux du type.
+    Inconnu = 0,
+    /// Terrain : eau, bâtiment, hors des terres où l'on marche, hors des tiles actives.
+    Terrain = 1,
+    /// Emprise prise par une autre construction du même niveau.
+    Occupee = 2,
+    /// Empilé sans l'élément du dessous (même type, même cap, même centre, un niveau plus bas).
+    Dessous = 3,
+    /// Emplacement d'avion sans piste en dur à portée.
+    Piste = 4,
+    /// Incinérateur dans une commune qui en a déjà un.
+    Incinerateur = 5,
+}
+
+impl RefusChantier {
+    /// Tous les refus, dans l'ordre de leur code.
+    pub const TOUS: [RefusChantier; 6] = [
+        RefusChantier::Inconnu,
+        RefusChantier::Terrain,
+        RefusChantier::Occupee,
+        RefusChantier::Dessous,
+        RefusChantier::Piste,
+        RefusChantier::Incinerateur,
+    ];
+}
+
+/// Ce qu'un ordre demande (D-02) : l'état désiré des unités.
+#[derive(Debug, Clone, PartialEq)]
 pub enum Consigne {
     /// Tenir sa position et se défendre.
     Tenir,
@@ -921,19 +991,17 @@ pub enum Consigne {
         /// Dernier point visé (le même que `de` : toutes les bombes sur un point).
         a: Pos,
     },
-    /// Poser un chantier (CONSTRUCTIONS.md) : un élément de ce type, centré en `pos`, son axe
-    /// au cap `cap`, au niveau `niveau` ; les unités qui savent le bâtir (le catalogue le dit)
-    /// vont **bâtir** autour de lui ([`Consigne::Batir`]), les autres l'ignorent. Le seul
-    /// ordre qu'on peut donner sans unité.
+    /// Poser des chantiers (CONSTRUCTIONS.md) : un élément, une ligne d'un glisser ou une part
+    /// d'un plan, de 1 à [`MAX_ELEMENTS_POSE`] éléments, posés dans l'ordre (un élément empilé
+    /// après celui du dessous). Le serveur juge chaque élément seul et répond à l'auteur de
+    /// l'ordre par un [`ServerMessage::AccusePose`] de même `jeton`. Les unités qui savent
+    /// bâtir l'un d'eux (le catalogue le dit) vont **bâtir** la zone ([`Consigne::Batir`]), les
+    /// autres l'ignorent. Le seul ordre qu'on peut donner sans unité.
     Construire {
-        /// Type (indice dans les constructions du catalogue).
-        construction: u16,
-        /// Centre de l'emprise au sol.
-        pos: Pos,
-        /// Cap de son axe, en 1/256 de tour depuis l'est.
-        cap: u8,
-        /// Niveau : 0 au sol, 1 sur un élément du même type, etc.
-        niveau: u8,
+        /// Éléments.
+        elements: Vec<ElementPose>,
+        /// Choisi par le client, rendu dans l'accusé.
+        jeton: u16,
     },
     /// Bâtir les chantiers ouverts autour de `zone`, le plus proche d'abord, et ceux qu'on y
     /// posera ensuite. Seules les unités qui savent bâtir y vont.
@@ -994,6 +1062,15 @@ pub enum Consigne {
     /// les rassemblent en un tas au centre (un dépôt au sol de corps), à charger ensuite. Les
     /// véhicules l'ignorent.
     Decontaminer {
+        /// Centre de la zone.
+        zone: Pos,
+    },
+    /// Ordre permanent d'un véhicule qui a du fret (D-03, 2026-12-13) : **approvisionner les
+    /// chantiers** autour de `zone` (même rayon que [`Consigne::Batir`]). Il charge ce qui leur
+    /// manque au dépôt le plus proche qui l'a, le décharge dans la zone (où les chantiers puisent),
+    /// et recommence ; il s'arrête quand plus aucun chantier de la zone n'attend de matériaux.
+    /// Les autres l'ignorent.
+    Approvisionner {
         /// Centre de la zone.
         zone: Pos,
     },
@@ -1478,6 +1555,15 @@ pub enum ServerMessage {
         /// Communes, codes strictement croissants, [`MAX_COMMUNES_CONTROLE`] au plus.
         communes: Vec<EtatCommune>,
     },
+    /// Accusé d'une pose ([`Consigne::Construire`]), à son seul auteur : les éléments refusés.
+    AccusePose {
+        /// Jeton de l'ordre.
+        jeton: u16,
+        /// Éléments de la pose (de 1 à [`MAX_ELEMENTS_POSE`]).
+        elements: u16,
+        /// (rang dans la pose, raison), rangs strictement croissants ; vide : tout est posé.
+        refus: Vec<(u16, RefusChantier)>,
+    },
 }
 
 const C_HELLO: u8 = 1;
@@ -1500,6 +1586,7 @@ const CONSIGNE_ENTRER: u8 = 12;
 const CONSIGNE_MISSION_DE_FEU: u8 = 13;
 const CONSIGNE_LARGUER: u8 = 14;
 const CONSIGNE_INCINERER: u8 = 15;
+const CONSIGNE_APPROVISIONNER: u8 = 16;
 const VERS_DEPOT: u8 = 0;
 const VERS_POINT: u8 = 1;
 const VERS_UNITE: u8 = 2;
@@ -1520,6 +1607,7 @@ const S_CARGAISONS: u8 = 14;
 const S_ALERTES: u8 = 15;
 const S_POSITIONS: u8 = 16;
 const S_CONTROLE: u8 = 17;
+const S_ACCUSE_POSE: u8 = 18;
 /// Bit des drapeaux d'un aéronef : il suit un axe de frappe.
 const A_FRAPPE: u8 = 0x20;
 /// Bit des drapeaux d'un aéronef : il a un emplacement.
@@ -1583,12 +1671,20 @@ impl ClientMessage {
                         w.pos(*de);
                         w.pos(*a);
                     }
-                    Consigne::Construire { construction, pos, cap, niveau } => {
+                    Consigne::Construire { elements, jeton } => {
                         w.u8(CONSIGNE_CONSTRUIRE);
-                        w.u16(*construction);
-                        w.pos(*pos);
-                        w.u8(*cap);
-                        w.u8(*niveau);
+                        w.u16(*jeton);
+                        w.varint(elements.len() as u64);
+                        for e in elements {
+                            w.u16(e.construction);
+                            w.pos(e.pos);
+                            w.u8(e.cap);
+                            w.u8(e.niveau);
+                        }
+                    }
+                    Consigne::Approvisionner { zone } => {
+                        w.u8(CONSIGNE_APPROVISIONNER);
+                        w.pos(*zone);
                     }
                     Consigne::Batir { zone } => {
                         w.u8(CONSIGNE_BATIR);
@@ -1687,12 +1783,22 @@ impl ClientMessage {
                     CONSIGNE_PATROUILLER => Consigne::Patrouiller(lire_patrouille(&mut r)?),
                     CONSIGNE_FRAPPER => Consigne::Frapper { de: r.pos()?, a: r.pos()? },
                     CONSIGNE_CONSTRUIRE => {
-                        let (construction, pos, cap, niveau) = (r.u16()?, r.pos()?, r.u8()?, r.u8()?);
-                        if niveau >= crate::catalogue::MAX_NIVEAUX {
+                        let jeton = r.u16()?;
+                        let k = r.count()?;
+                        if k == 0 || k > MAX_ELEMENTS_POSE {
                             return Err(Invalid);
                         }
-                        Consigne::Construire { construction, pos, cap, niveau }
+                        let mut elements = Vec::with_capacity(k);
+                        for _ in 0..k {
+                            let (construction, pos, cap, niveau) = (r.u16()?, r.pos()?, r.u8()?, r.u8()?);
+                            if niveau >= crate::catalogue::MAX_NIVEAUX {
+                                return Err(Invalid);
+                            }
+                            elements.push(ElementPose { construction, pos, cap, niveau });
+                        }
+                        Consigne::Construire { elements, jeton }
                     }
+                    CONSIGNE_APPROVISIONNER => Consigne::Approvisionner { zone: r.pos()? },
                     CONSIGNE_BATIR => Consigne::Batir { zone: r.pos()? },
                     CONSIGNE_DECONTAMINER => Consigne::Decontaminer { zone: r.pos()? },
                     CONSIGNE_INCINERER => {
@@ -2000,6 +2106,14 @@ impl ServerMessage {
                         w.u8(c.avancement);
                         w.u8(c.drapeaux);
                     }
+                    w.varint(t.manques.len() as u64);
+                    let mut suivant = 0u64;
+                    for m in &t.manques {
+                        w.varint(u64::from(m.numero).saturating_sub(suivant));
+                        suivant = u64::from(m.numero);
+                        w.u16(m.ressource);
+                        w.f32(m.quantite);
+                    }
                 }
             }
             ServerMessage::Depots { tick, depots } => {
@@ -2094,6 +2208,16 @@ impl ServerMessage {
                     w.varint(u64::from(c.zombies));
                     w.varint(u64::from(c.corps));
                     w.u8(u8::from(c.mairie) | if c.incinerateur { 2 } else { 0 });
+                }
+            }
+            ServerMessage::AccusePose { jeton, elements, refus } => {
+                w.u8(S_ACCUSE_POSE);
+                w.u16(*jeton);
+                w.u16(*elements);
+                w.varint(refus.len() as u64);
+                for (rang, raison) in refus {
+                    w.u16(*rang);
+                    w.u8(*raison as u8);
                 }
             }
             ServerMessage::Itineraires { tick, itineraires } => {
@@ -2524,14 +2648,37 @@ impl ServerMessage {
                         }
                         let (cap, niveau, avancement, drapeaux) = (r.u8()?, r.u8()?, r.u8()?, r.u8()?);
                         let valide = niveau < crate::catalogue::MAX_NIVEAUX
-                            && drapeaux & !(C_MATERIAUX | C_BATISSEURS | C_OCCUPEE) == 0
+                            && drapeaux & !(C_MATERIAUX | C_BATISSEURS | C_OCCUPEE | C_BLOQUE) == 0
                             && (avancement < BATIE || drapeaux == 0);
                         if !valide {
                             return Err(Invalid);
                         }
                         liste.push(ConstructionVue { numero, genre, local, cap, niveau, avancement, drapeaux });
                     }
-                    tiles.push(ConstructionsTile { tile, liste });
+                    // Un manque tient au moins en 7 octets ; il désigne un chantier de la liste.
+                    let k = r.count()?;
+                    if k > MAX_MANQUES_TILE {
+                        return Err(Invalid);
+                    }
+                    let mut manques: Vec<ManqueChantier> = Vec::with_capacity(k / 7);
+                    let mut suivant = 0u64;
+                    for _ in 0..k {
+                        let numero = suivant.checked_add(r.varint()?).ok_or(Invalid)?;
+                        let numero = u32::try_from(numero).map_err(|_| Invalid)?;
+                        suivant = u64::from(numero);
+                        let (ressource, quantite) = (r.u16()?, r.f32()?);
+                        let croissant = manques
+                            .last()
+                            .is_none_or(|p: &ManqueChantier| (p.numero, p.ressource) < (numero, ressource));
+                        let chantier = liste
+                            .binary_search_by_key(&numero, |c| c.numero)
+                            .is_ok_and(|i| liste[i].avancement < BATIE);
+                        if !(quantite.is_finite() && quantite > 0.0) || !croissant || !chantier {
+                            return Err(Invalid);
+                        }
+                        manques.push(ManqueChantier { numero, ressource, quantite });
+                    }
+                    tiles.push(ConstructionsTile { tile, liste, manques });
                 }
                 ServerMessage::Constructions { tick, tiles }
             }
@@ -2722,6 +2869,23 @@ impl ServerMessage {
                     });
                 }
                 ServerMessage::Controle { tick, bilan, communes }
+            }
+            S_ACCUSE_POSE => {
+                let (jeton, elements) = (r.u16()?, r.u16()?);
+                let k = r.count()?;
+                if elements == 0 || usize::from(elements) > MAX_ELEMENTS_POSE || k > usize::from(elements) {
+                    return Err(Invalid);
+                }
+                let mut refus: Vec<(u16, RefusChantier)> = Vec::with_capacity(k);
+                for _ in 0..k {
+                    let rang = r.u16()?;
+                    let raison = *RefusChantier::TOUS.get(usize::from(r.u8()?)).ok_or(Invalid)?;
+                    if rang >= elements || refus.last().is_some_and(|p| p.0 >= rang) {
+                        return Err(Invalid);
+                    }
+                    refus.push((rang, raison));
+                }
+                ServerMessage::AccusePose { jeton, elements, refus }
             }
             S_ITINERAIRES => {
                 let tick = r.u64()?;

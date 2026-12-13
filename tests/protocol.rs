@@ -3,8 +3,8 @@
 use beta1_common::codec::{Reader, Writer};
 use beta1_common::geo::{Pos, TileId};
 use beta1_common::protocol::{
-    BatimentVue, ClientMessage, Correction, Depart, Destination, Estime, FINGERPRINT, MeteoLocale, Pose, RAYON_MAX,
-    RejectReason, ServerMessage, VITESSE_MAX, cap_octet, handshake, vitesse_etat,
+    BatimentVue, ClientMessage, Correction, Depart, Destination, ElementPose, Estime, FINGERPRINT, MeteoLocale, Pose,
+    RAYON_MAX, RejectReason, ServerMessage, VITESSE_MAX, cap_octet, handshake, vitesse_etat,
 };
 
 /// Brest, position exacte au 1/64 m.
@@ -448,8 +448,8 @@ fn ordres() {
     let rejoindre = Consigne::Rejoindre { but: BREST };
     for c in [
         ClientMessage::Ordre { unites: vec![0], consigne: Consigne::Tenir },
-        ClientMessage::Ordre { unites: vec![3, 4, 900, u32::MAX], consigne: rejoindre },
-        ClientMessage::Ordre { unites: (0..MAX_UNITES_ORDRE as u32).collect(), consigne: rejoindre },
+        ClientMessage::Ordre { unites: vec![3, 4, 900, u32::MAX], consigne: rejoindre.clone() },
+        ClientMessage::Ordre { unites: (0..MAX_UNITES_ORDRE as u32).collect(), consigne: rejoindre.clone() },
         ClientMessage::Ordre { unites: vec![1, 2], consigne: Consigne::Embarquer { vehicule: 9 } },
         ClientMessage::Ordre { unites: vec![1], consigne: Consigne::Embarquer { vehicule: u32::MAX } },
         ClientMessage::Ordre { unites: vec![9], consigne: Consigne::Debarquer },
@@ -463,12 +463,22 @@ fn ordres() {
         // Un chantier se pose sans unité, ou avec ses bâtisseurs.
         ClientMessage::Ordre {
             unites: vec![],
-            consigne: Consigne::Construire { construction: 2, pos: BREST, cap: 200, niveau: 0 },
+            consigne: Consigne::Construire {
+                elements: vec![ElementPose { construction: 2, pos: BREST, cap: 200, niveau: 0 }],
+                jeton: 0,
+            },
         },
         ClientMessage::Ordre {
             unites: vec![4, 5],
-            consigne: Consigne::Construire { construction: u16::MAX, pos: BREST, cap: 0, niveau: 3 },
+            consigne: Consigne::Construire {
+                elements: vec![
+                    ElementPose { construction: u16::MAX, pos: BREST, cap: 0, niveau: 3 },
+                    ElementPose { construction: 1, pos: BREST.offset([1.1875, 0.0]), cap: 0, niveau: 0 },
+                ],
+                jeton: u16::MAX,
+            },
         },
+        ClientMessage::Ordre { unites: vec![7], consigne: Consigne::Approvisionner { zone: BREST } },
         ClientMessage::Ordre { unites: vec![4, 5], consigne: Consigne::Batir { zone: BREST } },
         ClientMessage::Ordre {
             unites: vec![7],
@@ -531,13 +541,32 @@ fn ordres() {
     b.remove(2);
     b[1] = 0;
     refuse(&b);
-    let mut b = ClientMessage::Ordre {
-        unites: vec![],
-        consigne: Consigne::Construire { construction: 0, pos: BREST, cap: 0, niveau: 3 },
-    }
-    .encode();
+    let element = ElementPose { construction: 0, pos: BREST, cap: 0, niveau: 3 };
+    let mut b =
+        ClientMessage::Ordre { unites: vec![], consigne: Consigne::Construire { elements: vec![element], jeton: 1 } }
+            .encode();
     *b.last_mut().unwrap() = beta1_common::catalogue::MAX_NIVEAUX;
     refuse(&b);
+    // Pose : de 1 à MAX_ELEMENTS_POSE éléments, qui tiennent dans un message.
+    use beta1_common::protocol::{MAX_CLIENT_MESSAGE, MAX_ELEMENTS_POSE};
+    let pose = |n: usize| ClientMessage::Ordre {
+        unites: (0..MAX_UNITES_ORDRE as u32).collect(),
+        consigne: Consigne::Construire {
+            elements: (0..n)
+                .map(|k| ElementPose {
+                    pos: Pos { tile: TileId { ix: i32::MAX, iy: i32::MIN }, ..BREST },
+                    cap: k as u8,
+                    ..element
+                })
+                .collect(),
+            jeton: u16::MAX,
+        },
+    };
+    let b = pose(MAX_ELEMENTS_POSE).encode();
+    assert!(b.len() <= MAX_CLIENT_MESSAGE, "{} octets", b.len());
+    assert_eq!(ClientMessage::decode(&b), Ok(pose(MAX_ELEMENTS_POSE)));
+    refuse(&pose(MAX_ELEMENTS_POSE + 1).encode());
+    refuse(&pose(0).encode());
     // Quantité négative, −0 ou non finie, destination inconnue : refusées.
     for quantite in [-1.0, -0.0, f32::NAN, f32::INFINITY] {
         let c = Consigne::Charger { depot: 0, ressource: 0, quantite, vers: Destination::Unite(1), navette: false };
@@ -977,8 +1006,8 @@ fn corps() {
 #[test]
 fn constructions_et_depots() {
     use beta1_common::protocol::{
-        BATIE, C_BATISSEURS, C_MATERIAUX, ConstructionVue, ConstructionsTile, DepotVue, MAX_DEPOTS_VUS,
-        MAX_TILES_CONSTRUCTIONS,
+        BATIE, C_BATISSEURS, C_BLOQUE, C_MATERIAUX, ConstructionVue, ConstructionsTile, DepotVue, MAX_DEPOTS_VUS,
+        MAX_TILES_CONSTRUCTIONS, ManqueChantier,
     };
     let c = |numero, avancement, drapeaux| ConstructionVue {
         numero,
@@ -989,16 +1018,30 @@ fn constructions_et_depots() {
         avancement,
         drapeaux,
     };
-    let t = |ix, liste| ConstructionsTile { tile: TileId { ix, iy: 6839 }, liste };
+    let t = |ix, liste| ConstructionsTile { tile: TileId { ix, iy: 6839 }, liste, manques: vec![] };
+    let manque = |numero, ressource, quantite| ManqueChantier { numero, ressource, quantite };
     let m = ServerMessage::Constructions {
         tick: 80,
         tiles: vec![
-            t(145, vec![c(3, BATIE, 0), c(4, 12, C_MATERIAUX | C_BATISSEURS), c(u32::MAX, 0, 0)]),
+            ConstructionsTile {
+                manques: vec![manque(4, 2, 1.0), manque(4, 7, 40.5), manque(u32::MAX, 0, 3.0)],
+                ..t(145, vec![c(3, BATIE, 0), c(4, 12, C_MATERIAUX | C_BATISSEURS | C_BLOQUE), c(u32::MAX, 0, 0)])
+            },
             t(146, vec![]),
         ],
     };
     let b = m.encode();
-    assert!(b.len() <= 1 + 8 + 1 + 2 * 11 + 3 * 15);
+    assert!(b.len() <= 1 + 8 + 1 + 2 * 14 + 3 * 15 + 3 * 11);
+    assert!(
+        m.clone().encode().len()
+            <= 1 + 8
+                + 1
+                + if let ServerMessage::Constructions { tiles, .. } = &m {
+                    tiles.iter().map(|t| t.taille()).sum::<usize>()
+                } else {
+                    0
+                }
+    );
     assert_eq!(ServerMessage::decode(&b), Ok(m.clone()));
     for n in 0..b.len() {
         assert!(ServerMessage::decode(&b[..n]).is_err());
@@ -1011,7 +1054,19 @@ fn constructions_et_depots() {
         tick: 1,
         tiles: (0..MAX_TILES_CONSTRUCTIONS as i32 + 1).map(|ix| t(ix, vec![])).collect(),
     });
-    refuse(ServerMessage::Constructions { tick: 1, tiles: vec![t(1, vec![c(5, 0, 8)])] });
+    refuse(ServerMessage::Constructions { tick: 1, tiles: vec![t(1, vec![c(5, 0, 16)])] });
+    // Manques : d'un chantier de la liste, pas bâti, (numéro, ressource) croissants, quantité positive.
+    let avec = |manques| ServerMessage::Constructions {
+        tick: 1,
+        tiles: vec![ConstructionsTile { manques, ..t(1, vec![c(5, 0, C_MATERIAUX), c(6, BATIE, 0)]) }],
+    };
+    assert!(ServerMessage::decode(&avec(vec![manque(5, 1, 2.0)]).encode()).is_ok());
+    refuse(avec(vec![manque(7, 1, 2.0)]));
+    refuse(avec(vec![manque(6, 1, 2.0)]));
+    refuse(avec(vec![manque(5, 1, 0.0)]));
+    refuse(avec(vec![manque(5, 1, f32::NAN)]));
+    refuse(avec(vec![manque(5, 2, 1.0), manque(5, 1, 1.0)]));
+    refuse(avec(vec![manque(5, 1, 1.0), manque(5, 1, 1.0)]));
     refuse(ServerMessage::Constructions { tick: 1, tiles: vec![t(1, vec![c(5, BATIE, C_MATERIAUX)])] });
     refuse(ServerMessage::Constructions {
         tick: 1,
@@ -1309,4 +1364,34 @@ fn controle_des_communes() {
     assert!(ServerMessage::decode(&b).is_err());
     let trop = (0..MAX_COMMUNES_CONTROLE as u32 + 1).map(|k| c(k, 1, 0, false)).collect();
     assert!(ServerMessage::decode(&ServerMessage::Controle { tick: 1, bilan, communes: trop }.encode()).is_err());
+}
+
+#[test]
+fn accuses_de_pose() {
+    use beta1_common::protocol::{MAX_ELEMENTS_POSE, RefusChantier};
+    let m = ServerMessage::AccusePose {
+        jeton: 7,
+        elements: 20,
+        refus: vec![(0, RefusChantier::Terrain), (3, RefusChantier::Occupee), (19, RefusChantier::Incinerateur)],
+    };
+    let b = m.encode();
+    assert_eq!(ServerMessage::decode(&b), Ok(m));
+    for n in 0..b.len() {
+        assert!(ServerMessage::decode(&b[..n]).is_err());
+    }
+    let tout = ServerMessage::AccusePose { jeton: 0, elements: MAX_ELEMENTS_POSE as u16, refus: vec![] };
+    assert_eq!(ServerMessage::decode(&tout.encode()), Ok(tout));
+    // Rang hors de la pose, rangs non croissants, pose vide ou trop grande, raison inconnue : refusés.
+    let refuse = |m: ServerMessage| assert!(ServerMessage::decode(&m.encode()).is_err(), "{m:?}");
+    refuse(ServerMessage::AccusePose { jeton: 0, elements: 3, refus: vec![(3, RefusChantier::Piste)] });
+    refuse(ServerMessage::AccusePose {
+        jeton: 0,
+        elements: 3,
+        refus: vec![(1, RefusChantier::Piste), (1, RefusChantier::Dessous)],
+    });
+    refuse(ServerMessage::AccusePose { jeton: 0, elements: 0, refus: vec![] });
+    refuse(ServerMessage::AccusePose { jeton: 0, elements: MAX_ELEMENTS_POSE as u16 + 1, refus: vec![] });
+    let mut b = ServerMessage::AccusePose { jeton: 0, elements: 2, refus: vec![(1, RefusChantier::Inconnu)] }.encode();
+    *b.last_mut().unwrap() = RefusChantier::TOUS.len() as u8;
+    assert!(ServerMessage::decode(&b).is_err());
 }

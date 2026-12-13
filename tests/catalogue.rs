@@ -2,11 +2,11 @@
 
 use beta1_common::catalogue::{
     AeronefInitial, Catalogue, Categorie, ClasseItineraire, ConstructionInitiale, Contenu, DepotInitial, Dotation,
-    Emplacement, Fret, Gabarit, GroupeInitial, Hopital, IdAeronef, IdArme, IdBombe, IdCombustible, IdConstruction,
-    IdItineraire, IdNavire, IdRegiment, IdRessource, IdUnite, IdZombie, Incinerateur, LargageFret, Motorisation,
-    MunitionArme, NavireInitial, Regiment, ReglesSante, Scenario, StocksLieux, SurchargeMaree, Textes, TirIndirect,
-    TypeAeronef, TypeArme, TypeBombe, TypeCombustible, TypeConstruction, TypeNavire, TypeRessource, TypeUnite,
-    TypeZombie, UniteCompte, VoilureFixe,
+    ElementPlan, Emplacement, Fret, Gabarit, GroupeInitial, Hopital, IdAeronef, IdArme, IdBombe, IdCombustible,
+    IdConstruction, IdItineraire, IdNavire, IdRegiment, IdRessource, IdUnite, IdZombie, Incinerateur, LargageFret,
+    Motorisation, MunitionArme, NavireInitial, Plan, Regiment, ReglesSante, Scenario, StocksLieux, SurchargeMaree,
+    Textes, TirIndirect, TypeAeronef, TypeArme, TypeBombe, TypeCombustible, TypeConstruction, TypeNavire,
+    TypeRessource, TypeUnite, TypeZombie, UniteCompte, VoilureFixe,
 };
 use beta1_common::geo::{Pos, TileId};
 
@@ -405,6 +405,7 @@ fn contenu() -> Contenu {
                 batisseurs: vec![IdUnite(0), IdUnite(1)],
                 batisseurs_min: 2,
                 duree: 600.0,
+                portee_materiaux: 300.0,
                 franchissable: false,
                 emplacement: None,
                 hopital: None,
@@ -421,6 +422,7 @@ fn contenu() -> Contenu {
                 batisseurs: vec![IdUnite(1)],
                 batisseurs_min: 2,
                 duree: 1800.0,
+                portee_materiaux: 0.0,
                 franchissable: true,
                 emplacement: Some(Emplacement { portee: 300.0, gabarit: Gabarit::GrosPorteur }),
                 hopital: Some(Hopital { lits: 4, rayon: 40.0 }),
@@ -441,12 +443,21 @@ fn contenu() -> Contenu {
                 batisseurs: vec![IdUnite(1)],
                 batisseurs_min: 1,
                 duree: 900.0,
+                portee_materiaux: 50.0,
                 franchissable: false,
                 emplacement: None,
                 hopital: None,
                 incinerateur: Some(Incinerateur { debit: 12.0, portee: 2500.0, combustible: None }),
             },
         ],
+        plans: vec![Plan {
+            id: "poste-de-combat".into(),
+            elements: vec![
+                ElementPlan { genre: IdConstruction(2), decalage: [0.0, 0.0], cap: 0, niveau: 0 },
+                ElementPlan { genre: IdConstruction(2), decalage: [0.0, 0.0], cap: 0, niveau: 1 },
+                ElementPlan { genre: IdConstruction(0), decalage: [3.0, -1.5], cap: 64, niveau: 0 },
+            ],
+        }],
         surcharges_marees: vec![SurchargeMaree {
             id: "rade-de-brest".into(),
             source: TileId { ix: 124, iy: 6830 },
@@ -676,4 +687,33 @@ fn refus() {
     for n in 0..bon.octets().len() {
         assert!(Catalogue::decode(&bon.octets()[..n]).is_err(), "tronqué à {n}");
     }
+}
+
+#[test]
+fn plans() {
+    let c = Catalogue::new(contenu()).unwrap();
+    assert_eq!(c.plan_id("poste-de-combat"), Some(0));
+    assert_eq!(c.plan_id("fob"), None);
+    let p = &c.plans()[0];
+    let pivot = Pos { tile: TileId { ix: 146, iy: 6839 }, local: [499.0, 0.0] };
+    // Sans rotation : les décalages tels quels, la pile au pivot, le Bremer à 3 m à l'est.
+    let e = p.poser(pivot, 0);
+    assert_eq!(e.len(), 3);
+    assert_eq!((e[0].0, e[0].2, e[0].3), (IdConstruction(2), 0, 0));
+    assert_eq!((e[1].3, e[1].1), (1, pivot.normalized()));
+    assert!((pivot.vector_to(e[2].1)[0] - 3.0).abs() < 1e-3 && (pivot.vector_to(e[2].1)[1] + 1.5).abs() < 1e-3);
+    // Il déborde sur la tile voisine : position normalisée.
+    assert_eq!(e[2].1.tile.ix, 147);
+    // Un quart de tour (sens direct) : l'est devient le nord, les caps tournent avec.
+    let e = p.poser(pivot, 64);
+    let v = pivot.vector_to(e[2].1);
+    assert!((v[0] - 1.5).abs() < 1e-3 && (v[1] - 3.0).abs() < 1e-3, "{v:?}");
+    assert_eq!(e[2].2, 128);
+    // Un élément hors du type (niveau au-delà) ou un plan vide : refusés.
+    let mut x = contenu();
+    x.plans[0].elements[2].niveau = 1;
+    assert!(Catalogue::new(x).is_err());
+    let mut x = contenu();
+    x.plans[0].elements.clear();
+    assert!(Catalogue::new(x).is_err());
 }
