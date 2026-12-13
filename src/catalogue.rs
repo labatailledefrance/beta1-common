@@ -20,7 +20,7 @@ use crate::codec::{Invalid, Reader, Result, Writer};
 use crate::geo::{Pos, TileId, ZONES};
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 26;
+pub const FORMAT: u8 = 27;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Identifiant d'objet ou de mod : minuscules ASCII, chiffres, tirets, commence par une lettre.
@@ -576,10 +576,14 @@ pub struct TypeConstruction {
     pub cout: Vec<(IdRessource, f32)>,
     /// Types d'unités qui la bâtissent, triés, sans doublon, au moins un.
     pub batisseurs: Vec<IdUnite>,
-    /// Bâtisseurs présents au moins pour que le travail avance.
+    /// Bâtisseurs présents au moins pour que le travail avance ; au-delà, chacun l'accélère, en
+    /// proportion, jusqu'au double de ce minimum (CONSTRUCTIONS.md, 2026-12-13).
     pub batisseurs_min: u16,
-    /// Durée du travail (s) ; elle ne dépend pas du nombre de bâtisseurs (CONSTRUCTIONS.md).
+    /// Durée du travail (s) avec `batisseurs_min` bâtisseurs ; la moitié avec le double.
     pub duree: f32,
+    /// Distance (m) sous laquelle le chantier prend ses matériaux à un dépôt, ou à un véhicule
+    /// logistique à l'arrêt, même hors de son rayon : les bâtisseurs les portent.
+    pub portee_materiaux: f32,
     /// Bâtie, elle ne ferme pas le passage et ne coupe pas la vue (filet de camouflage,
     /// emplacement d'avion).
     pub franchissable: bool,
@@ -639,6 +643,53 @@ pub struct SurchargeMaree {
 
 /// Niveaux d'empilement au plus d'un type de construction.
 pub const MAX_NIVEAUX: u8 = 4;
+
+/// Éléments au plus d'un plan.
+pub const MAX_ELEMENTS_PLAN: usize = 2048;
+/// Distance au pivot au plus d'un élément de plan, de part et d'autre (m).
+pub const MAX_DECALAGE_PLAN: f32 = 1000.0;
+
+/// Un plan (CONSTRUCTIONS.md, 2026-12-13) : un groupe de constructions (poste de combat, FOB)
+/// enregistré depuis l'éditeur de scénario, que le joueur pose d'un coup ; chaque élément
+/// devient un chantier. Les éléments sont donnés autour d'un pivot, au format des constructions
+/// du scénario.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Plan {
+    /// Identifiant.
+    pub id: String,
+    /// Éléments, dans l'ordre de pose (un élément empilé après celui du dessous) ; au moins un.
+    pub elements: Vec<ElementPlan>,
+}
+
+/// Un élément d'un [`Plan`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ElementPlan {
+    /// Type.
+    pub genre: IdConstruction,
+    /// Centre de l'emprise depuis le pivot (m, vers l'est et vers le nord), plan non tourné.
+    pub decalage: [f32; 2],
+    /// Cap de son axe (1/256 de tour depuis l'est, sens direct), plan non tourné.
+    pub cap: u8,
+    /// Niveau : 0 au sol, 1 sur un élément du même type, etc.
+    pub niveau: u8,
+}
+
+impl Plan {
+    /// Éléments du plan posé au pivot `pivot`, tourné de `tour` (1/256 de tour, sens direct) :
+    /// (type, centre, cap, niveau), dans l'ordre du plan. Même calcul au client et au serveur
+    /// (`libm`).
+    pub fn poser(&self, pivot: Pos, tour: u8) -> Vec<(IdConstruction, Pos, u8, u8)> {
+        let a = f32::from(tour) / 256.0 * std::f32::consts::TAU;
+        let (c, s) = (libm::cosf(a), libm::sinf(a));
+        self.elements
+            .iter()
+            .map(|e| {
+                let [x, y] = e.decalage;
+                (e.genre, pivot.offset([x * c - y * s, x * s + y * c]).normalized(), e.cap.wrapping_add(tour), e.niveau)
+            })
+            .collect()
+    }
+}
 
 /// Cap d'un objet du scénario, du fichier (degrés, 0 = nord, sens horaire, comme une
 /// boussole) au jeu (1/256 de tour depuis l'est, sens direct, comme [`crate::emprise`] et
@@ -1032,6 +1083,8 @@ pub struct Contenu {
     pub navires: Vec<TypeNavire>,
     /// Types de constructions, triés par identifiant ; l'indice est un [`IdConstruction`].
     pub constructions: Vec<TypeConstruction>,
+    /// Plans (groupes de constructions posés d'un coup), triés par identifiant.
+    pub plans: Vec<Plan>,
     /// Surcharges de marée, triées par identifiant ; une tile n'est surchargée qu'une fois.
     pub surcharges_marees: Vec<SurchargeMaree>,
     /// Régiments, triés par identifiant ; l'indice est un [`IdRegiment`].
@@ -1208,7 +1261,17 @@ impl Catalogue {
     pub fn unite(&self, id: IdUnite) -> Option<&TypeUnite> {
         self.contenu.unites.get(id.0 as usize)
     }
-    /// Régiments.
+    /// Plans, triés par identifiant.
+    pub fn plans(&self) -> &[Plan] {
+        &self.contenu.plans
+    }
+
+    /// Plan d'identifiant `id`.
+    pub fn plan_id(&self, id: &str) -> Option<usize> {
+        self.contenu.plans.binary_search_by(|p| p.id.as_str().cmp(id)).ok()
+    }
+
+    /// Régiments, triés par identifiant.
     pub fn regiments(&self) -> &[Regiment] {
         &self.contenu.regiments
     }
@@ -1454,6 +1517,7 @@ fn encode(c: &Contenu) -> Vec<u8> {
         }
         w.u16(x.batisseurs_min);
         w.f32(x.duree);
+        w.f32(x.portee_materiaux);
         w.u8(u8::from(x.franchissable)
             | if x.emplacement.is_some() { 2 } else { 0 }
             | if x.hopital.is_some() { 4 } else { 0 }
@@ -1477,6 +1541,18 @@ fn encode(c: &Contenu) -> Vec<u8> {
                 }
                 None => w.u8(0),
             }
+        }
+    }
+    w.varint(c.plans.len() as u64);
+    for p in &c.plans {
+        w.string(&p.id);
+        w.varint(p.elements.len() as u64);
+        for e in &p.elements {
+            w.u16(e.genre.0);
+            w.f32(e.decalage[0]);
+            w.f32(e.decalage[1]);
+            w.u8(e.cap);
+            w.u8(e.niveau);
         }
     }
     w.varint(c.regiments.len() as u64);
@@ -2183,6 +2259,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
         }
         let batisseurs_min = r.u16()?;
         let duree = fini(&mut r)?;
+        let portee_materiaux = fini(&mut r)?;
         let drapeaux = r.u8()?;
         if drapeaux & !15 != 0 {
             return Err(Invalid);
@@ -2230,7 +2307,8 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             && (1..=MAX_NIVEAUX).contains(&niveaux)
             && !batisseurs.is_empty()
             && batisseurs_min >= 1
-            && duree > 0.0;
+            && duree > 0.0
+            && portee_materiaux >= 0.0;
         if !valide {
             return Err(Invalid);
         }
@@ -2245,6 +2323,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             batisseurs,
             batisseurs_min,
             duree,
+            portee_materiaux,
             franchissable: drapeaux & 1 != 0,
             emplacement,
             hopital,
@@ -2254,6 +2333,25 @@ fn decode(b: &[u8]) -> Result<Contenu> {
     // Plateformes de largage : des constructions du catalogue.
     if c.aeronefs.iter().filter_map(|a| a.largage).any(|l| l.plateforme.0 as usize >= c.constructions.len()) {
         return Err(Invalid);
+    }
+    for _ in 0..r.count()? {
+        let id = identifiant(&mut r, c.plans.last().map(|p| p.id.as_str()))?;
+        let k = r.count()?;
+        if k == 0 || k > MAX_ELEMENTS_PLAN {
+            return Err(Invalid);
+        }
+        let mut elements = Vec::with_capacity(k);
+        for _ in 0..k {
+            let genre = IdConstruction(r.u16()?);
+            let decalage = [fini(&mut r)?, fini(&mut r)?];
+            let (cap, niveau) = (r.u8()?, r.u8()?);
+            let niveaux = c.constructions.get(genre.0 as usize).ok_or(Invalid)?.niveaux;
+            if niveau >= niveaux || decalage.iter().any(|v| v.abs() > MAX_DECALAGE_PLAN) {
+                return Err(Invalid);
+            }
+            elements.push(ElementPlan { genre, decalage, cap, niveau });
+        }
+        c.plans.push(Plan { id, elements });
     }
     let n = r.count()?;
     if n > u16::MAX as usize {
