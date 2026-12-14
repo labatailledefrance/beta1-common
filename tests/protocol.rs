@@ -1405,3 +1405,124 @@ fn accuses_de_pose() {
     *b.last_mut().unwrap() = RefusChantier::TOUS.len() as u8;
     assert!(ServerMessage::decode(&b).is_err());
 }
+
+#[test]
+fn ordres_aux_formations() {
+    use beta1_common::protocol::{Consigne, ElementPose};
+    for c in [
+        ClientMessage::OrdreFormation { formation: 0, consigne: Consigne::Tenir },
+        ClientMessage::OrdreFormation { formation: u32::MAX, consigne: Consigne::Rejoindre { but: BREST } },
+        ClientMessage::OrdreFormation { formation: 3, consigne: Consigne::Detacher },
+        ClientMessage::OrdreFormation { formation: 3, consigne: Consigne::Rattacher { formation: 9 } },
+        ClientMessage::OrdreFormation {
+            formation: 7,
+            consigne: Consigne::Construire {
+                elements: vec![ElementPose { construction: 2, pos: BREST, cap: 200, niveau: 0 }],
+                jeton: 3,
+            },
+        },
+        ClientMessage::Ordre { unites: vec![4, 5], consigne: Consigne::Detacher },
+        ClientMessage::Ordre { unites: vec![4], consigne: Consigne::Rattacher { formation: u32::MAX } },
+    ] {
+        let b = c.encode();
+        assert_eq!(ClientMessage::decode(&b), Ok(c), "{b:?}");
+        for n in 0..b.len() {
+            assert!(ClientMessage::decode(&b[..n]).is_err());
+        }
+    }
+    // Genre inconnu.
+    let mut b = ClientMessage::OrdreFormation { formation: 1, consigne: Consigne::Detacher }.encode();
+    *b.last_mut().unwrap() = 19;
+    assert!(ClientMessage::decode(&b).is_err());
+}
+
+#[test]
+fn genres_et_buts_des_consignes() {
+    use beta1_common::protocol::{CONSIGNE_DETACHER, CONSIGNE_NAVETTE, CONSIGNE_REJOINDRE, CONSIGNE_TENIR, Consigne};
+    assert_eq!(Consigne::Tenir.genre(), CONSIGNE_TENIR);
+    assert_eq!(Consigne::Rejoindre { but: BREST }.genre(), CONSIGNE_REJOINDRE);
+    assert_eq!(Consigne::Rejoindre { but: BREST }.but(), Some(BREST));
+    assert_eq!(Consigne::Batir { zone: BREST }.but(), Some(BREST));
+    assert_eq!(Consigne::Tenir.but(), None);
+    assert_eq!(Consigne::Detacher.genre(), CONSIGNE_DETACHER);
+    let navette =
+        Consigne::Charger { depot: 0, ressource: 0, quantite: 0.0, vers: Destination::Depot(1), navette: true };
+    assert_eq!(navette.genre(), CONSIGNE_NAVETTE);
+}
+
+#[test]
+fn organigramme() {
+    use beta1_common::protocol::{
+        CONSIGNE_REJOINDRE, CONSIGNE_TENIR, Echelon, FormationVue, MAX_FORMATIONS_VUES, MAX_PLAGES_MEMBRES, Plages,
+    };
+    let f = |numero: u32, parent: Option<u32>, echelon: Echelon, membres: Plages| FormationVue {
+        numero,
+        modele: Some(3),
+        echelon,
+        parent,
+        ordinal: 2,
+        regiment: Some(1),
+        membres,
+        consigne: CONSIGNE_REJOINDRE,
+        but: Some(BREST),
+        propre: true,
+        dissoute: false,
+    };
+    let dissoute = FormationVue {
+        numero: 40,
+        modele: None,
+        echelon: Echelon::Groupe,
+        parent: None,
+        ordinal: 0,
+        regiment: None,
+        membres: Plages::default(),
+        consigne: CONSIGNE_TENIR,
+        but: None,
+        propre: false,
+        dissoute: true,
+    };
+    let m = ServerMessage::Organigramme {
+        tick: 77,
+        formations: vec![
+            f(0, None, Echelon::Regiment, Plages::default()),
+            f(1, Some(0), Echelon::Compagnie, Plages(vec![(100, 104)])),
+            f(2, Some(1), Echelon::Groupe, Plages(vec![(0, 1), (5, 9), (u32::MAX - 1, u32::MAX)])),
+            dissoute.clone(),
+            f(u32::MAX, Some(u32::MAX - 1), Echelon::Equipe, Plages(vec![(7, 8)])),
+        ],
+    };
+    let b = m.encode();
+    assert_eq!(ServerMessage::decode(&b), Ok(m));
+    for n in 0..b.len() {
+        assert!(ServerMessage::decode(&b[..n]).is_err());
+    }
+    let refuse = |formations: Vec<FormationVue>| {
+        let m = ServerMessage::Organigramme { tick: 1, formations };
+        assert!(ServerMessage::decode(&m.encode()).is_err(), "{m:?}");
+    };
+    // Sa propre supérieure ; une dissoute avec des membres ou une consigne.
+    refuse(vec![f(4, Some(4), Echelon::Section, Plages::default())]);
+    refuse(vec![FormationVue { membres: Plages(vec![(1, 2)]), ..dissoute.clone() }]);
+    refuse(vec![FormationVue { consigne: CONSIGNE_REJOINDRE, ..dissoute.clone() }]);
+    refuse(vec![FormationVue { propre: true, ..dissoute.clone() }]);
+    // Trop de plages de membres, trop de formations.
+    let plages = Plages((0..=MAX_PLAGES_MEMBRES as u32).map(|k| (2 * k, 2 * k + 1)).collect());
+    refuse(vec![f(1, None, Echelon::Groupe, plages)]);
+    refuse((0..=MAX_FORMATIONS_VUES as u32).map(|k| f(k, None, Echelon::Groupe, Plages::default())).collect());
+    // Échelon inconnu ; genre de consigne inconnu.
+    let un = |o: u8, consigne: u8| {
+        let mut w = Writer::default();
+        let m = ServerMessage::Organigramme { tick: 0, formations: vec![dissoute.clone()] };
+        let mut b = m.encode();
+        // Octet de l'échelon : après le tag, le tick (8), le compte (1) et le numéro (1).
+        b[11] = o;
+        let n = b.len();
+        b[n - 2] = consigne;
+        w.bytes(&b);
+        ServerMessage::decode(&w.buf).is_ok()
+    };
+    assert!(un(Echelon::Groupe as u8 | 0x20, CONSIGNE_TENIR));
+    assert!(!un(5 | 0x20, CONSIGNE_TENIR));
+    assert!(!un(Echelon::Groupe as u8 | 0x28, CONSIGNE_TENIR));
+    assert!(!un(Echelon::Groupe as u8 | 0x20, 19));
+}

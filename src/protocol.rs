@@ -7,7 +7,8 @@
 //! version (H-01) : un fingerprint différent veut dire « rechargez le client ».
 //!
 //! Ensuite, le client dit ce qu'il regarde ([`ClientMessage::Vue`]) et donne
-//! des ordres à des unités ([`ClientMessage::Ordre`], D-02) ; le
+//! des ordres à des unités ([`ClientMessage::Ordre`], D-02) ou à une formation
+//! ([`ClientMessage::OrdreFormation`], D-01 : le serveur le décompose) ; le
 //! serveur lui envoie, à 10 Hz, l'état ([`ServerMessage::State`]) et les
 //! zombies proches de sa vue ([`ServerMessage::Zombies`]), les plus proches
 //! d'abord, dans un budget fixe (60 ko/s par client, H-05). Toutes les 2 s,
@@ -54,6 +55,11 @@
 //! ou auprès d'une unité). Le client reçoit la cargaison des unités qu'il suit
 //! quand elle change ([`ServerMessage::Cargaisons`]) et, comme tous les autres,
 //! les alertes communes ([`ServerMessage::Alertes`], D-04).
+//!
+//! L'organigramme (D-01) : formations (groupe, section, compagnie, régiment), leur place,
+//! leurs membres directs et leur consigne. Chaque client reçoit, toutes les secondes, celles
+//! qui ont changé depuis son dernier envoi ([`ServerMessage::Organigramme`]) : toutes à la
+//! connexion, en plusieurs messages.
 //!
 //! La carte et le globe (C-02) montrent toutes les unités, en permanence : toutes
 //! les 2 s, chaque client reçoit la position de toutes les unités et de tous les
@@ -304,10 +310,11 @@ pub struct ExplosionVue {
     pub incendiaire: bool,
 }
 
-/// Ensemble de cases d'une tile, en plages de cases consécutives [début, fin[ :
-/// croissantes, disjointes et jamais contiguës (deux plages qui se touchent n'en font
-/// qu'une), dans [0, [`CASES_TILE`]]. Un front de feu ou une zone brûlée tient en
-/// quelques plages par ligne de la tile.
+/// Ensemble d'entiers (cases d'une tile, numéros d'unités), en plages d'entiers consécutifs
+/// [début, fin[ : croissantes, disjointes et jamais contiguës (deux plages qui se touchent
+/// n'en font qu'une) ; des cases, dans [0, [`CASES_TILE`]]. Un front de feu ou une zone
+/// brûlée tient en quelques plages par ligne de la tile ; les membres d'une formation, créés
+/// à la suite, en une seule.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Plages(pub Vec<(u32, u32)>);
 
@@ -906,6 +913,68 @@ impl TirVue {
 /// Unités au plus dans un [`ClientMessage::Ordre`].
 pub const MAX_UNITES_ORDRE: usize = 256;
 
+/// Échelon d'une formation (D-01), du plus petit au plus grand. La brigade et au-dessus ne
+/// sont pas commandables : l'organigramme du jeu s'arrête au régiment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Echelon {
+    /// Équipe (une demi-groupe : binôme, équipe de pièce).
+    Equipe = 0,
+    /// Groupe (groupe de combat, équipage d'un char isolé).
+    Groupe = 1,
+    /// Section (ou peloton).
+    Section = 2,
+    /// Compagnie (ou escadron, batterie).
+    Compagnie = 3,
+    /// Régiment.
+    Regiment = 4,
+}
+
+impl Echelon {
+    /// Tous les échelons, du plus petit au plus grand.
+    pub const TOUS: [Echelon; 5] =
+        [Echelon::Equipe, Echelon::Groupe, Echelon::Section, Echelon::Compagnie, Echelon::Regiment];
+
+    /// Échelon d'un octet de l'encodage (`echelon as u8`).
+    pub fn depuis(o: u8) -> Option<Echelon> {
+        Echelon::TOUS.get(usize::from(o)).copied()
+    }
+}
+
+/// Formations au plus dans un [`ServerMessage::Organigramme`].
+pub const MAX_FORMATIONS_VUES: usize = 1024;
+/// Plages de membres directs d'une [`FormationVue`] au plus.
+pub const MAX_PLAGES_MEMBRES: usize = 256;
+
+/// Une formation (D-01) vue par le client : sa place dans l'organigramme, ses membres directs
+/// et sa consigne. Ses subordonnées sont les formations dont elle est le `parent`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FormationVue {
+    /// Numéro (une suite à part de celle des unités).
+    pub numero: u32,
+    /// Modèle (indice dans les formations du catalogue) ; `None` : groupe ad hoc (posé tel
+    /// quel par le scénario, ou formé en détachant des unités).
+    pub modele: Option<u16>,
+    /// Échelon.
+    pub echelon: Echelon,
+    /// Formation supérieure ; `None` : au sommet (un régiment, une formation détachée).
+    pub parent: Option<u32>,
+    /// Rang parmi ses sœurs numérotées du même échelon, fixé à sa création (2 : « 2e
+    /// section ») ; 0 : sans numéro (nommée par son modèle).
+    pub ordinal: u8,
+    /// Régiment (indice dans les régiments du catalogue).
+    pub regiment: Option<u16>,
+    /// Membres directs (numéros d'unités), [`MAX_PLAGES_MEMBRES`] plages au plus.
+    pub membres: Plages,
+    /// Genre de sa consigne ([`Consigne::genre`]).
+    pub consigne: u8,
+    /// But de sa consigne, si elle en a un.
+    pub but: Option<Pos>,
+    /// Sa consigne lui a été donnée à elle (par un joueur) : son chef ne la remplace pas.
+    pub propre: bool,
+    /// Dissoute (plus aucune unité) : le client l'oublie. Sans membres, consigne `Tenir`.
+    pub dissoute: bool,
+}
+
 /// Un élément à poser en chantier ([`Consigne::Construire`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ElementPose {
@@ -1084,6 +1153,57 @@ pub enum Consigne {
         /// Numéro de l'incinérateur (une construction).
         site: u32,
     },
+    /// Détacher (D-01) : les unités quittent leur formation et forment ensemble un groupe ad
+    /// hoc, sans formation supérieure ; elles gardent leur ordre en cours. Donné à une
+    /// formation, elle quitte sa formation supérieure.
+    Detacher,
+    /// Rattacher à la formation `formation` (D-01) : les unités en deviennent membres directs,
+    /// après les siens ; une formation, d'un échelon plus petit, en devient la dernière
+    /// subordonnée. Ils prennent sa consigne en cours.
+    Rattacher {
+        /// Numéro de la formation.
+        formation: u32,
+    },
+}
+
+impl Consigne {
+    /// Genre de la consigne : l'octet `CONSIGNE_*` qui l'ouvre dans l'encodage.
+    pub fn genre(&self) -> u8 {
+        match self {
+            Consigne::Tenir => CONSIGNE_TENIR,
+            Consigne::Rejoindre { .. } => CONSIGNE_REJOINDRE,
+            Consigne::Embarquer { .. } => CONSIGNE_EMBARQUER,
+            Consigne::Debarquer => CONSIGNE_DEBARQUER,
+            Consigne::Entrer { .. } => CONSIGNE_ENTRER,
+            Consigne::Patrouiller(_) => CONSIGNE_PATROUILLER,
+            Consigne::Frapper { .. } => CONSIGNE_FRAPPER,
+            Consigne::Construire { .. } => CONSIGNE_CONSTRUIRE,
+            Consigne::Batir { .. } => CONSIGNE_BATIR,
+            Consigne::Charger { navette: false, .. } => CONSIGNE_CHARGER,
+            Consigne::Charger { navette: true, .. } => CONSIGNE_NAVETTE,
+            Consigne::Ravitailler { .. } => CONSIGNE_RAVITAILLER,
+            Consigne::MissionDeFeu { .. } => CONSIGNE_MISSION_DE_FEU,
+            Consigne::Larguer { .. } => CONSIGNE_LARGUER,
+            Consigne::Decontaminer { .. } => CONSIGNE_DECONTAMINER,
+            Consigne::Approvisionner { .. } => CONSIGNE_APPROVISIONNER,
+            Consigne::Incinerer { .. } => CONSIGNE_INCINERER,
+            Consigne::Detacher => CONSIGNE_DETACHER,
+            Consigne::Rattacher { .. } => CONSIGNE_RATTACHER,
+        }
+    }
+
+    /// But de la consigne, s'il y a un point où aller.
+    pub fn but(&self) -> Option<Pos> {
+        match self {
+            Consigne::Rejoindre { but } => Some(*but),
+            Consigne::Batir { zone } | Consigne::Decontaminer { zone } | Consigne::Approvisionner { zone } => {
+                Some(*zone)
+            }
+            Consigne::Patrouiller(p) => Some(p.centre),
+            Consigne::MissionDeFeu { centre, .. } => Some(*centre),
+            _ => None,
+        }
+    }
 }
 
 /// Météo en un point (A-11), quantifiée : 8 octets.
@@ -1376,6 +1496,14 @@ pub enum ClientMessage {
         /// Consigne.
         consigne: Consigne,
     },
+    /// Ordre à une formation (D-01) : son chef le décompose en ordres à ses subordonnées et à
+    /// ses membres, qui remplacent leur ordre en cours, même donné plus bas.
+    OrdreFormation {
+        /// Numéro de la formation.
+        formation: u32,
+        /// Consigne.
+        consigne: Consigne,
+    },
     /// Unités dont le client veut l'itinéraire ([`ServerMessage::Itineraires`]) : la liste
     /// remplace la précédente.
     Suivre {
@@ -1570,29 +1698,59 @@ pub enum ServerMessage {
         /// (rang dans la pose, raison), rangs strictement croissants ; vide : tout est posé.
         refus: Vec<(u16, RefusChantier)>,
     },
+    /// Organigramme (D-01) : les formations qui ont changé depuis le dernier envoi à ce client
+    /// (à la connexion, toutes, en plusieurs messages) ; une formation absente est inchangée.
+    Organigramme {
+        /// Tick de cet état.
+        tick: u64,
+        /// Formations, numéros strictement croissants, [`MAX_FORMATIONS_VUES`] au plus.
+        formations: Vec<FormationVue>,
+    },
 }
 
 const C_HELLO: u8 = 1;
 const C_VUE: u8 = 2;
 const C_ORDRE: u8 = 3;
 const C_SUIVRE: u8 = 4;
-const CONSIGNE_TENIR: u8 = 0;
-const CONSIGNE_REJOINDRE: u8 = 1;
-const CONSIGNE_EMBARQUER: u8 = 2;
-const CONSIGNE_DEBARQUER: u8 = 3;
-const CONSIGNE_PATROUILLER: u8 = 4;
-const CONSIGNE_FRAPPER: u8 = 5;
-const CONSIGNE_CONSTRUIRE: u8 = 6;
-const CONSIGNE_BATIR: u8 = 7;
-const CONSIGNE_CHARGER: u8 = 8;
-const CONSIGNE_NAVETTE: u8 = 9;
-const CONSIGNE_RAVITAILLER: u8 = 10;
-const CONSIGNE_DECONTAMINER: u8 = 11;
-const CONSIGNE_ENTRER: u8 = 12;
-const CONSIGNE_MISSION_DE_FEU: u8 = 13;
-const CONSIGNE_LARGUER: u8 = 14;
-const CONSIGNE_INCINERER: u8 = 15;
-const CONSIGNE_APPROVISIONNER: u8 = 16;
+const C_ORDRE_FORMATION: u8 = 5;
+/// Genre de [`Consigne::Tenir`].
+pub const CONSIGNE_TENIR: u8 = 0;
+/// Genre de [`Consigne::Rejoindre`].
+pub const CONSIGNE_REJOINDRE: u8 = 1;
+/// Genre de [`Consigne::Embarquer`].
+pub const CONSIGNE_EMBARQUER: u8 = 2;
+/// Genre de [`Consigne::Debarquer`].
+pub const CONSIGNE_DEBARQUER: u8 = 3;
+/// Genre de [`Consigne::Patrouiller`].
+pub const CONSIGNE_PATROUILLER: u8 = 4;
+/// Genre de [`Consigne::Frapper`].
+pub const CONSIGNE_FRAPPER: u8 = 5;
+/// Genre de [`Consigne::Construire`].
+pub const CONSIGNE_CONSTRUIRE: u8 = 6;
+/// Genre de [`Consigne::Batir`].
+pub const CONSIGNE_BATIR: u8 = 7;
+/// Genre de [`Consigne::Charger`] sans navette.
+pub const CONSIGNE_CHARGER: u8 = 8;
+/// Genre de [`Consigne::Charger`] en navette.
+pub const CONSIGNE_NAVETTE: u8 = 9;
+/// Genre de [`Consigne::Ravitailler`].
+pub const CONSIGNE_RAVITAILLER: u8 = 10;
+/// Genre de [`Consigne::Decontaminer`].
+pub const CONSIGNE_DECONTAMINER: u8 = 11;
+/// Genre de [`Consigne::Entrer`].
+pub const CONSIGNE_ENTRER: u8 = 12;
+/// Genre de [`Consigne::MissionDeFeu`].
+pub const CONSIGNE_MISSION_DE_FEU: u8 = 13;
+/// Genre de [`Consigne::Larguer`].
+pub const CONSIGNE_LARGUER: u8 = 14;
+/// Genre de [`Consigne::Incinerer`].
+pub const CONSIGNE_INCINERER: u8 = 15;
+/// Genre de [`Consigne::Approvisionner`].
+pub const CONSIGNE_APPROVISIONNER: u8 = 16;
+/// Genre de [`Consigne::Detacher`].
+pub const CONSIGNE_DETACHER: u8 = 17;
+/// Genre de [`Consigne::Rattacher`].
+pub const CONSIGNE_RATTACHER: u8 = 18;
 const VERS_DEPOT: u8 = 0;
 const VERS_POINT: u8 = 1;
 const VERS_UNITE: u8 = 2;
@@ -1614,6 +1772,7 @@ const S_ALERTES: u8 = 15;
 const S_POSITIONS: u8 = 16;
 const S_CONTROLE: u8 = 17;
 const S_ACCUSE_POSE: u8 = 18;
+const S_ORGANIGRAMME: u8 = 19;
 /// Bit des drapeaux d'un aéronef : il suit un axe de frappe.
 const A_FRAPPE: u8 = 0x20;
 /// Bit des drapeaux d'un aéronef : il a un emplacement.
@@ -1652,95 +1811,12 @@ impl ClientMessage {
                     w.varint(u64::from(n).saturating_sub(suivant));
                     suivant = u64::from(n) + 1;
                 }
-                match consigne {
-                    Consigne::Tenir => w.u8(CONSIGNE_TENIR),
-                    Consigne::Rejoindre { but } => {
-                        w.u8(CONSIGNE_REJOINDRE);
-                        w.pos(*but);
-                    }
-                    Consigne::Embarquer { vehicule } => {
-                        w.u8(CONSIGNE_EMBARQUER);
-                        w.varint(u64::from(*vehicule));
-                    }
-                    Consigne::Debarquer => w.u8(CONSIGNE_DEBARQUER),
-                    Consigne::Entrer { tile, batiment } => {
-                        w.u8(CONSIGNE_ENTRER);
-                        w.tile(*tile);
-                        w.varint(*batiment);
-                    }
-                    Consigne::Patrouiller(p) => {
-                        w.u8(CONSIGNE_PATROUILLER);
-                        ecrire_patrouille(&mut w, p);
-                    }
-                    Consigne::Frapper { de, a } => {
-                        w.u8(CONSIGNE_FRAPPER);
-                        w.pos(*de);
-                        w.pos(*a);
-                    }
-                    Consigne::Construire { elements, jeton } => {
-                        w.u8(CONSIGNE_CONSTRUIRE);
-                        w.u16(*jeton);
-                        w.varint(elements.len() as u64);
-                        for e in elements {
-                            w.u16(e.construction);
-                            w.pos(e.pos);
-                            w.u8(e.cap);
-                            w.u8(e.niveau);
-                        }
-                    }
-                    Consigne::Approvisionner { zone } => {
-                        w.u8(CONSIGNE_APPROVISIONNER);
-                        w.pos(*zone);
-                    }
-                    Consigne::Batir { zone } => {
-                        w.u8(CONSIGNE_BATIR);
-                        w.pos(*zone);
-                    }
-                    Consigne::Ravitailler { unite, depot } => {
-                        w.u8(CONSIGNE_RAVITAILLER);
-                        w.varint(u64::from(*unite));
-                        w.varint(u64::from(*depot));
-                    }
-                    Consigne::Decontaminer { zone } => {
-                        w.u8(CONSIGNE_DECONTAMINER);
-                        w.pos(*zone);
-                    }
-                    Consigne::Incinerer { site } => {
-                        w.u8(CONSIGNE_INCINERER);
-                        w.varint(u64::from(*site));
-                    }
-                    Consigne::MissionDeFeu { centre, rayon, coups } => {
-                        w.u8(CONSIGNE_MISSION_DE_FEU);
-                        w.pos(*centre);
-                        w.u16(*rayon);
-                        w.u16(*coups);
-                    }
-                    Consigne::Larguer { de, a } => {
-                        w.u8(CONSIGNE_LARGUER);
-                        w.pos(*de);
-                        w.pos(*a);
-                    }
-                    Consigne::Charger { depot, ressource, quantite, vers, navette } => {
-                        w.u8(if *navette { CONSIGNE_NAVETTE } else { CONSIGNE_CHARGER });
-                        w.varint(u64::from(*depot));
-                        w.u16(*ressource);
-                        w.f32(*quantite);
-                        match vers {
-                            Destination::Depot(n) => {
-                                w.u8(VERS_DEPOT);
-                                w.varint(u64::from(*n));
-                            }
-                            Destination::Point(p) => {
-                                w.u8(VERS_POINT);
-                                w.pos(*p);
-                            }
-                            Destination::Unite(n) => {
-                                w.u8(VERS_UNITE);
-                                w.varint(u64::from(*n));
-                            }
-                        }
-                    }
-                }
+                ecrire_consigne(&mut w, consigne);
+            }
+            ClientMessage::OrdreFormation { formation, consigne } => {
+                w.u8(C_ORDRE_FORMATION);
+                w.varint(u64::from(*formation));
+                ecrire_consigne(&mut w, consigne);
             }
             ClientMessage::Suivre { unites } => {
                 w.u8(C_SUIVRE);
@@ -1778,69 +1854,16 @@ impl ClientMessage {
                     unites.push(u32::try_from(n).map_err(|_| Invalid)?);
                     suivant = n + 1;
                 }
-                let consigne = match r.u8()? {
-                    CONSIGNE_TENIR => Consigne::Tenir,
-                    CONSIGNE_REJOINDRE => Consigne::Rejoindre { but: r.pos()? },
-                    CONSIGNE_EMBARQUER => {
-                        Consigne::Embarquer { vehicule: u32::try_from(r.varint()?).map_err(|_| Invalid)? }
-                    }
-                    CONSIGNE_DEBARQUER => Consigne::Debarquer,
-                    CONSIGNE_ENTRER => Consigne::Entrer { tile: r.tile()?, batiment: r.varint()? },
-                    CONSIGNE_PATROUILLER => Consigne::Patrouiller(lire_patrouille(&mut r)?),
-                    CONSIGNE_FRAPPER => Consigne::Frapper { de: r.pos()?, a: r.pos()? },
-                    CONSIGNE_CONSTRUIRE => {
-                        let jeton = r.u16()?;
-                        let k = r.count()?;
-                        if k == 0 || k > MAX_ELEMENTS_POSE {
-                            return Err(Invalid);
-                        }
-                        let mut elements = Vec::with_capacity(k);
-                        for _ in 0..k {
-                            let (construction, pos, cap, niveau) = (r.u16()?, r.pos()?, r.u8()?, r.u8()?);
-                            if niveau >= crate::catalogue::MAX_NIVEAUX {
-                                return Err(Invalid);
-                            }
-                            elements.push(ElementPose { construction, pos, cap, niveau });
-                        }
-                        Consigne::Construire { elements, jeton }
-                    }
-                    CONSIGNE_APPROVISIONNER => Consigne::Approvisionner { zone: r.pos()? },
-                    CONSIGNE_BATIR => Consigne::Batir { zone: r.pos()? },
-                    CONSIGNE_DECONTAMINER => Consigne::Decontaminer { zone: r.pos()? },
-                    CONSIGNE_INCINERER => {
-                        Consigne::Incinerer { site: u32::try_from(r.varint()?).map_err(|_| Invalid)? }
-                    }
-                    CONSIGNE_MISSION_DE_FEU => {
-                        let (centre, rayon, coups) = (r.pos()?, r.u16()?, r.u16()?);
-                        if rayon > RAYON_MISSION_MAX || coups == 0 {
-                            return Err(Invalid);
-                        }
-                        Consigne::MissionDeFeu { centre, rayon, coups }
-                    }
-                    CONSIGNE_LARGUER => Consigne::Larguer { de: r.pos()?, a: r.pos()? },
-                    CONSIGNE_RAVITAILLER => Consigne::Ravitailler {
-                        unite: u32::try_from(r.varint()?).map_err(|_| Invalid)?,
-                        depot: u32::try_from(r.varint()?).map_err(|_| Invalid)?,
-                    },
-                    c @ (CONSIGNE_CHARGER | CONSIGNE_NAVETTE) => {
-                        let depot = u32::try_from(r.varint()?).map_err(|_| Invalid)?;
-                        let ressource = r.u16()?;
-                        let quantite = quantite(&mut r)?;
-                        let vers = match r.u8()? {
-                            VERS_DEPOT => Destination::Depot(u32::try_from(r.varint()?).map_err(|_| Invalid)?),
-                            VERS_POINT => Destination::Point(r.pos()?),
-                            VERS_UNITE => Destination::Unite(u32::try_from(r.varint()?).map_err(|_| Invalid)?),
-                            _ => return Err(Invalid),
-                        };
-                        Consigne::Charger { depot, ressource, quantite, vers, navette: c == CONSIGNE_NAVETTE }
-                    }
-                    _ => return Err(Invalid),
-                };
+                let consigne = lire_consigne(&mut r)?;
                 // Sans unité : seulement pour poser un chantier.
                 if unites.is_empty() && !matches!(consigne, Consigne::Construire { .. }) {
                     return Err(Invalid);
                 }
                 ClientMessage::Ordre { unites, consigne }
+            }
+            C_ORDRE_FORMATION => {
+                let formation = u32::try_from(r.varint()?).map_err(|_| Invalid)?;
+                ClientMessage::OrdreFormation { formation, consigne: lire_consigne(&mut r)? }
             }
             C_SUIVRE => {
                 let k = r.count()?;
@@ -2225,6 +2248,14 @@ impl ServerMessage {
                 for (rang, raison) in refus {
                     w.u16(*rang);
                     w.u8(*raison as u8);
+                }
+            }
+            ServerMessage::Organigramme { tick, formations } => {
+                w.u8(S_ORGANIGRAMME);
+                w.u64(*tick);
+                ecrire_suite(&mut w, formations.iter().map(|f| f.numero));
+                for f in formations {
+                    ecrire_formation(&mut w, f);
                 }
             }
             ServerMessage::Itineraires { tick, itineraires } => {
@@ -2900,6 +2931,19 @@ impl ServerMessage {
                 }
                 ServerMessage::AccusePose { jeton, elements, refus }
             }
+            S_ORGANIGRAMME => {
+                let tick = r.u64()?;
+                let k = r.count()?;
+                if k > MAX_FORMATIONS_VUES {
+                    return Err(Invalid);
+                }
+                let numeros = lire_suite(&mut r, k)?;
+                let mut formations = Vec::with_capacity(k);
+                for n in numeros {
+                    formations.push(lire_formation(&mut r, n)?);
+                }
+                ServerMessage::Organigramme { tick, formations }
+            }
             S_ITINERAIRES => {
                 let tick = r.u64()?;
                 let n = r.count()?;
@@ -3123,6 +3167,214 @@ fn lire_plages(r: &mut Reader) -> Result<Plages> {
         let a = if k == 0 { ecart } else { fin.checked_add(ecart).and_then(|x| x.checked_add(1)).ok_or(Invalid)? };
         let b = a.checked_add(r.varint()?).and_then(|x| x.checked_add(1)).ok_or(Invalid)?;
         if b > u64::from(CASES_TILE) {
+            return Err(Invalid);
+        }
+        v.push((a as u32, b as u32));
+        fin = b;
+    }
+    Ok(Plages(v))
+}
+
+/// Écrit une consigne : son genre ([`Consigne::genre`]), puis ses champs ; celle d'un ordre, et
+/// celle d'une formation dans un instantané du serveur.
+pub fn ecrire_consigne(w: &mut Writer, consigne: &Consigne) {
+    w.u8(consigne.genre());
+    match consigne {
+        Consigne::Tenir | Consigne::Debarquer | Consigne::Detacher => {}
+        Consigne::Rejoindre { but } => w.pos(*but),
+        Consigne::Embarquer { vehicule } => w.varint(u64::from(*vehicule)),
+        Consigne::Entrer { tile, batiment } => {
+            w.tile(*tile);
+            w.varint(*batiment);
+        }
+        Consigne::Patrouiller(p) => ecrire_patrouille(w, p),
+        Consigne::Frapper { de, a } | Consigne::Larguer { de, a } => {
+            w.pos(*de);
+            w.pos(*a);
+        }
+        Consigne::Construire { elements, jeton } => {
+            w.u16(*jeton);
+            w.varint(elements.len() as u64);
+            for e in elements {
+                w.u16(e.construction);
+                w.pos(e.pos);
+                w.u8(e.cap);
+                w.u8(e.niveau);
+            }
+        }
+        Consigne::Approvisionner { zone } | Consigne::Batir { zone } | Consigne::Decontaminer { zone } => w.pos(*zone),
+        Consigne::Ravitailler { unite, depot } => {
+            w.varint(u64::from(*unite));
+            w.varint(u64::from(*depot));
+        }
+        Consigne::Incinerer { site } => w.varint(u64::from(*site)),
+        Consigne::MissionDeFeu { centre, rayon, coups } => {
+            w.pos(*centre);
+            w.u16(*rayon);
+            w.u16(*coups);
+        }
+        Consigne::Charger { depot, ressource, quantite, vers, navette: _ } => {
+            w.varint(u64::from(*depot));
+            w.u16(*ressource);
+            w.f32(*quantite);
+            match vers {
+                Destination::Depot(n) => {
+                    w.u8(VERS_DEPOT);
+                    w.varint(u64::from(*n));
+                }
+                Destination::Point(p) => {
+                    w.u8(VERS_POINT);
+                    w.pos(*p);
+                }
+                Destination::Unite(n) => {
+                    w.u8(VERS_UNITE);
+                    w.varint(u64::from(*n));
+                }
+            }
+        }
+        Consigne::Rattacher { formation } => w.varint(u64::from(*formation)),
+    }
+}
+
+/// Lit ce qu'écrit [`ecrire_consigne`] (strict).
+pub fn lire_consigne(r: &mut Reader) -> Result<Consigne> {
+    let numero = |r: &mut Reader| u32::try_from(r.varint()?).map_err(|_| Invalid);
+    Ok(match r.u8()? {
+        CONSIGNE_TENIR => Consigne::Tenir,
+        CONSIGNE_REJOINDRE => Consigne::Rejoindre { but: r.pos()? },
+        CONSIGNE_EMBARQUER => Consigne::Embarquer { vehicule: numero(r)? },
+        CONSIGNE_DEBARQUER => Consigne::Debarquer,
+        CONSIGNE_ENTRER => Consigne::Entrer { tile: r.tile()?, batiment: r.varint()? },
+        CONSIGNE_PATROUILLER => Consigne::Patrouiller(lire_patrouille(r)?),
+        CONSIGNE_FRAPPER => Consigne::Frapper { de: r.pos()?, a: r.pos()? },
+        CONSIGNE_CONSTRUIRE => {
+            let jeton = r.u16()?;
+            let k = r.count()?;
+            if k == 0 || k > MAX_ELEMENTS_POSE {
+                return Err(Invalid);
+            }
+            let mut elements = Vec::with_capacity(k);
+            for _ in 0..k {
+                let (construction, pos, cap, niveau) = (r.u16()?, r.pos()?, r.u8()?, r.u8()?);
+                if niveau >= crate::catalogue::MAX_NIVEAUX {
+                    return Err(Invalid);
+                }
+                elements.push(ElementPose { construction, pos, cap, niveau });
+            }
+            Consigne::Construire { elements, jeton }
+        }
+        CONSIGNE_APPROVISIONNER => Consigne::Approvisionner { zone: r.pos()? },
+        CONSIGNE_BATIR => Consigne::Batir { zone: r.pos()? },
+        CONSIGNE_DECONTAMINER => Consigne::Decontaminer { zone: r.pos()? },
+        CONSIGNE_INCINERER => Consigne::Incinerer { site: numero(r)? },
+        CONSIGNE_MISSION_DE_FEU => {
+            let (centre, rayon, coups) = (r.pos()?, r.u16()?, r.u16()?);
+            if rayon > RAYON_MISSION_MAX || coups == 0 {
+                return Err(Invalid);
+            }
+            Consigne::MissionDeFeu { centre, rayon, coups }
+        }
+        CONSIGNE_LARGUER => Consigne::Larguer { de: r.pos()?, a: r.pos()? },
+        CONSIGNE_RAVITAILLER => Consigne::Ravitailler { unite: numero(r)?, depot: numero(r)? },
+        c @ (CONSIGNE_CHARGER | CONSIGNE_NAVETTE) => {
+            let depot = numero(r)?;
+            let ressource = r.u16()?;
+            let quantite = quantite(r)?;
+            let vers = match r.u8()? {
+                VERS_DEPOT => Destination::Depot(numero(r)?),
+                VERS_POINT => Destination::Point(r.pos()?),
+                VERS_UNITE => Destination::Unite(numero(r)?),
+                _ => return Err(Invalid),
+            };
+            Consigne::Charger { depot, ressource, quantite, vers, navette: c == CONSIGNE_NAVETTE }
+        }
+        CONSIGNE_DETACHER => Consigne::Detacher,
+        CONSIGNE_RATTACHER => Consigne::Rattacher { formation: numero(r)? },
+        _ => return Err(Invalid),
+    })
+}
+
+/// Écrit une [`FormationVue`].
+fn ecrire_formation(w: &mut Writer, f: &FormationVue) {
+    w.u8(f.echelon as u8 | u8::from(f.propre) << 4 | u8::from(f.dissoute) << 5);
+    let opt16 = |w: &mut Writer, x: Option<u16>| match x {
+        None => w.u8(0),
+        Some(x) => {
+            w.u8(1);
+            w.u16(x);
+        }
+    };
+    opt16(w, f.modele);
+    match f.parent {
+        None => w.varint(0),
+        Some(p) => w.varint(u64::from(p) + 1),
+    }
+    w.u8(f.ordinal);
+    opt16(w, f.regiment);
+    ecrire_plages(w, &f.membres);
+    w.u8(f.consigne);
+    match f.but {
+        None => w.u8(0),
+        Some(p) => {
+            w.u8(1);
+            w.pos(p);
+        }
+    }
+}
+
+/// Lit ce qu'écrit [`ecrire_formation`] (strict : une dissoute n'a ni membres, ni consigne,
+/// ni but ; jamais sa propre supérieure).
+fn lire_formation(r: &mut Reader, numero: u32) -> Result<FormationVue> {
+    let o = r.u8()?;
+    if o & 0xC0 != 0 || o & 0x08 != 0 {
+        return Err(Invalid);
+    }
+    let echelon = Echelon::depuis(o & 0x07).ok_or(Invalid)?;
+    let (propre, dissoute) = (o & 0x10 != 0, o & 0x20 != 0);
+    let opt16 = |r: &mut Reader| -> Result<Option<u16>> {
+        match r.u8()? {
+            0 => Ok(None),
+            1 => Ok(Some(r.u16()?)),
+            _ => Err(Invalid),
+        }
+    };
+    let modele = opt16(r)?;
+    let parent = match r.varint()? {
+        0 => None,
+        p => Some(u32::try_from(p - 1).map_err(|_| Invalid)?),
+    };
+    let ordinal = r.u8()?;
+    let regiment = opt16(r)?;
+    let membres = lire_numeros_plages(r)?;
+    let consigne = r.u8()?;
+    let but = match r.u8()? {
+        0 => None,
+        1 => Some(r.pos()?),
+        _ => return Err(Invalid),
+    };
+    if parent == Some(numero)
+        || consigne > CONSIGNE_RATTACHER
+        || (dissoute && (!membres.is_empty() || consigne != CONSIGNE_TENIR || but.is_some() || propre))
+    {
+        return Err(Invalid);
+    }
+    Ok(FormationVue { numero, modele, echelon, parent, ordinal, regiment, membres, consigne, but, propre, dissoute })
+}
+
+/// Plages de numéros d'unités ([`ecrire_plages`]) : [`MAX_PLAGES_MEMBRES`] plages au plus,
+/// dans les `u32`.
+fn lire_numeros_plages(r: &mut Reader) -> Result<Plages> {
+    let n = r.count()?;
+    if n > MAX_PLAGES_MEMBRES {
+        return Err(Invalid);
+    }
+    let mut v = Vec::with_capacity(n);
+    let mut fin = 0u64;
+    for k in 0..n {
+        let ecart = r.varint()?;
+        let a = if k == 0 { ecart } else { fin.checked_add(ecart).and_then(|x| x.checked_add(1)).ok_or(Invalid)? };
+        let b = a.checked_add(r.varint()?).and_then(|x| x.checked_add(1)).ok_or(Invalid)?;
+        if b > u64::from(u32::MAX) {
             return Err(Invalid);
         }
         v.push((a as u32, b as u32));
