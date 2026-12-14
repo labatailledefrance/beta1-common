@@ -123,6 +123,8 @@ pub const MAX_MUNITIONS_VUES: usize = 64;
 pub const MAX_PLATEFORMES_VUES: usize = 64;
 /// Vitesse du temps au plus ([`ServerMessage::Welcome`]).
 pub const VITESSE_MAX: u8 = 16;
+/// Cadence du temps quand le serveur suit (A-02) : 100 % du temps réel.
+pub const CADENCE_PLEINE: u8 = 100;
 /// Rayon au plus d'une mission de feu (m).
 pub const RAYON_MISSION_MAX: u16 = 2000;
 /// Bâtiments occupés au plus dans un [`ServerMessage::Unites`].
@@ -1410,12 +1412,16 @@ pub enum ServerMessage {
         /// Pourquoi.
         reason: RejectReason,
     },
-    /// État de la simulation : le tick et les joueurs connectés.
+    /// État de la simulation : le tick, les joueurs connectés et la cadence du temps.
     State {
         /// Tick de cet état.
         tick: u64,
         /// Joueurs connectés.
         joueurs: u16,
+        /// Cadence du temps, en pour cent du temps réel, de 1 à [`CADENCE_PLEINE`] : sous 100, le
+        /// serveur ne suit plus et le temps ralentit pour tous (A-02). Elle se multiplie à la
+        /// vitesse du `Welcome`.
+        cadence: u8,
     },
     /// Zombies proches de la vue : ce qui change dans les estimes du client.
     /// Le client applique les retraits, puis les poses, puis les corrections.
@@ -1877,10 +1883,11 @@ impl ServerMessage {
                 w.u8(S_REJECTED);
                 w.u8(*reason as u8);
             }
-            ServerMessage::State { tick, joueurs } => {
+            ServerMessage::State { tick, joueurs, cadence } => {
                 w.u8(S_STATE);
                 w.u64(*tick);
                 w.u16(*joueurs);
+                w.u8(*cadence);
             }
             ServerMessage::Zombies { tick, ancre, total, retraits, poses, corrections } => {
                 w.u8(S_ZOMBIES);
@@ -2320,7 +2327,13 @@ impl ServerMessage {
             }
             S_METEO => ServerMessage::Meteo { tick: r.u64()?, meteo: lire_meteo(&mut r)? },
             S_REJECTED => ServerMessage::Rejected { reason: RejectReason::from_u8(r.u8()?)? },
-            S_STATE => ServerMessage::State { tick: r.u64()?, joueurs: r.u16()? },
+            S_STATE => {
+                let (tick, joueurs, cadence) = (r.u64()?, r.u16()?, r.u8()?);
+                if !(1..=CADENCE_PLEINE).contains(&cadence) {
+                    return Err(Invalid);
+                }
+                ServerMessage::State { tick, joueurs, cadence }
+            }
             S_ZOMBIES => {
                 let (tick, ancre, total) = (r.u64()?, r.tile()?, r.u32()?);
                 let retraits = lire_numeros(&mut r, |_, n| Ok(n))?;
