@@ -2,11 +2,12 @@
 
 use beta1_common::catalogue::{
     AeronefInitial, Catalogue, Categorie, ClasseItineraire, ConstructionInitiale, Contenu, DepotInitial, Dotation,
-    ElementPlan, Emplacement, Fret, Gabarit, GroupeInitial, Hopital, IdAeronef, IdArme, IdBombe, IdCombustible,
-    IdConstruction, IdItineraire, IdNavire, IdRegiment, IdRessource, IdUnite, IdZombie, Incinerateur, LargageFret,
-    Motorisation, MunitionArme, NavireInitial, Plan, Regiment, ReglesSante, Scenario, StocksLieux, SurchargeMaree,
-    Textes, TirIndirect, TypeAeronef, TypeArme, TypeBombe, TypeCombustible, TypeConstruction, TypeNavire,
-    TypeRessource, TypeUnite, TypeZombie, UniteCompte, VoilureFixe,
+    Echelon, ElementFormation, ElementPlan, Emplacement, FormationInitiale, Fret, Gabarit, GroupeInitial, Hopital,
+    IdAeronef, IdArme, IdBombe, IdCombustible, IdConstruction, IdFormation, IdItineraire, IdNavire, IdRegiment,
+    IdRessource, IdUnite, IdZombie, Incinerateur, LargageFret, MAX_EFFECTIF_FORMATION, Motorisation, MunitionArme,
+    NavireInitial, Plan, Regiment, ReglesSante, Scenario, StocksLieux, SurchargeMaree, Textes, TirIndirect,
+    TypeAeronef, TypeArme, TypeBombe, TypeCombustible, TypeConstruction, TypeFormation, TypeNavire, TypeRessource,
+    TypeUnite, TypeZombie, UniteCompte, VoilureFixe,
 };
 use beta1_common::geo::{Pos, TileId};
 
@@ -75,6 +76,25 @@ fn contenu() -> Contenu {
                     rayon_degage: 0.0,
                     regiment: None,
                     navire: Some(1),
+                },
+            ],
+            // Une compagnie à terre, une autre à bord du PHA.
+            formations: vec![
+                FormationInitiale {
+                    modele: IdFormation(0),
+                    position: Pos { tile: TileId { ix: 146, iy: 6839 }, local: [100.0, 0.0] },
+                    cap: 64,
+                    rayon_degage: 200.0,
+                    regiment: Some(IdRegiment(0)),
+                    navire: None,
+                },
+                FormationInitiale {
+                    modele: IdFormation(0),
+                    position: Pos { tile: TileId { ix: 140, iy: 6829 }, local: [0.0, 0.0] },
+                    cap: 0,
+                    rayon_degage: 0.0,
+                    regiment: None,
+                    navire: Some(0),
                 },
             ],
             navires: vec![
@@ -464,6 +484,33 @@ fn contenu() -> Contenu {
             tiles: vec![TileId { ix: 143, iy: 6830 }, TileId { ix: 143, iy: 6831 }, TileId { ix: 144, iy: 6830 }],
         }],
         regiments: vec![Regiment { id: "legion-2e-rei".into(), moral: 0.5, debandade: 0.25 }],
+        // Compagnie : un chef, trois sections de trois groupes de trois (28 unités).
+        formations: vec![
+            TypeFormation {
+                id: "compagnie".into(),
+                echelon: Echelon::Compagnie,
+                membres: vec![IdUnite(0)],
+                elements: vec![ElementFormation { modele: IdFormation(2), nombre: 3 }],
+                ecart: 150.0,
+                numerotee: true,
+            },
+            TypeFormation {
+                id: "groupe-de-combat".into(),
+                echelon: Echelon::Groupe,
+                membres: vec![IdUnite(0), IdUnite(1), IdUnite(1)],
+                elements: vec![],
+                ecart: 10.0,
+                numerotee: true,
+            },
+            TypeFormation {
+                id: "section".into(),
+                echelon: Echelon::Section,
+                membres: vec![],
+                elements: vec![ElementFormation { modele: IdFormation(1), nombre: 3 }],
+                ecart: 40.0,
+                numerotee: true,
+            },
+        ],
         sante: Some(ReglesSante { eau: IdRessource(2), ..ReglesSante::uniformes(IdRessource(5), 0.5) }),
         textes: vec![Textes { module: "base".into(), chemin: "locales/fr/base.ftl".into(), source: "a = b\n".into() }],
     }
@@ -518,6 +565,11 @@ fn aller_retour() {
     assert!(e.emplacement.unwrap().gabarit.accueille(avion));
     assert!(!Gabarit::Chasseur.accueille(Gabarit::GrosPorteur));
     assert_eq!(d.surcharges_marees()[0].tiles.len(), 3);
+    assert_eq!(d.id_formation("section"), Some(IdFormation(2)));
+    assert_eq!(d.formation(IdFormation(2)).map(|f| f.echelon), Some(Echelon::Section));
+    assert!(d.formation(IdFormation(3)).is_none());
+    assert_eq!([0, 1, 2, 3].map(|k| d.effectif(IdFormation(k))), [28, 3, 9, 0]);
+    assert_eq!(s.formations[1].navire, Some(0));
 }
 
 #[test]
@@ -530,7 +582,7 @@ fn hash_change_avec_le_contenu() {
 
 #[test]
 fn refus() {
-    let cas: [fn(&mut Contenu); 121] = [
+    let cas: [fn(&mut Contenu); 136] = [
         // Santé : poste vers soi ou vers un véhicule, régiments, hôpital, règles.
         |c| c.unites[0].reaffectation = Some(IdUnite(0)),
         |c| c.unites[0].reaffectation = Some(IdUnite(2)),
@@ -671,6 +723,28 @@ fn refus() {
         // Reconnaissance d'un aéronef hors bornes.
         |c| c.aeronefs[1].reconnaissance = -1.0,
         |c| c.aeronefs[1].reconnaissance = 9_000.0,
+        // Formations (D-01) : subordonnée d'un échelon égal ou plus grand, inconnue ou en nombre
+        // nul ; formation vide ; écart nul, trop grand ou non fini ; membre inconnu ; ordre des
+        // identifiants ; effectif trop grand ; trop d'entrées ; scénario : modèle, régiment ou
+        // navire inconnu.
+        |c| c.formations[2].elements[0].modele = IdFormation(0),
+        |c| c.formations[2].elements[0].modele = IdFormation(2),
+        |c| c.formations[2].elements[0].modele = IdFormation(3),
+        |c| c.formations[2].elements[0].nombre = 0,
+        |c| c.formations[2].elements.clear(),
+        |c| c.formations[1].ecart = 0.0,
+        |c| c.formations[1].ecart = 9_000.0,
+        |c| c.formations[1].ecart = f32::NAN,
+        |c| c.formations[1].membres[0] = IdUnite(9),
+        |c| c.formations.swap(0, 1),
+        |c| {
+            c.formations[1].membres = vec![IdUnite(1); 40];
+            c.formations[0].elements[0].nombre = (MAX_EFFECTIF_FORMATION / 120 + 1) as u8;
+        },
+        |c| c.formations[0].elements = vec![ElementFormation { modele: IdFormation(1), nombre: 1 }; 17],
+        |c| c.scenarios[0].formations[0].modele = IdFormation(3),
+        |c| c.scenarios[0].formations[0].regiment = Some(IdRegiment(1)),
+        |c| c.scenarios[0].formations[0].navire = Some(2),
     ];
     for (k, f) in cas.iter().enumerate() {
         let mut c = contenu();

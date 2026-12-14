@@ -10,17 +10,19 @@
 //!
 //! Hors du fingerprint du protocole : il a sa propre version ([`FORMAT`]).
 //! Ordre de l'encodage : mods, ressources, zombies, itinéraires, armes, bombes, combustibles,
-//! unités, aéronefs, constructions, régiments, scénarios, surcharges de marée, règles de santé, textes ;
-//! chaque liste ne renvoie qu'à celles d'avant (sauf la réaffectation d'un type d'unité, qui
-//! peut viser n'importe quel type). Décodage strict :
+//! unités, aéronefs, constructions, régiments, formations, scénarios, surcharges de marée, règles
+//! de santé, textes ; chaque liste ne renvoie qu'à celles d'avant (sauf la réaffectation d'un type
+//! d'unité, qui peut viser n'importe quel type, et les subordonnées d'une formation, n'importe
+//! quelle formation d'un échelon plus petit). Décodage strict :
 //! identifiants valides et triés, indices dans les bornes, réels finis ; une
 //! seule écriture possible, fuzzée.
 
 use crate::codec::{Invalid, Reader, Result, Writer};
 use crate::geo::{Pos, TileId, ZONES};
+pub use crate::protocol::Echelon;
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 27;
+pub const FORMAT: u8 = 28;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Identifiant d'objet ou de mod : minuscules ASCII, chiffres, tirets, commence par une lettre.
@@ -703,7 +705,8 @@ pub fn degres_scenario(cap: u8) -> f64 {
     (90.0 - f64::from(cap) * 360.0 / 256.0).rem_euclid(360.0)
 }
 
-/// Groupe placé au départ : une position, des membres (le premier commande, D-01).
+/// Groupe ad hoc placé au départ : une position, des membres (le premier commande, D-01) ;
+/// une organisation réelle se pose plutôt en [`FormationInitiale`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct GroupeInitial {
     /// Position du groupe (au 1/64 m).
@@ -791,8 +794,10 @@ pub struct Scenario {
     pub tiles_actives: Vec<TileId>,
     /// Tiles sans zombie au départ (FOB Ouessant), triées, sans doublon.
     pub sans_zombie: Vec<TileId>,
-    /// Groupes placés au départ.
+    /// Groupes ad hoc placés au départ.
     pub groupes: Vec<GroupeInitial>,
+    /// Formations placées au départ (D-01), après les groupes.
+    pub formations: Vec<FormationInitiale>,
     /// Aéronefs placés au départ.
     pub aeronefs: Vec<AeronefInitial>,
     /// Navires placés au départ, un porteur avant ce qu'il porte.
@@ -832,6 +837,66 @@ pub struct Regiment {
     pub moral: f32,
     /// Facteur du seuil de débandade, dans [0, 1] (0 : il ne se débande jamais).
     pub debandade: f32,
+}
+
+/// Indice d'un modèle de formation dans le catalogue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct IdFormation(pub u16);
+
+/// Subordonnées d'un modèle de formation : `nombre` formations du modèle `modele`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ElementFormation {
+    /// Modèle, d'un échelon plus petit.
+    pub modele: IdFormation,
+    /// Nombre, au moins 1.
+    pub nombre: u8,
+}
+
+/// Modèle de formation (D-01) : une organisation réelle (groupe de combat, section, compagnie,
+/// régiment), que le scénario pose d'un coup avec toutes ses subordonnées, comme un chart
+/// déploie tout un arbre de ressources. Son **ordre de commandement** : ses membres directs
+/// dans l'ordre, puis celui de chacune de ses subordonnées, dans l'ordre ; le premier vivant
+/// la commande.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TypeFormation {
+    /// Identifiant.
+    pub id: String,
+    /// Échelon.
+    pub echelon: Echelon,
+    /// Membres directs (son commandement), dans l'ordre de commandement ; peut être vide.
+    pub membres: Vec<IdUnite>,
+    /// Subordonnées, dans l'ordre ([`MAX_ELEMENTS_FORMATION`] entrées au plus).
+    pub elements: Vec<ElementFormation>,
+    /// Écart entre ses subordonnées en dispositif (m), dans ]0, [`ECART_FORMATION_MAX`]].
+    pub ecart: f32,
+    /// Numérotée parmi ses sœurs du même échelon (« 2e section ») ; sinon nommée par son
+    /// modèle (« Section de commandement »).
+    pub numerotee: bool,
+}
+
+/// Entrées de subordonnées d'un modèle de formation au plus.
+pub const MAX_ELEMENTS_FORMATION: usize = 16;
+/// Unités d'une formation au plus, subordonnées comprises (un régiment en compte 1 500).
+pub const MAX_EFFECTIF_FORMATION: u32 = 8192;
+/// Écart entre subordonnées d'une formation au plus (m).
+pub const ECART_FORMATION_MAX: f32 = 5000.0;
+
+/// Formation posée au départ (D-01) : un modèle, déployé avec toutes ses subordonnées autour
+/// de sa position, chacune à sa place du dispositif, ou à bord d'un navire.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FormationInitiale {
+    /// Modèle.
+    pub modele: IdFormation,
+    /// Position (au 1/64 m) : le centre de son dispositif.
+    pub position: Pos,
+    /// Cap ([`cap_scenario`]) : son dispositif tourne avec lui, ses membres le prennent.
+    pub cap: u8,
+    /// Rayon dégagé de zombies au départ (m), autour de la position.
+    pub rayon_degage: f32,
+    /// Régiment, dont les traits s'appliquent à tous ses membres.
+    pub regiment: Option<IdRegiment>,
+    /// À bord de ce navire au départ (indice dans les navires du scénario).
+    pub navire: Option<u16>,
 }
 
 /// Déclare [`ReglesSante`] : ressources, puis réels positifs, dans l'ordre de l'encodage.
@@ -1089,6 +1154,8 @@ pub struct Contenu {
     pub surcharges_marees: Vec<SurchargeMaree>,
     /// Régiments, triés par identifiant ; l'indice est un [`IdRegiment`].
     pub regiments: Vec<Regiment>,
+    /// Modèles de formation, triés par identifiant ; l'indice est un [`IdFormation`].
+    pub formations: Vec<TypeFormation>,
     /// Règles de santé (le serveur exige qu'un mod les donne).
     pub sante: Option<ReglesSante>,
     /// Textes, dans l'ordre des mods.
@@ -1101,6 +1168,8 @@ pub struct Catalogue {
     contenu: Contenu,
     octets: Vec<u8>,
     hash: [u8; 32],
+    /// Effectif de chaque modèle de formation, subordonnées comprises.
+    effectifs: Vec<u32>,
 }
 
 impl Catalogue {
@@ -1114,7 +1183,8 @@ impl Catalogue {
     /// Décode un catalogue reçu du serveur.
     pub fn decode(b: &[u8]) -> Result<Catalogue> {
         let contenu = decode(b)?;
-        Ok(Catalogue { contenu, octets: b.to_vec(), hash: *blake3::hash(b).as_bytes() })
+        let effectifs = effectifs(&contenu.formations).ok_or(Invalid)?;
+        Ok(Catalogue { contenu, octets: b.to_vec(), hash: *blake3::hash(b).as_bytes(), effectifs })
     }
 
     /// Contenu.
@@ -1282,6 +1352,22 @@ impl Catalogue {
     /// Régiment ; l'indice vient du catalogue lui-même.
     pub fn regiment(&self, id: IdRegiment) -> Option<&Regiment> {
         self.contenu.regiments.get(id.0 as usize)
+    }
+    /// Modèles de formation (D-01).
+    pub fn formations(&self) -> &[TypeFormation] {
+        &self.contenu.formations
+    }
+    /// Modèle de formation par identifiant.
+    pub fn id_formation(&self, id: &str) -> Option<IdFormation> {
+        self.contenu.formations.binary_search_by(|x| x.id.as_str().cmp(id)).ok().map(|i| IdFormation(i as u16))
+    }
+    /// Modèle de formation ; l'indice vient du catalogue lui-même.
+    pub fn formation(&self, id: IdFormation) -> Option<&TypeFormation> {
+        self.contenu.formations.get(id.0 as usize)
+    }
+    /// Effectif d'une formation du modèle : ses unités, subordonnées comprises (0 : modèle inconnu).
+    pub fn effectif(&self, id: IdFormation) -> u32 {
+        self.effectifs.get(id.0 as usize).copied().unwrap_or(0)
     }
     /// Règles de santé, si un mod les donne.
     pub fn sante(&self) -> Option<&ReglesSante> {
@@ -1561,6 +1647,22 @@ fn encode(c: &Contenu) -> Vec<u8> {
         w.f32(x.moral);
         w.f32(x.debandade);
     }
+    w.varint(c.formations.len() as u64);
+    for f in &c.formations {
+        w.string(&f.id);
+        w.u8(f.echelon as u8);
+        w.varint(f.membres.len() as u64);
+        for m in &f.membres {
+            w.u16(m.0);
+        }
+        w.varint(f.elements.len() as u64);
+        for e in &f.elements {
+            w.u16(e.modele.0);
+            w.u8(e.nombre);
+        }
+        w.f32(f.ecart);
+        w.u8(u8::from(f.numerotee));
+    }
     w.varint(c.scenarios.len() as u64);
     for s in &c.scenarios {
         w.string(&s.id);
@@ -1601,6 +1703,21 @@ fn encode(c: &Contenu) -> Vec<u8> {
             w.pos(n.position);
             w.u8(n.cap);
             ecrire_navire(&mut w, n.porteur);
+        }
+        w.varint(s.formations.len() as u64);
+        for f in &s.formations {
+            w.u16(f.modele.0);
+            w.pos(f.position);
+            w.u8(f.cap);
+            w.f32(f.rayon_degage);
+            match f.regiment {
+                None => w.u8(0),
+                Some(x) => {
+                    w.u8(1);
+                    w.u16(x.0);
+                }
+            }
+            ecrire_navire(&mut w, f.navire);
         }
         w.varint(s.aeronefs.len() as u64);
         for a in &s.aeronefs {
@@ -1734,6 +1851,31 @@ fn identifiant(r: &mut Reader<'_>, precedent: Option<&str>) -> Result<String> {
 fn ressource(r: &mut Reader<'_>, c: &Contenu) -> Result<IdRessource> {
     let x = IdRessource(r.u16()?);
     if (x.0 as usize) < c.ressources.len() { Ok(x) } else { Err(Invalid) }
+}
+
+/// Effectif de chaque modèle de formation, subordonnées comprises ; `None` si une subordonnée
+/// n'est pas d'un échelon plus petit ou si un effectif dépasse [`MAX_EFFECTIF_FORMATION`].
+/// Les échelons du plus petit au plus grand : chaque modèle ne compte que des effectifs déjà
+/// connus.
+fn effectifs(formations: &[TypeFormation]) -> Option<Vec<u32>> {
+    let mut v = vec![0u32; formations.len()];
+    for echelon in Echelon::TOUS {
+        for (k, f) in formations.iter().enumerate().filter(|(_, f)| f.echelon == echelon) {
+            let mut n = f.membres.len() as u32;
+            for e in &f.elements {
+                let s = formations.get(e.modele.0 as usize)?;
+                if s.echelon >= f.echelon {
+                    return None;
+                }
+                n = n.checked_add(v[e.modele.0 as usize].checked_mul(u32::from(e.nombre))?)?;
+            }
+            if n > MAX_EFFECTIF_FORMATION {
+                return None;
+            }
+            v[k] = n;
+        }
+    }
+    Some(v)
 }
 
 fn decode(b: &[u8]) -> Result<Contenu> {
@@ -2365,6 +2507,51 @@ fn decode(b: &[u8]) -> Result<Contenu> {
         }
         c.regiments.push(Regiment { id, moral, debandade });
     }
+    let n = r.count()?;
+    if n > u16::MAX as usize {
+        return Err(Invalid);
+    }
+    for _ in 0..n {
+        let id = identifiant(&mut r, c.formations.last().map(|x| x.id.as_str()))?;
+        let echelon = Echelon::depuis(r.u8()?).ok_or(Invalid)?;
+        let k = r.count()?;
+        if k > MAX_EFFECTIF_FORMATION as usize {
+            return Err(Invalid);
+        }
+        let mut membres = Vec::with_capacity(k.min(64));
+        for _ in 0..k {
+            let m = IdUnite(r.u16()?);
+            if m.0 as usize >= c.unites.len() {
+                return Err(Invalid);
+            }
+            membres.push(m);
+        }
+        let k = r.count()?;
+        if k > MAX_ELEMENTS_FORMATION {
+            return Err(Invalid);
+        }
+        let mut elements = Vec::with_capacity(k);
+        for _ in 0..k {
+            let e = ElementFormation { modele: IdFormation(r.u16()?), nombre: r.u8()? };
+            // L'échelon des subordonnées se vérifie quand toutes les formations sont lues.
+            if e.modele.0 as usize >= n || e.nombre == 0 {
+                return Err(Invalid);
+            }
+            elements.push(e);
+        }
+        let ecart = fini(&mut r)?;
+        let numerotee = match r.u8()? {
+            0 => false,
+            1 => true,
+            _ => return Err(Invalid),
+        };
+        if !(ecart > 0.0 && ecart <= ECART_FORMATION_MAX) || (membres.is_empty() && elements.is_empty()) {
+            return Err(Invalid);
+        }
+        c.formations.push(TypeFormation { id, echelon, membres, elements, ecart, numerotee });
+    }
+    // Subordonnées d'un échelon plus petit (donc sans cycle), effectifs bornés.
+    effectifs(&c.formations).ok_or(Invalid)?;
     for _ in 0..r.count()? {
         let id = identifiant(&mut r, c.scenarios.last().map(|s| s.id.as_str()))?;
         let graine = r.u64()?;
@@ -2453,6 +2640,32 @@ fn decode(b: &[u8]) -> Result<Contenu> {
         if groupes.iter().any(|g| g.navire.is_some_and(|n| usize::from(n) >= navires.len())) {
             return Err(Invalid);
         }
+        let mut formations = Vec::new();
+        for _ in 0..r.count()? {
+            let modele = IdFormation(r.u16()?);
+            let position = r.pos()?;
+            let cap = r.u8()?;
+            let rayon_degage = fini(&mut r)?;
+            if rayon_degage < 0.0 || modele.0 as usize >= c.formations.len() {
+                return Err(Invalid);
+            }
+            let regiment = match r.u8()? {
+                0 => None,
+                1 => {
+                    let x = IdRegiment(r.u16()?);
+                    if x.0 as usize >= c.regiments.len() {
+                        return Err(Invalid);
+                    }
+                    Some(x)
+                }
+                _ => return Err(Invalid),
+            };
+            let navire = lire_navire(&mut r)?;
+            if navire.is_some_and(|n| usize::from(n) >= navires.len()) {
+                return Err(Invalid);
+            }
+            formations.push(FormationInitiale { modele, position, cap, rayon_degage, regiment, navire });
+        }
         let mut aeronefs = Vec::new();
         for _ in 0..r.count()? {
             let genre = IdAeronef(r.u16()?);
@@ -2538,6 +2751,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             tiles_actives,
             sans_zombie,
             groupes,
+            formations,
             aeronefs,
             navires,
             depots,
