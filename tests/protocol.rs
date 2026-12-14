@@ -3,8 +3,8 @@
 use beta1_common::codec::{Reader, Writer};
 use beta1_common::geo::{Pos, TileId};
 use beta1_common::protocol::{
-    BatimentVue, ClientMessage, Correction, Depart, Destination, ElementPose, Estime, FINGERPRINT, MeteoLocale, Pose,
-    RAYON_MAX, RejectReason, ServerMessage, VITESSE_MAX, cap_octet, handshake, vitesse_etat,
+    BatimentVue, CADENCE_PLEINE, ClientMessage, Correction, Depart, Destination, ElementPose, Estime, FINGERPRINT,
+    MeteoLocale, Pose, RAYON_MAX, RejectReason, ServerMessage, VITESSE_MAX, cap_octet, handshake, vitesse_etat,
 };
 
 /// Brest, position exacte au 1/64 m.
@@ -56,7 +56,8 @@ fn aller_retour_des_messages() {
     for s in [
         welcome(42),
         ServerMessage::Rejected { reason: RejectReason::Version },
-        ServerMessage::State { tick: u64::MAX, joueurs: 1000 },
+        ServerMessage::State { tick: u64::MAX, joueurs: 1000, cadence: CADENCE_PLEINE },
+        ServerMessage::State { tick: 7, joueurs: 0, cadence: 12 },
         ServerMessage::Meteo { tick: 3, meteo: MeteoLocale::CALME },
         ServerMessage::Meteo {
             tick: 4,
@@ -102,6 +103,15 @@ fn regression_fuzzing_rayon_negatif() {
     // Base64 : AgAAAAAAAAAAAAAAAAC12P0=
     let b = [2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xB5, 0xD8, 0xFD];
     assert!(ClientMessage::decode(&b).is_err());
+}
+
+/// Une cadence nulle ou au-delà de 100 % n'a pas de sens (A-02) : refusée.
+#[test]
+fn cadence_hors_bornes_refusee() {
+    for cadence in [0, CADENCE_PLEINE + 1, u8::MAX] {
+        let b = ServerMessage::State { tick: 1, joueurs: 1, cadence }.encode();
+        assert!(ServerMessage::decode(&b).is_err(), "cadence {cadence}");
+    }
 }
 
 #[test]
