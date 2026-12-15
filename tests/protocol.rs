@@ -622,9 +622,9 @@ fn unites_et_tirs() {
         sante: None,
     };
     let vbci = EtatVehicule { carburant: 180, passagers: 9 };
-    let tir = TirVue::new(BREST, BREST.offset([123.45, -67.8]), true, 3, 1).unwrap();
+    let tir = TirVue::new(BREST, 150.2, BREST.offset([123.45, -67.8]), true, 3, 1).unwrap();
     assert!((tir.vers().distance(BREST.offset([123.45, -67.8]))) < 0.08);
-    assert!(TirVue::new(BREST, BREST.offset([3300.0, 0.0]), false, 0, 0).is_none());
+    assert!(TirVue::new(BREST, 0.0, BREST.offset([3300.0, 0.0]), false, 0, 0).is_none());
     let m = ServerMessage::Unites {
         tick: 77,
         unites: vec![
@@ -779,7 +779,7 @@ fn navires_vus() {
 
 #[test]
 fn aeronefs_vus() {
-    use beta1_common::protocol::{AeronefVue, MAX_AERONEFS_VUS, PhaseVol};
+    use beta1_common::protocol::{AeronefVue, EtapeFret, FretVue, MAX_AERONEFS_VUS, PhaseVol};
     let a = |numero, phase, but| AeronefVue {
         numero,
         genre: 0,
@@ -794,7 +794,11 @@ fn aeronefs_vus() {
         emport: 0,
         frappe: None,
         emplacement: None,
+        pont: None,
+        munitions: 0,
+        fret: None,
     };
+    let fret = |etape, navette| Some(FretVue { etape, navette });
     let m = ServerMessage::Unites {
         tick: 9,
         unites: vec![],
@@ -812,6 +816,9 @@ fn aeronefs_vus() {
             },
             AeronefVue { emplacement: Some(70_000), ..a(45, PhaseVol::Taxi, None) },
             AeronefVue { emplacement: Some(12), ..a(46, PhaseVol::Pose, Some(BREST)) },
+            AeronefVue { pont: Some(70_001), munitions: 255, ..a(47, PhaseVol::Pose, None) },
+            AeronefVue { fret: fret(EtapeFret::VersDepot, false), ..a(48, PhaseVol::Croisiere, None) },
+            AeronefVue { fret: fret(EtapeFret::Dechargement, true), pont: Some(1), ..a(49, PhaseVol::Pose, None) },
         ],
         navires: vec![],
         tirs: vec![],
@@ -1091,10 +1098,23 @@ fn constructions_et_depots() {
         tiles: vec![t(1, vec![ConstructionVue { niveau: beta1_common::catalogue::MAX_NIVEAUX, ..c(5, 0, 0) }])],
     });
 
-    let d =
-        |numero| DepotVue { numero, pos: BREST, rayon: 600.0, stocks: vec![(3, 30_000.0), (12, 0.0)], mairie: false };
-    let m =
-        ServerMessage::Depots { tick: 81, depots: vec![d(0), d(7), DepotVue { stocks: vec![], mairie: true, ..d(8) }] };
+    let d = |numero| DepotVue {
+        numero,
+        pos: BREST,
+        rayon: 600.0,
+        stocks: vec![(3, 30_000.0), (12, 0.0)],
+        mairie: false,
+        navire: None,
+    };
+    let m = ServerMessage::Depots {
+        tick: 81,
+        depots: vec![
+            d(0),
+            d(7),
+            DepotVue { stocks: vec![], mairie: true, ..d(8) },
+            DepotVue { navire: Some(70_000), ..d(9) },
+        ],
+    };
     let b = m.encode();
     assert_eq!(ServerMessage::decode(&b), Ok(m.clone()));
     for n in 0..b.len() {
@@ -1414,6 +1434,11 @@ fn accuses_de_pose() {
     assert!(ServerMessage::decode(&b).is_err());
 }
 
+fn navette_largage(ressources: Vec<u16>) -> beta1_common::protocol::Consigne {
+    let a = BREST.offset([900.0, 0.0]);
+    beta1_common::protocol::Consigne::NavetteLargage { depot: 3, ressources, de: BREST, a }
+}
+
 #[test]
 fn ordres_aux_formations() {
     use beta1_common::protocol::{Consigne, ElementPose};
@@ -1432,6 +1457,8 @@ fn ordres_aux_formations() {
         ClientMessage::Ordre { unites: vec![4, 5], consigne: Consigne::Detacher },
         ClientMessage::Ordre { unites: vec![4], consigne: Consigne::Rattacher { formation: u32::MAX } },
         ClientMessage::Ordre { unites: vec![4, 9], consigne: Consigne::Transborder { navire: 70_000, plage: BREST } },
+        ClientMessage::Ordre { unites: vec![4], consigne: navette_largage(vec![]) },
+        ClientMessage::Ordre { unites: vec![4, 9], consigne: navette_largage(vec![2, 70, 65_535]) },
     ] {
         let b = c.encode();
         assert_eq!(ClientMessage::decode(&b), Ok(c), "{b:?}");
@@ -1439,9 +1466,14 @@ fn ordres_aux_formations() {
             assert!(ClientMessage::decode(&b[..n]).is_err());
         }
     }
+    // Ressources à larguer en désordre, en double ou trop nombreuses : refusées.
+    for r in [vec![3, 2], vec![2, 2], (0..beta1_common::protocol::MAX_LOTS as u16 + 1).collect()] {
+        let b = ClientMessage::Ordre { unites: vec![4], consigne: navette_largage(r) }.encode();
+        assert!(ClientMessage::decode(&b).is_err());
+    }
     // Genre inconnu.
     let mut b = ClientMessage::OrdreFormation { formation: 1, consigne: Consigne::Detacher }.encode();
-    *b.last_mut().unwrap() = 19;
+    *b.last_mut().unwrap() = 21;
     assert!(ClientMessage::decode(&b).is_err());
 }
 

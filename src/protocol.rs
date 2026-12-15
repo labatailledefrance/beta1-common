@@ -223,6 +223,47 @@ pub struct AeronefVue {
     /// Avion : numéro de l'emplacement où il stationne ou vers lequel il roule ; posé
     /// sans emplacement, il bloque la piste (bases aériennes).
     pub emplacement: Option<u32>,
+    /// Navire sur le pont duquel il est posé, ou va se poser (son numéro) : posé, sa hauteur
+    /// est celle du pont au-dessus de la flottaison.
+    pub pont: Option<u32>,
+    /// Coups qui restent à ses armes de bord, en 1/255 de leur dotation (0 : sans arme).
+    pub munitions: u8,
+    /// Mission de fret en cours (ordres `Charger` et `NavetteLargage`).
+    pub fret: Option<FretVue>,
+}
+
+/// Mission de fret d'un avion de transport vue par le client.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FretVue {
+    /// Ce qu'il fait.
+    pub etape: EtapeFret,
+    /// Navette de largage ([`Consigne::NavetteLargage`]) : il recommence jusqu'à épuisement.
+    pub navette: bool,
+}
+
+/// Étape d'une mission de fret.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum EtapeFret {
+    /// Il va au dépôt.
+    VersDepot = 0,
+    /// Il charge.
+    Chargement = 1,
+    /// Il va à destination, ou sur l'axe de largage.
+    VersDestination = 2,
+    /// Il décharge.
+    Dechargement = 3,
+}
+
+impl EtapeFret {
+    fn decode(v: u8) -> Result<EtapeFret> {
+        Ok(match v {
+            0 => EtapeFret::VersDepot,
+            1 => EtapeFret::Chargement,
+            2 => EtapeFret::VersDestination,
+            3 => EtapeFret::Dechargement,
+            _ => return Err(Invalid),
+        })
+    }
 }
 
 /// Un navire à flot ou échoué vu par le client (un navire à bord d'un autre n'est pas vu).
@@ -533,6 +574,8 @@ pub struct DepotVue {
     pub stocks: Vec<(u16, f32)>,
     /// Dépôt d'une mairie (LOCATIONS.md) : utilisable une fois la mairie reprise.
     pub mairie: bool,
+    /// Soute d'aviation de ce navire (son numéro) : elle ne sert que ce qui est sur son pont.
+    pub navire: Option<u32>,
 }
 
 /// Lots au plus d'une [`CargaisonVue`].
@@ -931,18 +974,21 @@ pub struct TirVue {
     pub arme: u16,
     /// Munition tirée (indice dans les munitions de l'arme) : éclatement ou non.
     pub munition: u8,
+    /// Hauteur du tireur au-dessus du sol (m) : un aéronef en vol ; 0 au sol.
+    pub hauteur: u8,
 }
 
 impl TirVue {
-    /// Tir de `de` vers `vers` avec la munition `munition` de l'arme `arme` ; `None` au-delà
-    /// de 3,2 km.
-    pub fn new(de: Pos, vers: Pos, abat: bool, arme: u16, munition: u8) -> Option<TirVue> {
+    /// Tir de `de`, à `hauteur` m du sol, vers `vers` avec la munition `munition` de l'arme
+    /// `arme` ; `None` au-delà de 3,2 km.
+    pub fn new(de: Pos, hauteur: f32, vers: Pos, abat: bool, arme: u16, munition: u8) -> Option<TirVue> {
         let v = de.vector_to(vers);
         let q = |x: f32| {
             let d = (x * 10.0).round();
             (-32_000.0..=32_000.0).contains(&d).then_some(d as i16)
         };
-        Some(TirVue { de, vers: [q(v[0])?, q(v[1])?], abat, arme, munition })
+        let hauteur = hauteur.round().clamp(0.0, 255.0) as u8;
+        Some(TirVue { de, vers: [q(v[0])?, q(v[1])?], abat, arme, munition, hauteur })
     }
     /// Point visé.
     pub fn vers(&self) -> Pos {
@@ -1073,10 +1119,11 @@ pub enum Consigne {
         /// Point à rejoindre.
         but: Pos,
     },
-    /// Monter à bord d'un aéronef posé ou d'un véhicule terrestre (son numéro) ;
-    /// les aéronefs et les véhicules l'ignorent.
+    /// Monter à bord d'un aéronef posé ou d'un véhicule terrestre (son numéro) ; les véhicules
+    /// l'ignorent. Un hélicoptère va se poser sur le pont d'envol de ce **navire**, sur un spot
+    /// libre, l'y suit et s'y ravitaille ; il ignore le reste.
     Embarquer {
-        /// Numéro de l'aéronef ou du véhicule.
+        /// Numéro de l'aéronef, du véhicule ou du navire.
         vehicule: u32,
     },
     /// Un aéronef posé, ou un véhicule, fait descendre tous ses passagers autour de lui.
@@ -1218,6 +1265,22 @@ pub enum Consigne {
         /// Point de débarquement.
         plage: Pos,
     },
+    /// Ordre permanent d'un avion qui largue du fret (D-05) : **navette de largage**. Il se pose
+    /// au dépôt `depot`, y charge des plateformes pleines, une ressource chacune et chacune son
+    /// tour, les largue le long de l'axe de `de` à `a`, rentre et recommence, jusqu'à ce que le
+    /// dépôt n'ait plus rien de demandé ou qu'un autre ordre arrive. Déjà chargé, il commence
+    /// par larguer. Les autres l'ignorent.
+    NavetteLargage {
+        /// Dépôt où charger (son numéro).
+        depot: u32,
+        /// Ressources à livrer (indices dans celles du catalogue), strictement croissantes,
+        /// [`MAX_LOTS`] au plus ; vide : tout le dépôt.
+        ressources: Vec<u16>,
+        /// Début de l'axe.
+        de: Pos,
+        /// Fin de l'axe.
+        a: Pos,
+    },
 }
 
 impl Consigne {
@@ -1244,6 +1307,7 @@ impl Consigne {
             Consigne::Detacher => CONSIGNE_DETACHER,
             Consigne::Rattacher { .. } => CONSIGNE_RATTACHER,
             Consigne::Transborder { .. } => CONSIGNE_TRANSBORDER,
+            Consigne::NavetteLargage { .. } => CONSIGNE_NAVETTE_LARGAGE,
         }
     }
 
@@ -1809,6 +1873,8 @@ pub const CONSIGNE_DETACHER: u8 = 17;
 pub const CONSIGNE_RATTACHER: u8 = 18;
 /// Genre de [`Consigne::Transborder`].
 pub const CONSIGNE_TRANSBORDER: u8 = 19;
+/// Genre de [`Consigne::NavetteLargage`].
+pub const CONSIGNE_NAVETTE_LARGAGE: u8 = 20;
 const VERS_DEPOT: u8 = 0;
 const VERS_POINT: u8 = 1;
 const VERS_UNITE: u8 = 2;
@@ -2080,6 +2146,9 @@ impl ServerMessage {
                     w.u8(a.carburant);
                     w.u8(a.passagers);
                     w.u8(a.emport);
+                    w.u8(a.munitions);
+                    let fret = a.fret.map_or(0, |f| 0x10 | f.etape as u8 | if f.navette { 0x20 } else { 0 });
+                    w.u8(fret | if a.pont.is_some() { 0x80 } else { 0 });
                     if let Some(b) = a.but {
                         w.pos(b);
                     }
@@ -2092,6 +2161,9 @@ impl ServerMessage {
                     }
                     if let Some(e) = a.emplacement {
                         w.varint(u64::from(e));
+                    }
+                    if let Some(n) = a.pont {
+                        w.varint(u64::from(n));
                     }
                 }
                 w.varint(navires.len() as u64);
@@ -2129,6 +2201,7 @@ impl ServerMessage {
                     w.u8(u8::from(t.abat));
                     w.u16(t.arme);
                     w.u8(t.munition);
+                    w.u8(t.hauteur);
                 }
                 w.varint(explosions.len() as u64);
                 for x in explosions {
@@ -2221,7 +2294,13 @@ impl ServerMessage {
                     suivant = u64::from(d.numero) + 1;
                     w.pos(d.pos);
                     w.f32(d.rayon);
-                    w.u8(u8::from(d.mairie));
+                    match d.navire {
+                        None => w.u8(u8::from(d.mairie)),
+                        Some(n) => {
+                            w.u8(2);
+                            w.varint(u64::from(n));
+                        }
+                    }
                     w.varint(d.stocks.len() as u64);
                     for (ressource, quantite) in &d.stocks {
                         w.u16(*ressource);
@@ -2550,6 +2629,15 @@ impl ServerMessage {
                     let carburant = r.u8()?;
                     let passagers = r.u8()?;
                     let emport = r.u8()?;
+                    let munitions = r.u8()?;
+                    let f = r.u8()?;
+                    let fret = match f & 0x7f {
+                        0 => None,
+                        x if x & 0x50 == 0x10 => {
+                            Some(FretVue { etape: EtapeFret::decode(x & 0x0f)?, navette: x & 0x20 != 0 })
+                        }
+                        _ => return Err(Invalid),
+                    };
                     let but = if d & 0x80 != 0 { Some(r.pos()?) } else { None };
                     let patrouille = if d & 0x40 != 0 { Some(lire_patrouille(&mut r)?) } else { None };
                     let frappe = if d & A_FRAPPE != 0 { Some((r.pos()?, r.pos()?)) } else { None };
@@ -2558,6 +2646,8 @@ impl ServerMessage {
                     } else {
                         None
                     };
+                    let pont =
+                        if f & 0x80 != 0 { Some(u32::try_from(r.varint()?).map_err(|_| Invalid)?) } else { None };
                     aeronefs.push(AeronefVue {
                         numero,
                         genre,
@@ -2572,6 +2662,9 @@ impl ServerMessage {
                         emport,
                         frappe,
                         emplacement,
+                        pont,
+                        munitions,
+                        fret,
                     });
                 }
                 let n = r.count()?;
@@ -2639,7 +2732,8 @@ impl ServerMessage {
                     if usize::from(munition) >= crate::catalogue::MAX_MUNITIONS_ARME {
                         return Err(Invalid);
                     }
-                    tirs.push(TirVue { de, vers, abat, arme, munition });
+                    let hauteur = r.u8()?;
+                    tirs.push(TirVue { de, vers, abat, arme, munition, hauteur });
                 }
                 let n = r.count()?;
                 if n > MAX_EXPLOSIONS_VUES {
@@ -2820,9 +2914,10 @@ impl ServerMessage {
                     if !(rayon.is_finite() && rayon >= 0.0) || rayon.to_bits() == (-0.0f32).to_bits() {
                         return Err(Invalid);
                     }
-                    let mairie = match r.u8()? {
-                        0 => false,
-                        1 => true,
+                    let (mairie, navire) = match r.u8()? {
+                        0 => (false, None),
+                        1 => (true, None),
+                        2 => (false, Some(u32::try_from(r.varint()?).map_err(|_| Invalid)?)),
                         _ => return Err(Invalid),
                     };
                     let k = r.count()?;
@@ -2842,7 +2937,7 @@ impl ServerMessage {
                         }
                         stocks.push((ressource, quantite));
                     }
-                    depots.push(DepotVue { numero, pos, rayon, stocks, mairie });
+                    depots.push(DepotVue { numero, pos, rayon, stocks, mairie, navire });
                 }
                 ServerMessage::Depots { tick, depots }
             }
@@ -3314,6 +3409,15 @@ pub fn ecrire_consigne(w: &mut Writer, consigne: &Consigne) {
             w.varint(u64::from(*navire));
             w.pos(*plage);
         }
+        Consigne::NavetteLargage { depot, ressources, de, a } => {
+            w.varint(u64::from(*depot));
+            w.varint(ressources.len() as u64);
+            for x in ressources {
+                w.u16(*x);
+            }
+            w.pos(*de);
+            w.pos(*a);
+        }
     }
 }
 
@@ -3372,6 +3476,22 @@ pub fn lire_consigne(r: &mut Reader) -> Result<Consigne> {
         CONSIGNE_DETACHER => Consigne::Detacher,
         CONSIGNE_RATTACHER => Consigne::Rattacher { formation: numero(r)? },
         CONSIGNE_TRANSBORDER => Consigne::Transborder { navire: numero(r)?, plage: r.pos()? },
+        CONSIGNE_NAVETTE_LARGAGE => {
+            let depot = numero(r)?;
+            let k = r.count()?;
+            if k > MAX_LOTS {
+                return Err(Invalid);
+            }
+            let mut ressources: Vec<u16> = Vec::with_capacity(k);
+            for _ in 0..k {
+                let x = r.u16()?;
+                if ressources.last().is_some_and(|p| *p >= x) {
+                    return Err(Invalid);
+                }
+                ressources.push(x);
+            }
+            Consigne::NavetteLargage { depot, ressources, de: r.pos()?, a: r.pos()? }
+        }
         _ => return Err(Invalid),
     })
 }
@@ -3443,7 +3563,7 @@ fn lire_formation(r: &mut Reader, numero: u32) -> Result<FormationVue> {
         n => Some(u32::try_from(n - 1).map_err(|_| Invalid)?),
     };
     if parent == Some(numero)
-        || consigne > CONSIGNE_TRANSBORDER
+        || consigne > CONSIGNE_NAVETTE_LARGAGE
         || (dissoute
             && (!membres.is_empty() || consigne != CONSIGNE_TENIR || but.is_some() || propre || navire.is_some()))
     {

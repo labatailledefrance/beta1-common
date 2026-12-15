@@ -22,7 +22,7 @@ use crate::geo::{Pos, TileId, ZONES};
 pub use crate::protocol::Echelon;
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 29;
+pub const FORMAT: u8 = 30;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Identifiant d'objet ou de mod : minuscules ASCII, chiffres, tirets, commence par une lettre.
@@ -328,6 +328,8 @@ pub struct TypeUnite {
 
 /// Armes d'une unité au plus.
 pub const MAX_ARMES_UNITE: usize = 4;
+/// Hauteur de croisière au plus d'un aéronef armé (m) : celle d'un tir vu par le client.
+pub const HAUTEUR_TIR_MAX: f32 = 255.0;
 /// Portée de guidage d'un JTAC au plus (m).
 pub const GUIDAGE_MAX: f32 = 20_000.0;
 /// Rayon des drones de reconnaissance au plus (m) : il active les tiles qu'il couvre.
@@ -442,6 +444,34 @@ pub struct TypeNavire {
     pub chargement: f32,
     /// Engin de débarquement : stocks qu'il porte d'un navire à la grève (kg).
     pub charge: f32,
+    /// Pont d'envol, s'il en a un : des hélicoptères s'y posent et s'y ravitaillent.
+    pub pont: Option<PontEnvol>,
+}
+
+/// Pont d'envol d'un navire : des spots d'appontage, un hélicoptère chacun.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PontEnvol {
+    /// Hauteur du pont au-dessus de la flottaison (m).
+    pub hauteur: f32,
+    /// Spots, dans l'ordre où ils se remplissent : écart au milieu du navire (m), vers
+    /// l'avant et vers bâbord ; de 1 à [`MAX_SPOTS`], tous sur le pont.
+    pub spots: Vec<[f32; 2]>,
+}
+
+/// Spots d'appontage d'un navire au plus.
+pub const MAX_SPOTS: usize = 16;
+
+/// Une arme de bord d'un aéronef (mitrailleuse de sabord) : elle tire seule, en vol comme
+/// posé, sur ce qui est dans son secteur.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ArmeDeBord {
+    /// Arme et coups au départ.
+    pub dotation: Dotation,
+    /// Milieu de son secteur de tir (rad depuis le nez, sens trigonométrique : +π/2 à gauche),
+    /// dans [-π, π].
+    pub axe: f32,
+    /// Demi-ouverture de son secteur (rad), dans ]0, π].
+    pub ouverture: f32,
 }
 
 /// Type d'aéronef compilé (UNITS.md, aérien) : vol, emport, carburant.
@@ -480,6 +510,8 @@ pub struct TypeAeronef {
     /// Rayon (m) de sa reconnaissance en vol (drone : Spy'Ranger) : les tiles à cette
     /// distance de son point d'observation s'activent ; 0 : aucune.
     pub reconnaissance: f32,
+    /// Armes de bord ([`MAX_ARMES_UNITE`] au plus) : la même peut y être deux fois, une par bord.
+    pub armes: Vec<ArmeDeBord>,
 }
 
 /// Ce qu'un avion a de plus qu'un hélicoptère : il roule sur une piste et ne tient pas en l'air sur place.
@@ -744,6 +776,9 @@ pub struct NavireInitial {
     /// Stocks en cale (ressource, quantité), ressources strictement croissantes : une navette
     /// les débarque une fois ses unités à terre.
     pub stocks: Vec<(IdRessource, f32)>,
+    /// Soute d'aviation (ressource, quantité), ressources strictement croissantes : carburant
+    /// et munitions des hélicoptères posés sur son pont ; une navette ne la débarque pas.
+    pub aviation: Vec<(IdRessource, f32)>,
 }
 
 /// Longueur au plus du nom affiché d'un navire (octets).
@@ -1514,11 +1549,7 @@ fn encode(c: &Contenu) -> Vec<u8> {
         w.f32(u.seuil_alerte);
         w.u8(u.armes.len() as u8);
         for d in &u.armes {
-            w.u16(d.arme.0);
-            let n = c.armes.get(d.arme.0 as usize).map_or(0, |a| a.munitions.len());
-            for &k in d.coups.iter().take(n) {
-                w.u32(k);
-            }
+            ecrire_dotation(&mut w, d, c);
         }
         match &u.vehicule {
             None => w.u8(0),
@@ -1584,6 +1615,12 @@ fn encode(c: &Contenu) -> Vec<u8> {
             }
         }
         w.f32(a.reconnaissance);
+        w.u8(a.armes.len() as u8);
+        for x in &a.armes {
+            ecrire_dotation(&mut w, &x.dotation, c);
+            w.f32(x.axe);
+            w.f32(x.ouverture);
+        }
     }
     w.varint(c.navires.len() as u64);
     for n in &c.navires {
@@ -1595,6 +1632,17 @@ fn encode(c: &Contenu) -> Vec<u8> {
             w.u16(v);
         }
         w.u8(u8::from(n.embarcation));
+        match &n.pont {
+            None => w.u8(0),
+            Some(p) => {
+                w.u8(p.spots.len() as u8);
+                w.f32(p.hauteur);
+                for x in &p.spots {
+                    w.f32(x[0]);
+                    w.f32(x[1]);
+                }
+            }
+        }
     }
     w.varint(c.constructions.len() as u64);
     for x in &c.constructions {
@@ -1721,6 +1769,11 @@ fn encode(c: &Contenu) -> Vec<u8> {
                 w.u16(x.0);
                 w.f32(*q);
             }
+            w.varint(n.aviation.len() as u64);
+            for (x, q) in &n.aviation {
+                w.u16(x.0);
+                w.f32(*q);
+            }
         }
         w.varint(s.formations.len() as u64);
         for f in &s.formations {
@@ -1827,6 +1880,24 @@ fn lire_navire(r: &mut Reader) -> Result<Option<u16>> {
         1 => Ok(Some(r.u16()?)),
         _ => Err(Invalid),
     }
+}
+
+fn ecrire_dotation(w: &mut Writer, d: &Dotation, c: &Contenu) {
+    w.u16(d.arme.0);
+    let n = c.armes.get(d.arme.0 as usize).map_or(0, |a| a.munitions.len());
+    for &k in d.coups.iter().take(n) {
+        w.u32(k);
+    }
+}
+
+fn lire_dotation(r: &mut Reader<'_>, c: &Contenu) -> Result<Dotation> {
+    let arme = IdArme(r.u16()?);
+    let t = c.armes.get(arme.0 as usize).ok_or(Invalid)?;
+    let mut coups = [0; MAX_MUNITIONS_ARME];
+    for k in coups.iter_mut().take(t.munitions.len()) {
+        *k = r.u32()?;
+    }
+    Ok(Dotation { arme, coups })
 }
 
 fn ecrire_fret(w: &mut Writer, fret: &Option<Fret>) {
@@ -2160,16 +2231,11 @@ fn decode(b: &[u8]) -> Result<Contenu> {
         }
         let mut armes: Vec<Dotation> = Vec::with_capacity(n_armes);
         for _ in 0..n_armes {
-            let arme = IdArme(r.u16()?);
-            let Some(t) = c.armes.get(arme.0 as usize) else { return Err(Invalid) };
-            if armes.iter().any(|x| x.arme == arme) {
+            let d = lire_dotation(&mut r, &c)?;
+            if armes.iter().any(|x| x.arme == d.arme) {
                 return Err(Invalid);
             }
-            let mut coups = [0; MAX_MUNITIONS_ARME];
-            for k in coups.iter_mut().take(t.munitions.len()) {
-                *k = r.u32()?;
-            }
-            armes.push(Dotation { arme, coups });
+            armes.push(d);
         }
         let vehicule = match r.u8()? {
             0 => None,
@@ -2326,6 +2392,24 @@ fn decode(b: &[u8]) -> Result<Contenu> {
         if !(0.0..=RECONNAISSANCE_MAX).contains(&reconnaissance) {
             return Err(Invalid);
         }
+        let n_armes = usize::from(r.u8()?);
+        if n_armes > MAX_ARMES_UNITE {
+            return Err(Invalid);
+        }
+        let mut armes: Vec<ArmeDeBord> = Vec::with_capacity(n_armes);
+        for _ in 0..n_armes {
+            let dotation = lire_dotation(&mut r, &c)?;
+            let (axe, ouverture) = (fini(&mut r)?, fini(&mut r)?);
+            let tour = std::f32::consts::PI;
+            if !(-tour..=tour).contains(&axe) || ouverture <= 0.0 || ouverture > tour {
+                return Err(Invalid);
+            }
+            armes.push(ArmeDeBord { dotation, axe, ouverture });
+        }
+        // Au-delà, la hauteur d'un tir ne tient pas dans un `TirVue`.
+        if !armes.is_empty() && hauteur_croisiere > HAUTEUR_TIR_MAX {
+            return Err(Invalid);
+        }
         c.aeronefs.push(TypeAeronef {
             id,
             vitesse,
@@ -2342,6 +2426,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             fret,
             largage,
             reconnaissance,
+            armes,
         });
     }
     let n = r.count()?;
@@ -2373,6 +2458,25 @@ fn decode(b: &[u8]) -> Result<Contenu> {
         {
             return Err(Invalid);
         }
+        let pont = match r.u8()? {
+            0 => None,
+            k if usize::from(k) <= MAX_SPOTS => {
+                let hauteur = fini(&mut r)?;
+                let mut spots = Vec::with_capacity(usize::from(k));
+                for _ in 0..k {
+                    let x = [fini(&mut r)?, fini(&mut r)?];
+                    if x[0].abs() > longueur / 2.0 || x[1].abs() > largeur / 2.0 {
+                        return Err(Invalid);
+                    }
+                    spots.push(x);
+                }
+                if hauteur <= 0.0 {
+                    return Err(Invalid);
+                }
+                Some(PontEnvol { hauteur, spots })
+            }
+            _ => return Err(Invalid),
+        };
         c.navires.push(TypeNavire {
             id,
             vitesse,
@@ -2387,6 +2491,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             portee_bruit,
             chargement,
             charge,
+            pont,
         });
     }
     let n = r.count()?;
@@ -2662,17 +2767,23 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             if nom.len() > MAX_NOM_NAVIRE {
                 return Err(Invalid);
             }
-            let m = r.count()?;
-            let mut stocks: Vec<(IdRessource, f32)> = Vec::with_capacity(m / 8);
-            for _ in 0..m {
-                let x = ressource(&mut r, &c)?;
-                let q = fini(&mut r)?;
-                if q <= 0.0 || stocks.last().is_some_and(|p| p.0 >= x) {
-                    return Err(Invalid);
+            let mut listes: [Vec<(IdRessource, f32)>; 2] = Default::default();
+            for liste in &mut listes {
+                for _ in 0..r.count()? {
+                    let x = ressource(&mut r, &c)?;
+                    let q = fini(&mut r)?;
+                    if q <= 0.0 || liste.last().is_some_and(|p| p.0 >= x) {
+                        return Err(Invalid);
+                    }
+                    liste.push((x, q));
                 }
-                stocks.push((x, q));
             }
-            navires.push(NavireInitial { genre, position, cap, porteur, nom, stocks });
+            let [stocks, aviation] = listes;
+            // Une soute d'aviation sur un navire qui a un pont d'envol seulement.
+            if !aviation.is_empty() && c.navires[genre.0 as usize].pont.is_none() {
+                return Err(Invalid);
+            }
+            navires.push(NavireInitial { genre, position, cap, porteur, nom, stocks, aviation });
         }
         if groupes.iter().any(|g| g.navire.is_some_and(|n| usize::from(n) >= navires.len())) {
             return Err(Invalid);
