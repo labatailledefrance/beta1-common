@@ -1,13 +1,13 @@
 //! Catalogue compilé : aller-retour, hash, refus du décodage strict.
 
 use beta1_common::catalogue::{
-    AeronefInitial, Catalogue, Categorie, ClasseItineraire, ConstructionInitiale, Contenu, DepotInitial, Dotation,
-    Echelon, ElementFormation, ElementPlan, Emplacement, FormationInitiale, Fret, Gabarit, GroupeInitial, Hopital,
-    IdAeronef, IdArme, IdBombe, IdCombustible, IdConstruction, IdFormation, IdItineraire, IdNavire, IdRegiment,
-    IdRessource, IdUnite, IdZombie, Incinerateur, LargageFret, MAX_EFFECTIF_FORMATION, Motorisation, MunitionArme,
-    NavireInitial, Plan, Regiment, ReglesSante, Scenario, StocksLieux, SurchargeMaree, Textes, TirIndirect,
-    TypeAeronef, TypeArme, TypeBombe, TypeCombustible, TypeConstruction, TypeFormation, TypeNavire, TypeRessource,
-    TypeUnite, TypeZombie, UniteCompte, VoilureFixe,
+    AeronefInitial, ArmeDeBord, Catalogue, Categorie, ClasseItineraire, ConstructionInitiale, Contenu, DepotInitial,
+    Dotation, Echelon, ElementFormation, ElementPlan, Emplacement, FormationInitiale, Fret, Gabarit, GroupeInitial,
+    Hopital, IdAeronef, IdArme, IdBombe, IdCombustible, IdConstruction, IdFormation, IdItineraire, IdNavire,
+    IdRegiment, IdRessource, IdUnite, IdZombie, Incinerateur, LargageFret, MAX_EFFECTIF_FORMATION, Motorisation,
+    MunitionArme, NavireInitial, Plan, PontEnvol, Regiment, ReglesSante, Scenario, StocksLieux, SurchargeMaree, Textes,
+    TirIndirect, TypeAeronef, TypeArme, TypeBombe, TypeCombustible, TypeConstruction, TypeFormation, TypeNavire,
+    TypeRessource, TypeUnite, TypeZombie, UniteCompte, VoilureFixe,
 };
 use beta1_common::geo::{Pos, TileId};
 
@@ -105,6 +105,7 @@ fn contenu() -> Contenu {
                     porteur: None,
                     nom: "Tonnerre".into(),
                     stocks: vec![(IdRessource(0), 1200.0), (IdRessource(1), 3.5)],
+                    aviation: vec![(IdRessource(2), 300_000.0)],
                 },
                 NavireInitial {
                     genre: IdNavire(0),
@@ -113,6 +114,7 @@ fn contenu() -> Contenu {
                     porteur: Some(0),
                     nom: String::new(),
                     stocks: vec![],
+                    aviation: vec![],
                 },
             ],
             aeronefs: vec![AeronefInitial {
@@ -364,6 +366,13 @@ fn contenu() -> Contenu {
                     intervalle: 60.0,
                 }),
                 reconnaissance: 0.0,
+                armes: [1.57, -1.57]
+                    .map(|axe| ArmeDeBord {
+                        dotation: Dotation { arme: IdArme(0), coups: [600, 0, 0, 0] },
+                        axe,
+                        ouverture: 1.0,
+                    })
+                    .to_vec(),
             },
             TypeAeronef {
                 id: "rafale-c-aasm".into(),
@@ -387,6 +396,7 @@ fn contenu() -> Contenu {
                 fret: None,
                 largage: None,
                 reconnaissance: 3000.0,
+                armes: vec![],
             },
         ],
         navires: vec![
@@ -404,6 +414,7 @@ fn contenu() -> Contenu {
                 portee_bruit: 1500.0,
                 chargement: 300.0,
                 charge: 80_000.0,
+                pont: None,
             },
             TypeNavire {
                 id: "pha-mistral".into(),
@@ -419,6 +430,7 @@ fn contenu() -> Contenu {
                 portee_bruit: 3000.0,
                 chargement: 0.0,
                 charge: 0.0,
+                pont: Some(PontEnvol { hauteur: 15.6, spots: vec![[-80.0, 8.0], [70.0, 8.0]] }),
             },
         ],
         constructions: vec![
@@ -808,4 +820,21 @@ fn plans() {
     let mut x = contenu();
     x.plans[0].elements.clear();
     assert!(Catalogue::new(x).is_err());
+}
+
+#[test]
+fn ponts_et_armes_de_bord() {
+    let refuse = |change: &dyn Fn(&mut Contenu)| {
+        let mut c = contenu();
+        change(&mut c);
+        assert!(Catalogue::new(c).is_err());
+    };
+    // Spot hors du pont, pont sans hauteur, soute d'aviation sans pont.
+    refuse(&|c| c.navires[1].pont = Some(PontEnvol { hauteur: 15.6, spots: vec![[120.0, 0.0]] }));
+    refuse(&|c| c.navires[1].pont = Some(PontEnvol { hauteur: 0.0, spots: vec![[0.0, 0.0]] }));
+    refuse(&|c| c.navires[1].pont = None);
+    // Secteur vide, secteur de plus d'un tour, aéronef armé trop haut pour un tir vu.
+    refuse(&|c| c.aeronefs[0].armes[0].ouverture = 0.0);
+    refuse(&|c| c.aeronefs[0].armes[1].axe = 4.0);
+    refuse(&|c| c.aeronefs[0].hauteur_croisiere = 300.0);
 }
