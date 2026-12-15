@@ -22,7 +22,7 @@ use crate::geo::{Pos, TileId, ZONES};
 pub use crate::protocol::Echelon;
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 28;
+pub const FORMAT: u8 = 29;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Identifiant d'objet ou de mod : minuscules ASCII, chiffres, tirets, commence par une lettre.
@@ -438,6 +438,10 @@ pub struct TypeNavire {
     pub embarcation: bool,
     /// Portée du bruit de ses moteurs en marche (m) : les zombies qui l'entendent y vont.
     pub portee_bruit: f32,
+    /// Engin de débarquement : durée d'un chargement bord à bord d'un navire (s).
+    pub chargement: f32,
+    /// Engin de débarquement : stocks qu'il porte d'un navire à la grève (kg).
+    pub charge: f32,
 }
 
 /// Type d'aéronef compilé (UNITS.md, aérien) : vol, emport, carburant.
@@ -735,7 +739,15 @@ pub struct NavireInitial {
     pub cap: u8,
     /// À bord de ce navire (indice plus petit dans les navires du scénario).
     pub porteur: Option<u16>,
+    /// Nom affiché (un nom propre, sans traduction) ; vide : celui de son type.
+    pub nom: String,
+    /// Stocks en cale (ressource, quantité), ressources strictement croissantes : une navette
+    /// les débarque une fois ses unités à terre.
+    pub stocks: Vec<(IdRessource, f32)>,
 }
+
+/// Longueur au plus du nom affiché d'un navire (octets).
+pub const MAX_NOM_NAVIRE: usize = 64;
 
 /// Aéronef placé au départ, posé.
 #[derive(Debug, Clone, PartialEq)]
@@ -1576,7 +1588,7 @@ fn encode(c: &Contenu) -> Vec<u8> {
     w.varint(c.navires.len() as u64);
     for n in &c.navires {
         w.string(&n.id);
-        for v in [n.vitesse, n.virage, n.tirant_eau, n.longueur, n.largeur, n.portee_bruit] {
+        for v in [n.vitesse, n.virage, n.tirant_eau, n.longueur, n.largeur, n.portee_bruit, n.chargement, n.charge] {
             w.f32(v);
         }
         for v in [n.passagers, n.vehicules, n.embarcations] {
@@ -1703,6 +1715,12 @@ fn encode(c: &Contenu) -> Vec<u8> {
             w.pos(n.position);
             w.u8(n.cap);
             ecrire_navire(&mut w, n.porteur);
+            w.string(&n.nom);
+            w.varint(n.stocks.len() as u64);
+            for (x, q) in &n.stocks {
+                w.u16(x.0);
+                w.f32(*q);
+            }
         }
         w.varint(s.formations.len() as u64);
         for f in &s.formations {
@@ -2332,11 +2350,11 @@ fn decode(b: &[u8]) -> Result<Contenu> {
     }
     for _ in 0..n {
         let id = identifiant(&mut r, c.navires.last().map(|x| x.id.as_str()))?;
-        let mut f = [0.0f32; 6];
+        let mut f = [0.0f32; 8];
         for v in &mut f {
             *v = fini(&mut r)?;
         }
-        let [vitesse, virage, tirant_eau, longueur, largeur, portee_bruit] = f;
+        let [vitesse, virage, tirant_eau, longueur, largeur, portee_bruit, chargement, charge] = f;
         let (passagers, vehicules, embarcations) = (r.u16()?, r.u16()?, r.u16()?);
         let embarcation = match r.u8()? {
             0 => false,
@@ -2349,6 +2367,9 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             || longueur <= 0.0
             || largeur <= 0.0
             || portee_bruit < 0.0
+            || chargement < 0.0
+            || charge < 0.0
+            || (!embarcation && (chargement > 0.0 || charge > 0.0))
         {
             return Err(Invalid);
         }
@@ -2364,6 +2385,8 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             embarcations,
             embarcation,
             portee_bruit,
+            chargement,
+            charge,
         });
     }
     let n = r.count()?;
@@ -2635,7 +2658,21 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             if !valide {
                 return Err(Invalid);
             }
-            navires.push(NavireInitial { genre, position, cap, porteur });
+            let nom = r.string()?.to_owned();
+            if nom.len() > MAX_NOM_NAVIRE {
+                return Err(Invalid);
+            }
+            let m = r.count()?;
+            let mut stocks: Vec<(IdRessource, f32)> = Vec::with_capacity(m / 8);
+            for _ in 0..m {
+                let x = ressource(&mut r, &c)?;
+                let q = fini(&mut r)?;
+                if q <= 0.0 || stocks.last().is_some_and(|p| p.0 >= x) {
+                    return Err(Invalid);
+                }
+                stocks.push((x, q));
+            }
+            navires.push(NavireInitial { genre, position, cap, porteur, nom, stocks });
         }
         if groupes.iter().any(|g| g.navire.is_some_and(|n| usize::from(n) >= navires.len())) {
             return Err(Invalid);

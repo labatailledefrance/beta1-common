@@ -103,12 +103,16 @@ fn contenu() -> Contenu {
                     position: Pos { tile: TileId { ix: 140, iy: 6829 }, local: [0.0, 0.0] },
                     cap: 64,
                     porteur: None,
+                    nom: "Tonnerre".into(),
+                    stocks: vec![(IdRessource(0), 1200.0), (IdRessource(1), 3.5)],
                 },
                 NavireInitial {
                     genre: IdNavire(0),
                     position: Pos { tile: TileId { ix: 140, iy: 6829 }, local: [0.0, 0.0] },
                     cap: 64,
                     porteur: Some(0),
+                    nom: String::new(),
+                    stocks: vec![],
                 },
             ],
             aeronefs: vec![AeronefInitial {
@@ -398,6 +402,8 @@ fn contenu() -> Contenu {
                 embarcations: 0,
                 embarcation: true,
                 portee_bruit: 1500.0,
+                chargement: 300.0,
+                charge: 80_000.0,
             },
             TypeNavire {
                 id: "pha-mistral".into(),
@@ -411,6 +417,8 @@ fn contenu() -> Contenu {
                 embarcations: 2,
                 embarcation: false,
                 portee_bruit: 3000.0,
+                chargement: 0.0,
+                charge: 0.0,
             },
         ],
         constructions: vec![
@@ -582,7 +590,7 @@ fn hash_change_avec_le_contenu() {
 
 #[test]
 fn refus() {
-    let cas: [fn(&mut Contenu); 136] = [
+    let cas: [fn(&mut Contenu); 144] = [
         // Santé : poste vers soi ou vers un véhicule, régiments, hôpital, règles.
         |c| c.unites[0].reaffectation = Some(IdUnite(0)),
         |c| c.unites[0].reaffectation = Some(IdUnite(2)),
@@ -745,6 +753,16 @@ fn refus() {
         |c| c.scenarios[0].formations[0].modele = IdFormation(3),
         |c| c.scenarios[0].formations[0].regiment = Some(IdRegiment(1)),
         |c| c.scenarios[0].formations[0].navire = Some(2),
+        // Engins de débarquement (G-06) : temps ou charge négatifs, ou sur un autre navire ;
+        // stocks en cale : inconnus, en double, nuls ; nom trop long.
+        |c| c.navires[0].chargement = -1.0,
+        |c| c.navires[0].charge = f32::NAN,
+        |c| c.navires[1].chargement = 60.0,
+        |c| c.navires[1].charge = 1.0,
+        |c| c.scenarios[0].navires[0].stocks[0].0 = IdRessource(999),
+        |c| c.scenarios[0].navires[0].stocks[1].0 = IdRessource(0),
+        |c| c.scenarios[0].navires[0].stocks[0].1 = 0.0,
+        |c| c.scenarios[0].navires[0].nom = "x".repeat(65),
     ];
     for (k, f) in cas.iter().enumerate() {
         let mut c = contenu();

@@ -243,9 +243,49 @@ pub struct NavireVue {
     /// Circuit qu'il patrouille, s'il en a un.
     pub patrouille: Option<Patrouille>,
     /// Unités à bord.
-    pub unites: u8,
+    pub unites: u16,
     /// Embarcations à bord.
     pub embarcations: u8,
+    /// Stocks en cale (t, arrondi au-dessus).
+    pub tonnes: u32,
+    /// Rang dans les navires du scénario : son nom y est, s'il en a un.
+    pub rang: u16,
+    /// Navette de débarquement en cours ([`Consigne::Transborder`]).
+    pub navette: Option<NavetteVue>,
+}
+
+/// Navette d'un engin de débarquement vue par le client ([`Consigne::Transborder`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NavetteVue {
+    /// Numéro du navire qu'il vide.
+    pub navire: u32,
+    /// Ce qu'il fait.
+    pub etape: EtapeNavette,
+}
+
+/// Étape d'une navette de débarquement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub enum EtapeNavette {
+    /// Il va au navire.
+    #[default]
+    VersNavire = 0,
+    /// Bord à bord, il charge.
+    Chargement = 1,
+    /// Il va à la grève.
+    VersPlage = 2,
+    /// À la grève, il débarque ; il attend une place découverte s'il n'y en a plus.
+    Dechargement = 3,
+}
+
+impl EtapeNavette {
+    /// Toutes les étapes, dans l'ordre de leur code.
+    pub const TOUTES: [EtapeNavette; 4] =
+        [EtapeNavette::VersNavire, EtapeNavette::Chargement, EtapeNavette::VersPlage, EtapeNavette::Dechargement];
+
+    /// Étape d'un code.
+    pub fn depuis(code: u8) -> Option<EtapeNavette> {
+        EtapeNavette::TOUTES.get(usize::from(code)).copied()
+    }
 }
 
 /// Une munition en vol vue par le client (bombe larguée, obus d'artillerie, plus tard
@@ -973,6 +1013,9 @@ pub struct FormationVue {
     pub propre: bool,
     /// Dissoute (plus aucune unité) : le client l'oublie. Sans membres, consigne `Tenir`.
     pub dissoute: bool,
+    /// Navire à bord duquel elle a encore des unités, subordonnées comprises (celui de la
+    /// première qui n'a pas débarqué, dans l'ordre de l'organigramme).
+    pub navire: Option<u32>,
 }
 
 /// Un élément à poser en chantier ([`Consigne::Construire`]).
@@ -1164,6 +1207,17 @@ pub enum Consigne {
         /// Numéro de la formation.
         formation: u32,
     },
+    /// Ordre permanent d'un engin de débarquement : **navette** entre le navire `navire` et la
+    /// grève `plage` (G-06). Bord à bord, il y charge des formations entières, dans l'ordre de
+    /// l'organigramme, puis, quand plus aucune unité n'y est, ses stocks ; il s'échoue devant
+    /// `plage`, les débarque et revient, jusqu'à avoir vidé le navire. Déjà chargé, il commence
+    /// par la grève. Les autres l'ignorent.
+    Transborder {
+        /// Numéro du navire à vider.
+        navire: u32,
+        /// Point de débarquement.
+        plage: Pos,
+    },
 }
 
 impl Consigne {
@@ -1189,6 +1243,7 @@ impl Consigne {
             Consigne::Incinerer { .. } => CONSIGNE_INCINERER,
             Consigne::Detacher => CONSIGNE_DETACHER,
             Consigne::Rattacher { .. } => CONSIGNE_RATTACHER,
+            Consigne::Transborder { .. } => CONSIGNE_TRANSBORDER,
         }
     }
 
@@ -1201,6 +1256,7 @@ impl Consigne {
             }
             Consigne::Patrouiller(p) => Some(p.centre),
             Consigne::MissionDeFeu { centre, .. } => Some(*centre),
+            Consigne::Transborder { plage, .. } => Some(*plage),
             _ => None,
         }
     }
@@ -1751,6 +1807,8 @@ pub const CONSIGNE_APPROVISIONNER: u8 = 16;
 pub const CONSIGNE_DETACHER: u8 = 17;
 /// Genre de [`Consigne::Rattacher`].
 pub const CONSIGNE_RATTACHER: u8 = 18;
+/// Genre de [`Consigne::Transborder`].
+pub const CONSIGNE_TRANSBORDER: u8 = 19;
 const VERS_DEPOT: u8 = 0;
 const VERS_POINT: u8 = 1;
 const VERS_UNITE: u8 = 2;
@@ -2046,14 +2104,21 @@ impl ServerMessage {
                     w.u8(n.cap);
                     let but = if n.but.is_some() { 0x80 } else { 0 };
                     let patrouille = if n.patrouille.is_some() { 0x40 } else { 0 };
-                    w.u8(u8::from(n.echoue) | but | patrouille);
-                    w.u8(n.unites);
+                    let navette = if n.navette.is_some() { 0x20 } else { 0 };
+                    w.u8(u8::from(n.echoue) | but | patrouille | navette);
+                    w.varint(u64::from(n.unites));
                     w.u8(n.embarcations);
+                    w.varint(u64::from(n.tonnes));
+                    w.varint(u64::from(n.rang));
                     if let Some(b) = n.but {
                         w.pos(b);
                     }
                     if let Some(p) = &n.patrouille {
                         ecrire_patrouille(&mut w, p);
+                    }
+                    if let Some(x) = &n.navette {
+                        w.varint(u64::from(x.navire));
+                        w.u8(x.etape as u8);
                     }
                 }
                 w.varint(tirs.len() as u64);
@@ -2523,12 +2588,21 @@ impl ServerMessage {
                     let pos = r.pos()?;
                     let cap = r.u8()?;
                     let d = r.u8()?;
-                    if d & 0x3e != 0 {
+                    if d & 0x1e != 0 {
                         return Err(Invalid);
                     }
-                    let (unites, embarcations) = (r.u8()?, r.u8()?);
+                    let unites = u16::try_from(r.varint()?).map_err(|_| Invalid)?;
+                    let embarcations = r.u8()?;
+                    let tonnes = u32::try_from(r.varint()?).map_err(|_| Invalid)?;
+                    let rang = u16::try_from(r.varint()?).map_err(|_| Invalid)?;
                     let but = if d & 0x80 != 0 { Some(r.pos()?) } else { None };
                     let patrouille = if d & 0x40 != 0 { Some(lire_patrouille(&mut r)?) } else { None };
+                    let navette = if d & 0x20 != 0 {
+                        let navire = u32::try_from(r.varint()?).map_err(|_| Invalid)?;
+                        Some(NavetteVue { navire, etape: EtapeNavette::depuis(r.u8()?).ok_or(Invalid)? })
+                    } else {
+                        None
+                    };
                     navires.push(NavireVue {
                         numero,
                         genre,
@@ -2539,6 +2613,9 @@ impl ServerMessage {
                         patrouille,
                         unites,
                         embarcations,
+                        tonnes,
+                        rang,
+                        navette,
                     });
                 }
                 let n = r.count()?;
@@ -3233,6 +3310,10 @@ pub fn ecrire_consigne(w: &mut Writer, consigne: &Consigne) {
             }
         }
         Consigne::Rattacher { formation } => w.varint(u64::from(*formation)),
+        Consigne::Transborder { navire, plage } => {
+            w.varint(u64::from(*navire));
+            w.pos(*plage);
+        }
     }
 }
 
@@ -3290,6 +3371,7 @@ pub fn lire_consigne(r: &mut Reader) -> Result<Consigne> {
         }
         CONSIGNE_DETACHER => Consigne::Detacher,
         CONSIGNE_RATTACHER => Consigne::Rattacher { formation: numero(r)? },
+        CONSIGNE_TRANSBORDER => Consigne::Transborder { navire: numero(r)?, plage: r.pos()? },
         _ => return Err(Invalid),
     })
 }
@@ -3320,10 +3402,14 @@ fn ecrire_formation(w: &mut Writer, f: &FormationVue) {
             w.pos(p);
         }
     }
+    match f.navire {
+        None => w.varint(0),
+        Some(n) => w.varint(u64::from(n) + 1),
+    }
 }
 
 /// Lit ce qu'écrit [`ecrire_formation`] (strict : une dissoute n'a ni membres, ni consigne,
-/// ni but ; jamais sa propre supérieure).
+/// ni but, ni navire ; jamais sa propre supérieure).
 fn lire_formation(r: &mut Reader, numero: u32) -> Result<FormationVue> {
     let o = r.u8()?;
     if o & 0xC0 != 0 || o & 0x08 != 0 {
@@ -3352,13 +3438,31 @@ fn lire_formation(r: &mut Reader, numero: u32) -> Result<FormationVue> {
         1 => Some(r.pos()?),
         _ => return Err(Invalid),
     };
+    let navire = match r.varint()? {
+        0 => None,
+        n => Some(u32::try_from(n - 1).map_err(|_| Invalid)?),
+    };
     if parent == Some(numero)
-        || consigne > CONSIGNE_RATTACHER
-        || (dissoute && (!membres.is_empty() || consigne != CONSIGNE_TENIR || but.is_some() || propre))
+        || consigne > CONSIGNE_TRANSBORDER
+        || (dissoute
+            && (!membres.is_empty() || consigne != CONSIGNE_TENIR || but.is_some() || propre || navire.is_some()))
     {
         return Err(Invalid);
     }
-    Ok(FormationVue { numero, modele, echelon, parent, ordinal, regiment, membres, consigne, but, propre, dissoute })
+    Ok(FormationVue {
+        numero,
+        modele,
+        echelon,
+        parent,
+        ordinal,
+        regiment,
+        membres,
+        consigne,
+        but,
+        propre,
+        dissoute,
+        navire,
+    })
 }
 
 /// Plages de numéros d'unités ([`ecrire_plages`]) : [`MAX_PLAGES_MEMBRES`] plages au plus,
