@@ -725,7 +725,7 @@ fn unites_et_tirs() {
 
 #[test]
 fn navires_vus() {
-    use beta1_common::protocol::{MAX_NAVIRES_VUS, NavireVue};
+    use beta1_common::protocol::{EtapeNavette, MAX_NAVIRES_VUS, NavetteVue, NavireVue};
     let n = |numero| NavireVue {
         numero,
         genre: 1,
@@ -736,6 +736,9 @@ fn navires_vus() {
         patrouille: None,
         unites: 0,
         embarcations: 2,
+        tonnes: 0,
+        rang: 0,
+        navette: None,
     };
     let vide = |navires| ServerMessage::Unites {
         tick: 5,
@@ -751,7 +754,12 @@ fn navires_vus() {
     let m = vide(vec![
         n(4),
         NavireVue { echoue: true, unites: 10, embarcations: 0, but: Some(BREST.offset([300.0, 40.0])), ..n(9) },
-        NavireVue { patrouille: Some(cercle()), ..n(70_000) },
+        NavireVue { patrouille: Some(cercle()), unites: 2400, tonnes: 3_000, rang: 12, ..n(70_000) },
+        NavireVue {
+            navette: Some(NavetteVue { navire: 70_000, etape: EtapeNavette::VersPlage }),
+            but: Some(BREST),
+            ..n(70_001)
+        },
     ]);
     assert_eq!(ServerMessage::decode(&m.encode()), Ok(m.clone()));
     let b = m.encode();
@@ -760,8 +768,8 @@ fn navires_vus() {
     }
     // Drapeau inconnu, trop de navires : refusés.
     let mut x = vide(vec![n(3)]).encode();
-    // Après les drapeaux : unités et embarcations à bord, puis les cinq listes vides.
-    let k = x.len() - 8;
+    // Après les drapeaux : unités, embarcations, tonnes et rang, puis les cinq listes vides.
+    let k = x.len() - 10;
     assert_eq!(x[k], 0);
     x[k] |= 0x02;
     assert!(ServerMessage::decode(&x).is_err());
@@ -1423,6 +1431,7 @@ fn ordres_aux_formations() {
         },
         ClientMessage::Ordre { unites: vec![4, 5], consigne: Consigne::Detacher },
         ClientMessage::Ordre { unites: vec![4], consigne: Consigne::Rattacher { formation: u32::MAX } },
+        ClientMessage::Ordre { unites: vec![4, 9], consigne: Consigne::Transborder { navire: 70_000, plage: BREST } },
     ] {
         let b = c.encode();
         assert_eq!(ClientMessage::decode(&b), Ok(c), "{b:?}");
@@ -1438,7 +1447,9 @@ fn ordres_aux_formations() {
 
 #[test]
 fn genres_et_buts_des_consignes() {
-    use beta1_common::protocol::{CONSIGNE_DETACHER, CONSIGNE_NAVETTE, CONSIGNE_REJOINDRE, CONSIGNE_TENIR, Consigne};
+    use beta1_common::protocol::{
+        CONSIGNE_DETACHER, CONSIGNE_NAVETTE, CONSIGNE_REJOINDRE, CONSIGNE_TENIR, CONSIGNE_TRANSBORDER, Consigne,
+    };
     assert_eq!(Consigne::Tenir.genre(), CONSIGNE_TENIR);
     assert_eq!(Consigne::Rejoindre { but: BREST }.genre(), CONSIGNE_REJOINDRE);
     assert_eq!(Consigne::Rejoindre { but: BREST }.but(), Some(BREST));
@@ -1448,6 +1459,8 @@ fn genres_et_buts_des_consignes() {
     let navette =
         Consigne::Charger { depot: 0, ressource: 0, quantite: 0.0, vers: Destination::Depot(1), navette: true };
     assert_eq!(navette.genre(), CONSIGNE_NAVETTE);
+    let transborder = Consigne::Transborder { navire: 7, plage: BREST };
+    assert_eq!((transborder.genre(), transborder.but()), (CONSIGNE_TRANSBORDER, Some(BREST)));
 }
 
 #[test]
@@ -1467,6 +1480,7 @@ fn organigramme() {
         but: Some(BREST),
         propre: true,
         dissoute: false,
+        navire: Some(numero ^ 1),
     };
     let dissoute = FormationVue {
         numero: 40,
@@ -1480,6 +1494,7 @@ fn organigramme() {
         but: None,
         propre: false,
         dissoute: true,
+        navire: None,
     };
     let m = ServerMessage::Organigramme {
         tick: 77,
@@ -1505,6 +1520,7 @@ fn organigramme() {
     refuse(vec![FormationVue { membres: Plages(vec![(1, 2)]), ..dissoute.clone() }]);
     refuse(vec![FormationVue { consigne: CONSIGNE_REJOINDRE, ..dissoute.clone() }]);
     refuse(vec![FormationVue { propre: true, ..dissoute.clone() }]);
+    refuse(vec![FormationVue { navire: Some(0), ..dissoute.clone() }]);
     // Trop de plages de membres, trop de formations.
     let plages = Plages((0..=MAX_PLAGES_MEMBRES as u32).map(|k| (2 * k, 2 * k + 1)).collect());
     refuse(vec![f(1, None, Echelon::Groupe, plages)]);
@@ -1517,12 +1533,13 @@ fn organigramme() {
         // Octet de l'échelon : après le tag, le tick (8), le compte (1) et le numéro (1).
         b[11] = o;
         let n = b.len();
-        b[n - 2] = consigne;
+        // Puis son but et son navire, absents.
+        b[n - 3] = consigne;
         w.bytes(&b);
         ServerMessage::decode(&w.buf).is_ok()
     };
     assert!(un(Echelon::Groupe as u8 | 0x20, CONSIGNE_TENIR));
     assert!(!un(5 | 0x20, CONSIGNE_TENIR));
     assert!(!un(Echelon::Groupe as u8 | 0x28, CONSIGNE_TENIR));
-    assert!(!un(Echelon::Groupe as u8 | 0x20, 19));
+    assert!(!un(Echelon::Groupe as u8 | 0x20, 20));
 }
