@@ -1129,6 +1129,34 @@ fn constructions_et_depots() {
 }
 
 #[test]
+fn actions_en_cours() {
+    use beta1_common::protocol::{ActionVue, GenreAction, MAX_ACTIONS, ZoneActive};
+    let refuse = |m: ServerMessage| assert!(ServerMessage::decode(&m.encode()).is_err(), "{m:?}");
+    let a = |numero, part| ActionVue { numero, genre: GenreAction::Chargement, part };
+    let z = |part| ZoneActive { pos: BREST, genre: GenreAction::Decontamination, part };
+    let toutes: Vec<ActionVue> =
+        GenreAction::TOUTES.iter().enumerate().map(|(k, &genre)| ActionVue { genre, ..a(3 * k as u32, 100) }).collect();
+    for m in [
+        ServerMessage::Actions { tick: 9, unites: toutes, zones: vec![z(0), z(42)] },
+        ServerMessage::Actions { tick: 9, unites: vec![], zones: vec![] },
+    ] {
+        let b = m.encode();
+        assert_eq!(ServerMessage::decode(&b), Ok(m));
+        for n in 0..b.len() {
+            assert!(ServerMessage::decode(&b[..n]).is_err());
+        }
+    }
+    refuse(ServerMessage::Actions { tick: 1, unites: vec![a(3, 101)], zones: vec![] });
+    refuse(ServerMessage::Actions { tick: 1, unites: vec![], zones: vec![z(101)] });
+    refuse(ServerMessage::Actions {
+        tick: 1,
+        unites: (0..MAX_ACTIONS as u32 + 1).map(|n| a(n, 1)).collect(),
+        zones: vec![],
+    });
+    refuse(ServerMessage::Actions { tick: 1, unites: vec![], zones: vec![z(1); MAX_ACTIONS + 1] });
+}
+
+#[test]
 fn cargaisons_et_alertes() {
     use beta1_common::protocol::{AlerteVue, CargaisonVue, GenreAlerte, MAX_ALERTES, MAX_LOTS, MAX_SUIVIES};
     let refuse = |m: ServerMessage| assert!(ServerMessage::decode(&m.encode()).is_err(), "{m:?}");
