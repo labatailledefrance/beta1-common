@@ -56,6 +56,10 @@
 //! quand elle change ([`ServerMessage::Cargaisons`]) et, comme tous les autres,
 //! les alertes communes ([`ServerMessage::Alertes`], D-04).
 //!
+//! Les actions en cours (C-03) : ce que font les unités proches de la vue, avec leur
+//! avancement ([`ServerMessage::Actions`]) ; celui d'un chantier est déjà dans sa
+//! construction.
+//!
 //! L'organigramme (D-01) : formations (groupe, section, compagnie, régiment), leur place,
 //! leurs membres directs et leur consigne. Chaque client reçoit, toutes les secondes, celles
 //! qui ont changé depuis son dernier envoi ([`ServerMessage::Organigramme`]) : toutes à la
@@ -576,6 +580,79 @@ pub struct DepotVue {
     pub mairie: bool,
     /// Soute d'aviation de ce navire (son numéro) : elle ne sert que ce qui est sur son pont.
     pub navire: Option<u32>,
+}
+
+/// Actions au plus dans un [`ServerMessage::Actions`], unités et zones chacune.
+pub const MAX_ACTIONS: usize = 256;
+
+/// Ce que fait une unité, une action qui a un début et une fin.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum GenreAction {
+    /// Elle charge du fret, ou des unités (un engin de débarquement).
+    Chargement = 0,
+    /// Elle décharge, ou débarque.
+    Dechargement = 1,
+    /// Elle fait le plein de carburant.
+    Carburant = 2,
+    /// Elle refait ses munitions.
+    Munitions = 3,
+    /// Elle se met en batterie.
+    MiseEnBatterie = 4,
+    /// Elle tire sa mission de feu.
+    MissionDeFeu = 5,
+    /// Elle est opérée à l'hôpital.
+    Soins = 6,
+    /// Les corps de la zone sont ramassés.
+    Decontamination = 7,
+    /// L'incinérateur brûle un corps.
+    Incineration = 8,
+    /// L'avion largue sa cargaison.
+    Largage = 9,
+}
+
+impl GenreAction {
+    /// Toutes, dans l'ordre de leur code.
+    pub const TOUTES: [GenreAction; 10] = [
+        GenreAction::Chargement,
+        GenreAction::Dechargement,
+        GenreAction::Carburant,
+        GenreAction::Munitions,
+        GenreAction::MiseEnBatterie,
+        GenreAction::MissionDeFeu,
+        GenreAction::Soins,
+        GenreAction::Decontamination,
+        GenreAction::Incineration,
+        GenreAction::Largage,
+    ];
+}
+
+/// Action en cours d'une unité, d'un aéronef ou d'un navire.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ActionVue {
+    /// Son numéro.
+    pub numero: u32,
+    /// Ce qu'elle fait.
+    pub genre: GenreAction,
+    /// Avancement, en pour cent (0 à 100).
+    pub part: u8,
+}
+
+/// Action en cours sur une zone, ou sur une construction : elle n'appartient à aucune unité.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ZoneActive {
+    /// Où.
+    pub pos: Pos,
+    /// Ce qu'on y fait.
+    pub genre: GenreAction,
+    /// Avancement, en pour cent (0 à 100).
+    pub part: u8,
+}
+
+/// Genre et avancement d'une action.
+fn action(r: &mut Reader) -> Result<(GenreAction, u8)> {
+    let genre = *GenreAction::TOUTES.get(usize::from(r.u8()?)).ok_or(Invalid)?;
+    let part = r.u8()?;
+    if part > 100 { Err(Invalid) } else { Ok((genre, part)) }
 }
 
 /// Lots au plus d'une [`CargaisonVue`].
@@ -1258,7 +1335,8 @@ pub enum Consigne {
     /// grève `plage` (G-06). Bord à bord, il y charge des formations entières, dans l'ordre de
     /// l'organigramme, puis, quand plus aucune unité n'y est, ses stocks ; il s'échoue devant
     /// `plage`, les débarque et revient, jusqu'à avoir vidé le navire. Déjà chargé, il commence
-    /// par la grève. Les autres l'ignorent.
+    /// par la grève. Donné au navire `navire` lui-même, il met à l'eau les engins qu'il porte, et
+    /// chacun reçoit cette navette. Les autres l'ignorent.
     Transborder {
         /// Numéro du navire à vider.
         navire: u32,
@@ -1826,6 +1904,16 @@ pub enum ServerMessage {
         /// Formations, numéros strictement croissants, [`MAX_FORMATIONS_VUES`] au plus.
         formations: Vec<FormationVue>,
     },
+    /// Actions en cours à moins de [`RAYON_UNITES`] de la vue, toutes, quand l'une d'elles a
+    /// avancé : elles remplacent les précédentes.
+    Actions {
+        /// Tick de cet état.
+        tick: u64,
+        /// Actions des unités, numéros strictement croissants, [`MAX_ACTIONS`] au plus.
+        unites: Vec<ActionVue>,
+        /// Actions des zones, [`MAX_ACTIONS`] au plus.
+        zones: Vec<ZoneActive>,
+    },
 }
 
 const C_HELLO: u8 = 1;
@@ -1897,6 +1985,7 @@ const S_POSITIONS: u8 = 16;
 const S_CONTROLE: u8 = 17;
 const S_ACCUSE_POSE: u8 = 18;
 const S_ORGANIGRAMME: u8 = 19;
+const S_ACTIONS: u8 = 20;
 /// Bit des drapeaux d'un aéronef : il suit un axe de frappe.
 const A_FRAPPE: u8 = 0x20;
 /// Bit des drapeaux d'un aéronef : il a un emplacement.
@@ -2336,6 +2425,24 @@ impl ServerMessage {
                         w.u16(ressource);
                         w.f32(q);
                     }
+                }
+            }
+            ServerMessage::Actions { tick, unites, zones } => {
+                w.u8(S_ACTIONS);
+                w.u64(*tick);
+                w.varint(unites.len() as u64);
+                let mut suivant = 0u64;
+                for a in unites {
+                    w.varint(u64::from(a.numero).saturating_sub(suivant));
+                    suivant = u64::from(a.numero) + 1;
+                    w.u8(a.genre as u8);
+                    w.u8(a.part);
+                }
+                w.varint(zones.len() as u64);
+                for z in zones {
+                    w.pos(z.pos);
+                    w.u8(z.genre as u8);
+                    w.u8(z.part);
                 }
             }
             ServerMessage::Alertes { tick, alertes } => {
@@ -3001,6 +3108,33 @@ impl ServerMessage {
                     cargaisons.push(CargaisonVue { numero, lots });
                 }
                 ServerMessage::Cargaisons { tick, cargaisons }
+            }
+            S_ACTIONS => {
+                let tick = r.u64()?;
+                let n = r.count()?;
+                if n > MAX_ACTIONS {
+                    return Err(Invalid);
+                }
+                let mut unites = Vec::with_capacity(n);
+                let mut suivant = 0u64;
+                for _ in 0..n {
+                    let numero = suivant.checked_add(r.varint()?).ok_or(Invalid)?;
+                    let numero = u32::try_from(numero).map_err(|_| Invalid)?;
+                    suivant = u64::from(numero) + 1;
+                    let (genre, part) = action(&mut r)?;
+                    unites.push(ActionVue { numero, genre, part });
+                }
+                let n = r.count()?;
+                if n > MAX_ACTIONS {
+                    return Err(Invalid);
+                }
+                let mut zones = Vec::with_capacity(n);
+                for _ in 0..n {
+                    let pos = r.pos()?;
+                    let (genre, part) = action(&mut r)?;
+                    zones.push(ZoneActive { pos, genre, part });
+                }
+                ServerMessage::Actions { tick, unites, zones }
             }
             S_ALERTES => {
                 let tick = r.u64()?;
