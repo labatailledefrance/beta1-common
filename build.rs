@@ -1,5 +1,6 @@
 //! Fingerprint du protocole : hash BLAKE3 des sources qui définissent les
-//! messages. Toute modification du protocole change le fingerprint ; un client et
+//! messages, et le catalogue et l'affichage envoyés au handshake. Toute
+//! modification du protocole change le fingerprint ; un client et
 //! un serveur de fingerprints différents refusent de se parler (H-01 : même
 //! version partout).
 
@@ -9,7 +10,7 @@
 use std::fs;
 use std::path::Path;
 
-const SOURCES: [&str; 3] = ["src/codec.rs", "src/geo.rs", "src/protocol.rs"];
+const SOURCES: [&str; 5] = ["src/affichage.rs", "src/catalogue.rs", "src/codec.rs", "src/geo.rs", "src/protocol.rs"];
 
 fn main() {
     let mut hasher = blake3::Hasher::new();

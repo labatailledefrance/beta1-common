@@ -670,6 +670,30 @@ pub struct CargaisonVue {
     pub lots: Vec<(u16, f32)>,
 }
 
+/// Passagers au plus d'un [`PassagersVue`] (un aéronef en compte 255 au plus).
+pub const MAX_PASSAGERS_VUS: usize = 255;
+
+/// Passagers d'un véhicule ou d'un aéronef suivi : ils ne sont pas dans la liste des unités.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PassagersVue {
+    /// Numéro du véhicule ou de l'aéronef.
+    pub numero: u32,
+    /// Unités à bord, numéros strictement croissants, [`MAX_PASSAGERS_VUS`] au plus ; vide :
+    /// personne à bord.
+    pub unites: Vec<PassagerVue>,
+}
+
+/// Une unité à bord d'un véhicule ou d'un aéronef.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PassagerVue {
+    /// Numéro (celui des ordres : [`Consigne::Debarquer`] la fait descendre seule).
+    pub numero: u32,
+    /// Type (indice dans le catalogue).
+    pub genre: u16,
+    /// États de santé `S_*`.
+    pub etat: u8,
+}
+
 /// Genre d'une alerte commune (D-04).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum GenreAlerte {
@@ -1203,8 +1227,8 @@ pub enum Consigne {
         /// Numéro de l'aéronef, du véhicule ou du navire.
         vehicule: u32,
     },
-    /// Un aéronef posé, ou un véhicule, fait descendre tous ses passagers autour de lui.
-    /// Une embarcation échouée débarque ses unités devant elle, sur les cases découvertes
+    /// Un aéronef posé, ou un véhicule, fait descendre tous ses passagers autour de lui ;
+    /// donné à un passager, il descend seul (le véhicule à l'arrêt, l'aéronef posé). Une embarcation échouée débarque ses unités devant elle, sur les cases découvertes
     /// seulement ; un navire à radier met ses embarcations à l'eau derrière lui.
     Debarquer,
     /// Entrer dans un bâtiment par sa porte, et y rester (B-02) : les unités à pied seulement,
@@ -1702,8 +1726,9 @@ pub enum ClientMessage {
         /// Consigne.
         consigne: Consigne,
     },
-    /// Unités dont le client veut l'itinéraire ([`ServerMessage::Itineraires`]) : la liste
-    /// remplace la précédente.
+    /// Unités, aéronefs et navires dont le client veut l'itinéraire ([`ServerMessage::Itineraires`]),
+    /// la cargaison ([`ServerMessage::Cargaisons`]) et les passagers ([`ServerMessage::Passagers`]) :
+    /// la liste remplace la précédente.
     Suivre {
         /// Numéros, strictement croissants, de 0 à [`MAX_SUIVIES`] (vide : aucune).
         unites: Vec<u32>,
@@ -1914,6 +1939,14 @@ pub enum ServerMessage {
         /// Actions des zones, [`MAX_ACTIONS`] au plus.
         zones: Vec<ZoneActive>,
     },
+    /// Passagers des véhicules et des aéronefs suivis qui ont changé depuis le dernier envoi, ou
+    /// qui viennent d'être suivis ; un véhicule absent est inchangé.
+    Passagers {
+        /// Tick de cet état.
+        tick: u64,
+        /// Véhicules et aéronefs, numéros strictement croissants, [`MAX_SUIVIES`] au plus.
+        vehicules: Vec<PassagersVue>,
+    },
 }
 
 const C_HELLO: u8 = 1;
@@ -1986,6 +2019,7 @@ const S_CONTROLE: u8 = 17;
 const S_ACCUSE_POSE: u8 = 18;
 const S_ORGANIGRAMME: u8 = 19;
 const S_ACTIONS: u8 = 20;
+const S_PASSAGERS: u8 = 21;
 /// Bit des drapeaux d'un aéronef : il suit un axe de frappe.
 const A_FRAPPE: u8 = 0x20;
 /// Bit des drapeaux d'un aéronef : il a un emplacement.
@@ -2424,6 +2458,24 @@ impl ServerMessage {
                     for &(ressource, q) in &c.lots {
                         w.u16(ressource);
                         w.f32(q);
+                    }
+                }
+            }
+            ServerMessage::Passagers { tick, vehicules } => {
+                w.u8(S_PASSAGERS);
+                w.u64(*tick);
+                w.varint(vehicules.len() as u64);
+                let mut suivant = 0u64;
+                for v in vehicules {
+                    w.varint(u64::from(v.numero).saturating_sub(suivant));
+                    suivant = u64::from(v.numero) + 1;
+                    w.varint(v.unites.len() as u64);
+                    let mut s = 0u64;
+                    for p in &v.unites {
+                        w.varint(u64::from(p.numero).saturating_sub(s));
+                        s = u64::from(p.numero) + 1;
+                        w.u16(p.genre);
+                        w.u8(p.etat);
                     }
                 }
             }
@@ -3108,6 +3160,34 @@ impl ServerMessage {
                     cargaisons.push(CargaisonVue { numero, lots });
                 }
                 ServerMessage::Cargaisons { tick, cargaisons }
+            }
+            S_PASSAGERS => {
+                let tick = r.u64()?;
+                let n = r.count()?;
+                if n > MAX_SUIVIES {
+                    return Err(Invalid);
+                }
+                let mut vehicules = Vec::with_capacity(n);
+                let mut suivant = 0u64;
+                for _ in 0..n {
+                    let numero = suivant.checked_add(r.varint()?).ok_or(Invalid)?;
+                    let numero = u32::try_from(numero).map_err(|_| Invalid)?;
+                    suivant = u64::from(numero) + 1;
+                    let k = r.count()?;
+                    if k > MAX_PASSAGERS_VUS {
+                        return Err(Invalid);
+                    }
+                    let mut unites = Vec::with_capacity(k);
+                    let mut s = 0u64;
+                    for _ in 0..k {
+                        let p = s.checked_add(r.varint()?).ok_or(Invalid)?;
+                        let p = u32::try_from(p).map_err(|_| Invalid)?;
+                        s = u64::from(p) + 1;
+                        unites.push(PassagerVue { numero: p, genre: r.u16()?, etat: r.u8()? });
+                    }
+                    vehicules.push(PassagersVue { numero, unites });
+                }
+                ServerMessage::Passagers { tick, vehicules }
             }
             S_ACTIONS => {
                 let tick = r.u64()?;

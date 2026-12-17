@@ -16,7 +16,7 @@ tests/                            tests d'intégration (protocole, tiles, graphe
 fuzz/                             fuzzing des décodeurs (espace de travail séparé)
 ```
 
-`build.rs` calcule à la compilation une empreinte BLAKE3 (le *fingerprint*) des sources du protocole : `protocol.rs`, `codec.rs` et `geo.rs`. Client et serveur la comparent au handshake et refusent de se parler si elle diffère. Toute modification de ces fichiers impose donc de livrer le serveur et le client ensemble.
+`build.rs` calcule à la compilation une empreinte BLAKE3 (le *fingerprint*) des sources du protocole : `protocol.rs`, `codec.rs` et `geo.rs`, et de ce qui est envoyé au handshake : `catalogue.rs` et `affichage.rs`. Client et serveur la comparent au handshake et refusent de se parler si elle diffère. Toute modification de ces fichiers impose donc de livrer le serveur et le client ensemble.
 
 ## Utilisation
 

@@ -1157,6 +1157,32 @@ fn actions_en_cours() {
 }
 
 #[test]
+fn passagers_des_vehicules_suivis() {
+    use beta1_common::protocol::{MAX_PASSAGERS_VUS, MAX_SUIVIES, PassagerVue, PassagersVue, S_BLESSE};
+    let refuse = |m: ServerMessage| assert!(ServerMessage::decode(&m.encode()).is_err(), "{m:?}");
+    let p = |numero, genre, etat| PassagerVue { numero, genre, etat };
+    let v = |numero, unites: Vec<PassagerVue>| PassagersVue { numero, unites };
+    let m = ServerMessage::Passagers {
+        tick: 9,
+        vehicules: vec![v(3, vec![p(7, 2, 0), p(8, 2, S_BLESSE), p(70_000, 5, 0)]), v(12, vec![])],
+    };
+    let b = m.encode();
+    assert_eq!(ServerMessage::decode(&b), Ok(m.clone()));
+    for n in 0..b.len() {
+        assert!(ServerMessage::decode(&b[..n]).is_err());
+    }
+    // Tailles bornées (les numéros sont croissants par construction : écarts au précédent).
+    refuse(ServerMessage::Passagers {
+        tick: 1,
+        vehicules: vec![v(3, (0..MAX_PASSAGERS_VUS as u32 + 1).map(|n| p(n, 0, 0)).collect())],
+    });
+    refuse(ServerMessage::Passagers {
+        tick: 1,
+        vehicules: (0..MAX_SUIVIES as u32 + 1).map(|n| v(n, vec![])).collect(),
+    });
+}
+
+#[test]
 fn cargaisons_et_alertes() {
     use beta1_common::protocol::{AlerteVue, CargaisonVue, GenreAlerte, MAX_ALERTES, MAX_LOTS, MAX_SUIVIES};
     let refuse = |m: ServerMessage| assert!(ServerMessage::decode(&m.encode()).is_err(), "{m:?}");
