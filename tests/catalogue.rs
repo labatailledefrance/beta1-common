@@ -169,6 +169,7 @@ fn contenu() -> Contenu {
                     efficacite: 1.0,
                     obus: None,
                     incendiaire: false,
+                    vitesse: 880.0,
                 }],
                 portee: 250.0,
                 portee_errants: 80.0,
@@ -196,6 +197,7 @@ fn contenu() -> Contenu {
                         efficacite: 1.0,
                         obus: None,
                         incendiaire: true,
+                        vitesse: 1100.0,
                     },
                     MunitionArme {
                         ressource: IdRessource(2),
@@ -203,6 +205,7 @@ fn contenu() -> Contenu {
                         efficacite: 0.2,
                         obus: None,
                         incendiaire: false,
+                        vitesse: 1345.0,
                     },
                 ],
                 portee: 1500.0,
@@ -231,6 +234,7 @@ fn contenu() -> Contenu {
                     efficacite: 1.0,
                     obus: Some(IdBombe(0)),
                     incendiaire: false,
+                    vitesse: 0.0,
                 }],
                 portee: 1.0,
                 portee_errants: 0.0,
@@ -602,7 +606,11 @@ fn hash_change_avec_le_contenu() {
 
 #[test]
 fn refus() {
-    let cas: [fn(&mut Contenu); 144] = [
+    let cas: [fn(&mut Contenu); 147] = [
+        // Vitesse des munitions : obligatoire au tir direct, interdite au tir indirect.
+        |c| c.armes[0].munitions[0].vitesse = 0.0,
+        |c| c.armes[0].munitions[0].vitesse = f32::NAN,
+        |c| c.armes[2].munitions[0].vitesse = 300.0,
         // Santé : poste vers soi ou vers un véhicule, régiments, hôpital, règles.
         |c| c.unites[0].reaffectation = Some(IdUnite(0)),
         |c| c.unites[0].reaffectation = Some(IdUnite(2)),

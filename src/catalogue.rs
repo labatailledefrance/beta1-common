@@ -22,7 +22,7 @@ use crate::geo::{Pos, TileId, ZONES};
 pub use crate::protocol::Echelon;
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 30;
+pub const FORMAT: u8 = 31;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Identifiant d'objet ou de mod : minuscules ASCII, chiffres, tirets, commence par une lettre.
@@ -221,6 +221,10 @@ pub struct MunitionArme {
     /// lieu d'abattre, elle enflamme le zombie touché (ceux de son rayon d'effet) et allume la
     /// végétation au point d'impact.
     pub incendiaire: bool,
+    /// Vitesse du projectile au départ (m/s), tir direct : le coup produit son effet à son
+    /// arrivée, et les clients dessinent le projectile à cette vitesse ; 0 au tir indirect, où
+    /// l'obus vole comme une bombe.
+    pub vitesse: f32,
 }
 
 impl TypeArme {
@@ -1495,6 +1499,7 @@ fn encode(c: &Contenu) -> Vec<u8> {
                 }
             }
             w.u8(u8::from(m.incendiaire));
+            w.f32(m.vitesse);
         }
         for v in [a.portee, a.portee_errants, a.intervalle] {
             w.f32(v);
@@ -2073,9 +2078,14 @@ fn decode(b: &[u8]) -> Result<Contenu> {
                     1 => true,
                     _ => return Err(Invalid),
                 },
+                vitesse: fini(&mut r)?,
             };
+            // Une vitesse au tir direct, aucune au tir indirect.
+            let vitesse_attendue = m.obus.is_none();
             if m.rayon_effet < 0.0
                 || !(0.0..=1.0).contains(&m.efficacite)
+                || m.vitesse < 0.0
+                || (m.vitesse > 0.0) != vitesse_attendue
                 || (m.incendiaire && m.obus.is_some())
                 || munitions.iter().any(|x| x.ressource == m.ressource)
             {
