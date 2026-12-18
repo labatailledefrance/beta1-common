@@ -792,6 +792,7 @@ fn aeronefs_vus() {
         but,
         patrouille: None,
         emport: 0,
+        chargement: 1,
         frappe: None,
         emplacement: None,
         pont: None,
@@ -1628,4 +1629,123 @@ fn organigramme() {
     assert!(!un(5 | 0x20, CONSIGNE_TENIR));
     assert!(!un(Echelon::Groupe as u8 | 0x28, CONSIGNE_TENIR));
     assert!(!un(Echelon::Groupe as u8 | 0x20, 20));
+}
+
+#[test]
+fn nucleaire_tir_et_degats() {
+    use beta1_common::protocol::{DegatsTile, ExplosionNucleaire, MAX_TILES_DEGATS};
+    let m = ServerMessage::Nucleaire {
+        explosions: vec![ExplosionNucleaire {
+            pos: BREST,
+            kt: 300.0,
+            hauteur: 1500.0,
+            tick: 601,
+            graine: 7,
+            humide: 1.45,
+            visibilite: 30_000.0,
+            z: 1620.0,
+        }],
+    };
+    assert_eq!(ServerMessage::decode(&m.encode()), Ok(m));
+    let t = |ix, n: usize| DegatsTile {
+        tile: TileId { ix, iy: 6839 },
+        etats: (0..n).map(|k| (k % 4) as u8).collect(),
+        feux: (0..n).map(|k| (k % 3) as u8).collect(),
+    };
+    let m = ServerMessage::Degats { tick: 9, tiles: vec![t(146, 0), t(147, 5), t(148, 1000)] };
+    let b = m.encode();
+    let taille: usize = [t(146, 0), t(147, 5), t(148, 1000)].iter().map(DegatsTile::taille).sum();
+    assert_eq!(b.len(), 1 + 8 + 1 + taille);
+    assert_eq!(ServerMessage::decode(&b), Ok(m));
+    for n in 0..b.len() {
+        assert!(ServerMessage::decode(&b[..n]).is_err());
+    }
+    let refuse = |m: ServerMessage| assert!(ServerMessage::decode(&m.encode()).is_err());
+    refuse(ServerMessage::Degats { tick: 1, tiles: vec![] });
+    refuse(ServerMessage::Degats { tick: 1, tiles: vec![t(147, 1), t(146, 1)] });
+    refuse(ServerMessage::Degats { tick: 1, tiles: (0..MAX_TILES_DEGATS as i32 + 1).map(|i| t(i, 1)).collect() });
+    refuse(ServerMessage::Degats { tick: 1, tiles: vec![DegatsTile { feux: vec![3, 0, 0, 0, 0], ..t(146, 5) }] });
+}
+
+#[test]
+fn dissuasion_et_votes() {
+    use beta1_common::protocol::{
+        Consigne, Demande, EtatDissuasion, EtatVote, MAX_VOTES, RefusDemande, TirBalistiqueVue, VoteVue,
+    };
+    let cibles: Vec<Pos> = (0..10).map(|k| BREST.offset([k as f32 * 5000.0, 0.0])).collect();
+    let demandes = [
+        Demande::FrappeNucleaire { avion: 42, cible: BREST },
+        Demande::TirBalistique { snle: 2, cibles: cibles.clone() },
+    ];
+    for d in &demandes {
+        let c = ClientMessage::Demander(d.clone());
+        assert_eq!(ClientMessage::decode(&c.encode()), Ok(c));
+    }
+    // Ni zéro cible, ni plus que de têtes possibles.
+    for k in [0, 17] {
+        let c = ClientMessage::Demander(Demande::TirBalistique { snle: 0, cibles: vec![BREST; k] });
+        assert!(ClientMessage::decode(&c.encode()).is_err());
+    }
+    for c in [ClientMessage::Voter { vote: 7, pour: true }, ClientMessage::Voter { vote: u32::MAX, pour: false }] {
+        assert_eq!(ClientMessage::decode(&c.encode()), Ok(c));
+    }
+    let mut b = ClientMessage::Voter { vote: 7, pour: true }.encode();
+    *b.last_mut().unwrap() = 2;
+    assert!(ClientMessage::decode(&b).is_err());
+    let c = ClientMessage::Ordre { unites: vec![3], consigne: Consigne::Armer { chargement: 1 } };
+    assert_eq!(ClientMessage::decode(&c.encode()), Ok(c));
+    let c = ClientMessage::Ordre { unites: vec![3], consigne: Consigne::Armer { chargement: 8 } };
+    assert!(ClientMessage::decode(&c.encode()).is_err());
+
+    let vote = |numero, etat, voix| VoteVue {
+        numero,
+        demande: demandes[numero as usize % 2].clone(),
+        fin: 2400,
+        pour: 3,
+        contre: 1,
+        votants: 5,
+        etat,
+        voix,
+    };
+    let m = ServerMessage::Votes {
+        tick: 2000,
+        votes: vec![
+            vote(1, EtatVote::EnCours, None),
+            vote(2, EtatVote::Acquis, Some(true)),
+            vote(5, EtatVote::Annule, Some(false)),
+        ],
+    };
+    assert_eq!(ServerMessage::decode(&m.encode()), Ok(m));
+    // Numéros croissants, au plus MAX_VOTES.
+    let m = ServerMessage::Votes {
+        tick: 0,
+        votes: vec![vote(2, EtatVote::EnCours, None), vote(2, EtatVote::Refuse, None)],
+    };
+    assert!(ServerMessage::decode(&m.encode()).is_err());
+    let m = ServerMessage::Votes {
+        tick: 0,
+        votes: (0..MAX_VOTES as u32 + 1).map(|k| vote(k, EtatVote::EnCours, None)).collect(),
+    };
+    assert_eq!(
+        ServerMessage::decode(&m.encode())
+            .map(|x| matches!(x, ServerMessage::Votes { votes, .. } if votes.len() == MAX_VOTES)),
+        Ok(true)
+    );
+    for reponse in [Ok(12), Err(RefusDemande::CtmSansCarburant), Err(RefusDemande::SansArme)] {
+        let m = ServerMessage::AccuseDemande { reponse };
+        assert_eq!(ServerMessage::decode(&m.encode()), Ok(m));
+    }
+    let mut b = ServerMessage::AccuseDemande { reponse: Err(RefusDemande::SansArme) }.encode();
+    *b.last_mut().unwrap() = RefusDemande::TOUS.len() as u8;
+    assert!(ServerMessage::decode(&b).is_err());
+    let m = ServerMessage::Dissuasion(EtatDissuasion {
+        ctm: Some(BREST),
+        garnison: 12,
+        carburant: 800.0,
+        missiles: vec![16, 15, 0, 16],
+        tirs: vec![TirBalistiqueVue { snle: 1, cibles, depart: 6000, arrivee: 30_000 }],
+    });
+    assert_eq!(ServerMessage::decode(&m.encode()), Ok(m));
+    let m = ServerMessage::Dissuasion(EtatDissuasion::default());
+    assert_eq!(ServerMessage::decode(&m.encode()), Ok(m));
 }

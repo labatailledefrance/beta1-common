@@ -1,13 +1,14 @@
 //! Catalogue compilé : aller-retour, hash, refus du décodage strict.
 
 use beta1_common::catalogue::{
-    AeronefInitial, ArmeDeBord, Catalogue, Categorie, ClasseItineraire, ConstructionInitiale, Contenu, DepotInitial,
-    Dotation, Echelon, ElementFormation, ElementPlan, Emplacement, FormationInitiale, Fret, Gabarit, GroupeInitial,
-    Hopital, IdAeronef, IdArme, IdBombe, IdCombustible, IdConstruction, IdFormation, IdItineraire, IdNavire,
-    IdRegiment, IdRessource, IdUnite, IdZombie, Incinerateur, LargageFret, MAX_EFFECTIF_FORMATION, Motorisation,
-    MunitionArme, NavireInitial, Plan, PontEnvol, Regiment, ReglesSante, Scenario, StocksLieux, SurchargeMaree, Textes,
-    TirIndirect, TypeAeronef, TypeArme, TypeBombe, TypeCombustible, TypeConstruction, TypeFormation, TypeNavire,
-    TypeRessource, TypeUnite, TypeZombie, UniteCompte, VoilureFixe,
+    AeronefInitial, ArmeDeBord, Balistique, Catalogue, Categorie, ChargeNucleaire, Chargement, ClasseItineraire,
+    ConstructionInitiale, Contenu, DepotInitial, Dotation, Echelon, ElementFormation, ElementPlan, Emplacement,
+    FormationInitiale, Fret, Gabarit, GroupeInitial, Hopital, IdAeronef, IdArme, IdBombe, IdCombustible,
+    IdConstruction, IdFormation, IdItineraire, IdNavire, IdRegiment, IdRessource, IdUnite, IdZombie, Incinerateur,
+    LargageFret, MAX_EFFECTIF_FORMATION, Motorisation, MunitionArme, NavireInitial, Plan, PontEnvol, Regiment,
+    ReglesCtm, ReglesSante, Scenario, SnleInitial, StocksLieux, SurchargeMaree, Textes, TirIndirect, TypeAeronef,
+    TypeArme, TypeBombe, TypeCombustible, TypeConstruction, TypeFormation, TypeNavire, TypeRessource, TypeUnite,
+    TypeZombie, UniteCompte, VoilureFixe,
 };
 use beta1_common::geo::{Pos, TileId};
 
@@ -123,6 +124,8 @@ fn contenu() -> Contenu {
                 cap: 200,
                 carburant: 1.0,
                 cargaison: vec![(IdRessource(2), 800.0), (IdRessource(5), 40.0)],
+                chargement: 0,
+                pont: None,
             }],
             depots: vec![DepotInitial {
                 position: Pos { tile: TileId { ix: 103, iy: 6848 }, local: [0.0, 100.0] },
@@ -151,6 +154,7 @@ fn contenu() -> Contenu {
                 },
                 StocksLieux { categorie: 10, rayon: 300.0, stocks: vec![(IdRessource(2), 100_000.0)] },
             ],
+            snle: vec![SnleInitial { nom: "Le Triomphant".into(), missile: IdBombe(2), nombre: 16 }],
         }],
         itineraires: vec![ClasseItineraire {
             id: "camion".into(),
@@ -317,18 +321,63 @@ fn contenu() -> Contenu {
                 experience: 0.0,
             },
         ],
-        bombes: vec![TypeBombe {
-            id: "aasm-hammer".into(),
-            munition: IdRessource(0),
-            portee_largage: 5000.0,
-            vitesse: 250.0,
-            precision: 10.0,
-            ecart_sans_guidage: 30.0,
-            rayon_letal: 30.0,
-            rayon_souffle: 80.0,
-            rayon_feu: 0.0,
-            portee_bruit: 8000.0,
-        }],
+        bombes: vec![
+            TypeBombe {
+                id: "aasm-hammer".into(),
+                munition: IdRessource(0),
+                portee_largage: 5000.0,
+                vitesse: 250.0,
+                precision: 10.0,
+                ecart_sans_guidage: 30.0,
+                rayon_letal: 30.0,
+                rayon_souffle: 80.0,
+                rayon_feu: 0.0,
+                portee_bruit: 8000.0,
+                nucleaire: None,
+            },
+            TypeBombe {
+                id: "asmp-a".into(),
+                munition: IdRessource(0),
+                portee_largage: 300_000.0,
+                vitesse: 1000.0,
+                precision: 50.0,
+                ecart_sans_guidage: 50.0,
+                rayon_letal: 0.0,
+                rayon_souffle: 0.0,
+                rayon_feu: 0.0,
+                portee_bruit: 60_000.0,
+                nucleaire: Some(ChargeNucleaire { kt: 300.0, hauteur: 1500.0, tetes: 1, balistique: None }),
+            },
+            TypeBombe {
+                id: "m51".into(),
+                munition: IdRessource(0),
+                portee_largage: 1.0,
+                vitesse: 1.0,
+                precision: 100.0,
+                ecart_sans_guidage: 100.0,
+                rayon_letal: 0.0,
+                rayon_souffle: 0.0,
+                rayon_feu: 0.0,
+                portee_bruit: 50_000.0,
+                nucleaire: Some(ChargeNucleaire {
+                    kt: 100.0,
+                    hauteur: 1000.0,
+                    tetes: 10,
+                    balistique: Some(Balistique {
+                        transmission: 300.0,
+                        vol: 1200.0,
+                        ecart_tetes: 2.0,
+                        ctm: ReglesCtm {
+                            rayon: 500.0,
+                            garnison: 10,
+                            unites: vec![IdUnite(1)],
+                            carburant: IdRessource(2),
+                            consommation: 100.0,
+                        },
+                    }),
+                }),
+            },
+        ],
         combustibles: vec![
             TypeCombustible {
                 id: "foret-feuillus".into(),
@@ -337,6 +386,7 @@ fn contenu() -> Contenu {
                 duree: 900.0,
                 facteur_vent: 0.2,
                 humidite_extinction: 85.0,
+                seuils_allumage: [4.5, 5.1],
             },
             TypeCombustible {
                 id: "lande".into(),
@@ -345,6 +395,7 @@ fn contenu() -> Contenu {
                 duree: 120.0,
                 facteur_vent: 0.25,
                 humidite_extinction: 90.0,
+                seuils_allumage: [6.7, 7.6],
             },
         ],
         aeronefs: vec![
@@ -360,7 +411,7 @@ fn contenu() -> Contenu {
                 debit_plein: 3.0,
                 portee_bruit: 2000.0,
                 voilure_fixe: None,
-                emport: None,
+                chargements: vec![],
                 fret: Some(Fret { masse: 4000.0, volume: 10_000.0, citerne: 0.0, debit: 40.0 }),
                 largage: Some(LargageFret {
                     plateforme: IdConstruction(0),
@@ -395,8 +446,12 @@ fn contenu() -> Contenu {
                     virage: 0.2,
                     vitesse_roulage: 8.0,
                     gabarit: Gabarit::Chasseur,
+                    embarque: true,
                 }),
-                emport: Some((IdBombe(0), 6)),
+                chargements: vec![
+                    Chargement { id: "aasm".into(), bombe: IdBombe(0), nombre: 6 },
+                    Chargement { id: "asmp-a".into(), bombe: IdBombe(1), nombre: 1 },
+                ],
                 fret: None,
                 largage: None,
                 reconnaissance: 3000.0,
@@ -434,7 +489,7 @@ fn contenu() -> Contenu {
                 portee_bruit: 3000.0,
                 chargement: 0.0,
                 charge: 0.0,
-                pont: Some(PontEnvol { hauteur: 15.6, spots: vec![[-80.0, 8.0], [70.0, 8.0]] }),
+                pont: Some(PontEnvol { hauteur: 15.6, spots: vec![[-80.0, 8.0], [70.0, 8.0]], avions: true }),
             },
         ],
         constructions: vec![
@@ -560,8 +615,12 @@ fn aller_retour() {
     assert_eq!(d.scenario("officiel").map(|s| s.groupes[0].membres.len()), Some(3));
     assert_eq!(d.id_aeronef("nh90-caiman-tth"), Some(IdAeronef(0)));
     assert_eq!(d.aeronef(IdAeronef(0)).map(|a| a.places), Some(20));
-    assert!(d.aeronef(IdAeronef(0)).is_some_and(|a| a.voilure_fixe.is_none() && a.emport.is_none()));
-    assert_eq!(d.aeronef(IdAeronef(1)).and_then(|a| a.emport), Some((IdBombe(0), 6)));
+    assert!(d.aeronef(IdAeronef(0)).is_some_and(|a| a.voilure_fixe.is_none() && a.chargements.is_empty()));
+    assert_eq!(d.aeronef(IdAeronef(1)).and_then(|a| a.emport(0)), Some((IdBombe(0), 6)));
+    assert_eq!(d.aeronef(IdAeronef(1)).and_then(|a| a.emport(1)), Some((IdBombe(1), 1)));
+    assert_eq!(d.aeronef(IdAeronef(1)).and_then(|a| a.emport(2)), None);
+    assert_eq!(d.bombe(IdBombe(2)).and_then(|b| b.nucleaire.as_ref()).map(|n| n.tetes), Some(10));
+    assert_eq!(d.scenario("officiel").map(|s| s.snle.len()), Some(1));
     assert!(d.aeronef(IdAeronef(2)).is_none());
     assert_eq!(d.id_bombe("aasm-hammer"), Some(IdBombe(0)));
     assert_eq!(d.bombe(IdBombe(0)).map(|b| b.munition), Some(IdRessource(0)));
@@ -606,7 +665,7 @@ fn hash_change_avec_le_contenu() {
 
 #[test]
 fn refus() {
-    let cas: [fn(&mut Contenu); 147] = [
+    let cas: [fn(&mut Contenu); 157] = [
         // Vitesse des munitions : obligatoire au tir direct, interdite au tir indirect.
         |c| c.armes[0].munitions[0].vitesse = 0.0,
         |c| c.armes[0].munitions[0].vitesse = f32::NAN,
@@ -655,7 +714,20 @@ fn refus() {
         |c| c.combustibles[0].duree = 0.0,
         |c| c.combustibles[0].humidite_extinction = 101.0,
         |c| c.combustibles.swap(0, 1),
-        |c| c.aeronefs[1].emport = Some((IdBombe(1), 6)),
+        |c| c.aeronefs[1].chargements[0].bombe = IdBombe(3),
+        // Un missile balistique ne part pas d'un avion ; deux chargements du même nom.
+        |c| c.aeronefs[1].chargements[0].bombe = IdBombe(2),
+        |c| c.aeronefs[1].chargements[1].id = "aasm".into(),
+        |c| c.aeronefs[1].chargements[0].nombre = 0,
+        // Plusieurs têtes sans être balistique ; une charge hors bornes ; garnison d'une unité inconnue.
+        |c| c.bombes[1].nucleaire.as_mut().unwrap().tetes = 2,
+        |c| c.bombes[1].nucleaire.as_mut().unwrap().kt = 0.0,
+        |c| c.bombes[1].nucleaire.as_mut().unwrap().tetes = 17,
+        |c| c.bombes[2].nucleaire.as_mut().unwrap().balistique.as_mut().unwrap().ctm.unites = vec![IdUnite(99)],
+        |c| c.combustibles[0].seuils_allumage = [0.0, 5.0],
+        // SNLE armé d'une bombe d'avion ; aéronef d'un chargement qui n'existe pas.
+        |c| c.scenarios[0].snle[0].missile = IdBombe(1),
+        |c| c.scenarios[0].aeronefs[0].chargement = 1,
         |c| c.aeronefs[1].voilure_fixe.as_mut().unwrap().vitesse_min = 300.0,
         |c| c.unites[2].vehicule.as_mut().unwrap().carburant = IdRessource(6),
         |c| c.unites[2].vehicule.as_mut().unwrap().reservoir = 0.0,
@@ -731,7 +803,7 @@ fn refus() {
         // Tir indirect : munition sans obus, obus d'une arme à tir direct, obus inconnu, portées.
         |c| c.armes[2].munitions[0].obus = None,
         |c| c.armes[0].munitions[0].obus = Some(IdBombe(0)),
-        |c| c.armes[2].munitions[0].obus = Some(IdBombe(1)),
+        |c| c.armes[2].munitions[0].obus = Some(IdBombe(9)),
         |c| c.armes[2].indirect.as_mut().unwrap().portee_min = 50_000.0,
         // Largage sans fret, plateforme inconnue ; fret au départ d'un aéronef qui n'en a pas.
         |c| c.aeronefs[0].fret = None,
@@ -838,8 +910,8 @@ fn ponts_et_armes_de_bord() {
         assert!(Catalogue::new(c).is_err());
     };
     // Spot hors du pont, pont sans hauteur, soute d'aviation sans pont.
-    refuse(&|c| c.navires[1].pont = Some(PontEnvol { hauteur: 15.6, spots: vec![[120.0, 0.0]] }));
-    refuse(&|c| c.navires[1].pont = Some(PontEnvol { hauteur: 0.0, spots: vec![[0.0, 0.0]] }));
+    refuse(&|c| c.navires[1].pont = Some(PontEnvol { hauteur: 15.6, spots: vec![[120.0, 0.0]], avions: false }));
+    refuse(&|c| c.navires[1].pont = Some(PontEnvol { hauteur: 0.0, spots: vec![[0.0, 0.0]], avions: false }));
     refuse(&|c| c.navires[1].pont = None);
     // Secteur vide, secteur de plus d'un tour, aéronef armé trop haut pour un tir vu.
     refuse(&|c| c.aeronefs[0].armes[0].ouverture = 0.0);

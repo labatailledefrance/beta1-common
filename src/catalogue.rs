@@ -265,6 +265,57 @@ pub struct TypeBombe {
     pub rayon_feu: f32,
     /// Portée du bruit de l'explosion (m) : les zombies qui l'entendent y vont.
     pub portee_bruit: f32,
+    /// Charge nucléaire (G-05) : à la place des rayons, une explosion aérienne au-dessus de
+    /// chaque point visé, dont le serveur tire feux, dégâts et victimes.
+    pub nucleaire: Option<ChargeNucleaire>,
+}
+
+/// Têtes au plus d'un missile à têtes multiples (MIRV).
+pub const MAX_TETES: usize = 16;
+
+/// Charge nucléaire d'une bombe ou d'un missile (G-05) : explosion aérienne.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ChargeNucleaire {
+    /// Rendement d'une tête (kt), dans ]0, 1000].
+    pub kt: f32,
+    /// Hauteur de l'explosion au-dessus du sol (m), dans [0, 5000].
+    pub hauteur: f32,
+    /// Têtes, de 1 à [`MAX_TETES`] : une cible chacune, choisie par le joueur (MIRV).
+    pub tetes: u8,
+    /// Missile balistique tiré d'un SNLE ; `None` : tiré d'un avion, comme une bombe.
+    pub balistique: Option<Balistique>,
+}
+
+/// Missile balistique d'un SNLE (G-05, H-04) : l'ordre, une fois le vote acquis, est transmis
+/// par le CTM, puis le missile vole un temps fixe, quelle que soit la cible ; un tir ordonné
+/// part même si le CTM tombe entre-temps.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Balistique {
+    /// Durée de la transmission de l'ordre (s).
+    pub transmission: f32,
+    /// Durée du vol (s).
+    pub vol: f32,
+    /// Écart entre l'arrivée de deux têtes (s).
+    pub ecart_tetes: f32,
+    /// Ce qu'il faut au CTM pour émettre.
+    pub ctm: ReglesCtm,
+}
+
+/// Ce qu'il faut au CTM (lieu de catégorie `ctm`) pour transmettre un ordre de tir : une
+/// garnison du génie dans son emprise, et du carburant pour ses groupes électrogènes, pris à
+/// un dépôt de l'emprise (l'électricité régionale n'est pas simulée).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReglesCtm {
+    /// Rayon de l'emprise autour du lieu (m).
+    pub rayon: f32,
+    /// Garnison : au moins ce nombre d'unités de `unites` dans l'emprise.
+    pub garnison: u16,
+    /// Types d'unités qui comptent pour la garnison (le génie), strictement croissants.
+    pub unites: Vec<IdUnite>,
+    /// Carburant des groupes électrogènes.
+    pub carburant: IdRessource,
+    /// Carburant consommé par une transmission (unité de la ressource).
+    pub consommation: f32,
 }
 
 /// Indice d'un combustible dans le catalogue.
@@ -288,6 +339,9 @@ pub struct TypeCombustible {
     pub facteur_vent: f32,
     /// Humidité de l'air (%) à partir de laquelle le feu ne se propage plus.
     pub humidite_extinction: f32,
+    /// Seuil médian d'allumage par l'éclair d'une explosion nucléaire (cal/cm²), à 100 et à
+    /// 300 kt, air sec (G-05) ; interpolé en log entre les deux.
+    pub seuils_allumage: [f32; 2],
 }
 
 /// Indice d'un type d'unité dans le catalogue.
@@ -460,6 +514,9 @@ pub struct PontEnvol {
     /// Spots, dans l'ordre où ils se remplissent : écart au milieu du navire (m), vers
     /// l'avant et vers bâbord ; de 1 à [`MAX_SPOTS`], tous sur le pont.
     pub spots: Vec<[f32; 2]>,
+    /// Catapultes et brins d'arrêt (porte-avions) : des avions embarqués s'y posent aussi
+    /// ([`VoilureFixe::embarque`]), catapultés à l'envol.
+    pub avions: bool,
 }
 
 /// Spots d'appontage d'un navire au plus.
@@ -504,8 +561,9 @@ pub struct TypeAeronef {
     pub portee_bruit: f32,
     /// Avion : il décolle et atterrit sur une piste ; `None` : hélicoptère ou drone à voilure tournante.
     pub voilure_fixe: Option<VoilureFixe>,
-    /// Bombes emportées, plein fait : (bombe, nombre).
-    pub emport: Option<(IdBombe, u16)>,
+    /// Chargements possibles, de 0 à [`MAX_CHARGEMENTS`] : le premier au départ ; le joueur
+    /// en choisit un autre posé (ordre `Armer`), servi par un dépôt à portée.
+    pub chargements: Vec<Chargement>,
     /// Largage de fret en plateformes sous voile (ordre Larguer), s'il en est capable.
     pub largage: Option<LargageFret>,
     /// Fret : des lots de ressources, comme un véhicule logistique (un avion de transport) ;
@@ -516,6 +574,27 @@ pub struct TypeAeronef {
     pub reconnaissance: f32,
     /// Armes de bord ([`MAX_ARMES_UNITE`] au plus) : la même peut y être deux fois, une par bord.
     pub armes: Vec<ArmeDeBord>,
+}
+
+/// Chargements au plus d'un aéronef.
+pub const MAX_CHARGEMENTS: usize = 8;
+
+/// Un chargement d'armement d'un aéronef (preset) : `nombre` bombes de `bombe`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Chargement {
+    /// Identifiant, unique dans l'aéronef (clé de traduction `chargement-<id>`).
+    pub id: String,
+    /// Bombe ou missile.
+    pub bombe: IdBombe,
+    /// Nombre, plein fait.
+    pub nombre: u16,
+}
+
+impl TypeAeronef {
+    /// Bombe et nombre du chargement `k`, s'il existe.
+    pub fn emport(&self, k: u8) -> Option<(IdBombe, u16)> {
+        self.chargements.get(usize::from(k)).map(|c| (c.bombe, c.nombre))
+    }
 }
 
 /// Ce qu'un avion a de plus qu'un hélicoptère : il roule sur une piste et ne tient pas en l'air sur place.
@@ -531,6 +610,9 @@ pub struct VoilureFixe {
     pub vitesse_roulage: f32,
     /// Gabarit : les emplacements où il peut stationner ([`Gabarit::accueille`]).
     pub gabarit: Gabarit,
+    /// Embarqué : il se pose aussi sur le pont d'un porte-avions ([`PontEnvol::avions`]),
+    /// d'où il est catapulté.
+    pub embarque: bool,
 }
 
 /// Gabarit d'un avion et d'un emplacement d'avion (B-07), du plus petit au plus grand : un
@@ -801,7 +883,27 @@ pub struct AeronefInitial {
     pub carburant: f32,
     /// Fret à bord au départ (ressource, quantité), dans la limite de son fret.
     pub cargaison: Vec<(IdRessource, f32)>,
+    /// Chargement au départ (indice dans ceux de son type), armé.
+    pub chargement: u8,
+    /// Posé sur le pont d'envol de ce navire au départ (indice dans les navires du scénario),
+    /// sur le premier spot libre ; sa position est alors celle du navire.
+    pub pont: Option<u16>,
 }
+
+/// SNLE en patrouille au départ (G-05) : invisible, sans besoins ; il ne fait que tirer ses
+/// missiles, sur ordre transmis par le CTM après un vote.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SnleInitial {
+    /// Nom affiché (un nom propre), de 1 à [`MAX_NOM_NAVIRE`] octets.
+    pub nom: String,
+    /// Missile (une bombe balistique du catalogue).
+    pub missile: IdBombe,
+    /// Missiles à bord.
+    pub nombre: u16,
+}
+
+/// SNLE au plus d'un scénario.
+pub const MAX_SNLE: usize = 8;
 
 /// Construction déjà bâtie au départ (G-06), sans coût ni chantier ; le serveur la refuse
 /// au démarrage si elle ne tient pas (case occupée, rien dessous).
@@ -860,6 +962,8 @@ pub struct Scenario {
     /// Stocks partiels des lieux d'une catégorie (G-06) : un dépôt par lieu de `lieux.bin`.
     /// Catégories strictement croissantes.
     pub stocks_lieux: Vec<StocksLieux>,
+    /// SNLE en patrouille, de 0 à [`MAX_SNLE`].
+    pub snle: Vec<SnleInitial>,
 }
 
 /// Stocks partiels des lieux d'une catégorie (bases militaires, dépôts pétroliers, hôpitaux…) :
@@ -1157,6 +1261,16 @@ regles_sante! {
         stabilisation,
         /// Matériel médical par heure pour stabiliser un blessé grave.
         materiel_stabilisation_par_heure,
+        /// Explosion nucléaire (G-05) : fluence (cal/cm²) qui tue un humain exposé (brûlures).
+        brulure_mortelle,
+        /// Fluence (cal/cm²) qui blesse un humain exposé (brûlures), sous la mortelle.
+        brulure_blessure,
+        /// Surpression de crête (psi) qui tue un humain (souffle).
+        souffle_mortel,
+        /// Surpression de crête (psi) qui blesse un humain, sous la mortelle.
+        souffle_blessure,
+        /// Fluence (cal/cm²) qui enflamme un zombie exposé.
+        brulure_zombie,
     }
 }
 
@@ -1536,6 +1650,29 @@ fn encode(c: &Contenu) -> Vec<u8> {
             w.f32(v);
         }
         w.f32(b.ecart_sans_guidage);
+        match &b.nucleaire {
+            None => w.u8(0),
+            Some(n) => {
+                w.u8(n.tetes);
+                w.f32(n.kt);
+                w.f32(n.hauteur);
+                match &n.balistique {
+                    None => w.u8(0),
+                    Some(x) => {
+                        w.u8(1);
+                        for v in [x.transmission, x.vol, x.ecart_tetes, x.ctm.rayon, x.ctm.consommation] {
+                            w.f32(v);
+                        }
+                        w.u16(x.ctm.garnison);
+                        w.u16(x.ctm.carburant.0);
+                        w.varint(x.ctm.unites.len() as u64);
+                        for u in &x.ctm.unites {
+                            w.u16(u.0);
+                        }
+                    }
+                }
+            }
+        }
     }
     w.varint(c.combustibles.len() as u64);
     for x in &c.combustibles {
@@ -1544,6 +1681,8 @@ fn encode(c: &Contenu) -> Vec<u8> {
         for v in [x.vitesse, x.duree, x.facteur_vent, x.humidite_extinction] {
             w.f32(v);
         }
+        w.f32(x.seuils_allumage[0]);
+        w.f32(x.seuils_allumage[1]);
     }
     w.varint(c.unites.len() as u64);
     for u in &c.unites {
@@ -1598,15 +1737,14 @@ fn encode(c: &Contenu) -> Vec<u8> {
                     w.f32(v);
                 }
                 w.u8(f.gabarit as u8);
+                w.u8(u8::from(f.embarque));
             }
         }
-        match a.emport {
-            None => w.u8(0),
-            Some((b, n)) => {
-                w.u8(1);
-                w.u16(b.0);
-                w.u16(n);
-            }
+        w.u8(a.chargements.len() as u8);
+        for x in &a.chargements {
+            w.string(&x.id);
+            w.u16(x.bombe.0);
+            w.u16(x.nombre);
         }
         ecrire_fret(&mut w, &a.fret);
         match a.largage {
@@ -1646,6 +1784,7 @@ fn encode(c: &Contenu) -> Vec<u8> {
                     w.f32(x[0]);
                     w.f32(x[1]);
                 }
+                w.u8(u8::from(p.avions));
             }
         }
     }
@@ -1806,6 +1945,8 @@ fn encode(c: &Contenu) -> Vec<u8> {
                 w.u16(x.0);
                 w.f32(*q);
             }
+            w.u8(a.chargement);
+            ecrire_navire(&mut w, a.pont);
         }
         w.varint(s.depots.len() as u64);
         for d in &s.depots {
@@ -1833,6 +1974,12 @@ fn encode(c: &Contenu) -> Vec<u8> {
                 w.u16(ressource.0);
                 w.f32(*quantite);
             }
+        }
+        w.u8(s.snle.len() as u8);
+        for x in &s.snle {
+            w.string(&x.nom);
+            w.u16(x.missile.0);
+            w.u16(x.nombre);
         }
     }
     w.varint(c.surcharges_marees.len() as u64);
@@ -2170,6 +2317,56 @@ fn decode(b: &[u8]) -> Result<Contenu> {
         let (rayon_letal, rayon_souffle, rayon_feu, portee_bruit) =
             (fini(&mut r)?, fini(&mut r)?, fini(&mut r)?, fini(&mut r)?);
         let ecart_sans_guidage = fini(&mut r)?;
+        let nucleaire = match r.u8()? {
+            0 => None,
+            tetes if usize::from(tetes) <= MAX_TETES => {
+                let (kt, hauteur) = (fini(&mut r)?, fini(&mut r)?);
+                if !(kt > 0.0 && kt <= 1000.0 && (0.0..=5000.0).contains(&hauteur)) {
+                    return Err(Invalid);
+                }
+                let balistique = match r.u8()? {
+                    0 => None,
+                    1 => {
+                        let (transmission, vol, ecart_tetes) = (fini(&mut r)?, fini(&mut r)?, fini(&mut r)?);
+                        let (rayon, consommation) = (fini(&mut r)?, fini(&mut r)?);
+                        let garnison = r.u16()?;
+                        let carburant = ressource(&mut r, &c)?;
+                        let k = r.count()?;
+                        let mut unites: Vec<IdUnite> = Vec::with_capacity(k / 2);
+                        for _ in 0..k {
+                            let u = IdUnite(r.u16()?);
+                            // Bornes vérifiées une fois les unités lues.
+                            if unites.last().is_some_and(|p| *p >= u) {
+                                return Err(Invalid);
+                            }
+                            unites.push(u);
+                        }
+                        if transmission < 0.0
+                            || vol <= 0.0
+                            || ecart_tetes < 0.0
+                            || rayon <= 0.0
+                            || consommation < 0.0
+                            || (garnison > 0 && unites.is_empty())
+                        {
+                            return Err(Invalid);
+                        }
+                        Some(Balistique {
+                            transmission,
+                            vol,
+                            ecart_tetes,
+                            ctm: ReglesCtm { rayon, garnison, unites, carburant, consommation },
+                        })
+                    }
+                    _ => return Err(Invalid),
+                };
+                Some(ChargeNucleaire { kt, hauteur, tetes, balistique })
+            }
+            _ => return Err(Invalid),
+        };
+        // Plusieurs têtes : un missile balistique seulement (un avion vise un point).
+        if nucleaire.as_ref().is_some_and(|n| n.tetes > 1 && n.balistique.is_none()) {
+            return Err(Invalid);
+        }
         let valide = portee_largage > 0.0
             && vitesse > 0.0
             && precision >= 0.0
@@ -2192,6 +2389,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             rayon_souffle,
             rayon_feu,
             portee_bruit,
+            nucleaire,
         });
     }
     // Obus des armes à tir indirect : des bombes du catalogue.
@@ -2207,7 +2405,9 @@ fn decode(b: &[u8]) -> Result<Contenu> {
         let vegetation = r.u8()?;
         let (vitesse, duree, facteur_vent, humidite_extinction) =
             (fini(&mut r)?, fini(&mut r)?, fini(&mut r)?, fini(&mut r)?);
+        let seuils_allumage = [fini(&mut r)?, fini(&mut r)?];
         let valide = (1..crate::tile::codes::VEGETATION.len() as u8).contains(&vegetation)
+            && seuils_allumage.iter().all(|&x| x > 0.0)
             && !c.combustibles.iter().any(|x| x.vegetation == vegetation)
             && vitesse > 0.0
             && duree > 0.0
@@ -2216,7 +2416,15 @@ fn decode(b: &[u8]) -> Result<Contenu> {
         if !valide {
             return Err(Invalid);
         }
-        c.combustibles.push(TypeCombustible { id, vegetation, vitesse, duree, facteur_vent, humidite_extinction });
+        c.combustibles.push(TypeCombustible {
+            id,
+            vegetation,
+            vitesse,
+            duree,
+            facteur_vent,
+            humidite_extinction,
+            seuils_allumage,
+        });
     }
     let n = r.count()?;
     if n > u16::MAX as usize {
@@ -2332,6 +2540,11 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             return Err(Invalid);
         }
     }
+    // Garnison du CTM : des unités du catalogue.
+    let garnisons = c.bombes.iter().filter_map(|b| b.nucleaire.as_ref()?.balistique.as_ref());
+    if garnisons.flat_map(|x| &x.ctm.unites).any(|u| u.0 as usize >= c.unites.len()) {
+        return Err(Invalid);
+    }
     let n = r.count()?;
     if n > u16::MAX as usize {
         return Err(Invalid);
@@ -2368,21 +2581,35 @@ fn decode(b: &[u8]) -> Result<Contenu> {
                     return Err(Invalid);
                 }
                 let gabarit = Gabarit::lire(&mut r)?;
-                Some(VoilureFixe { vitesse_min, roulage, virage, vitesse_roulage, gabarit })
+                let embarque = match r.u8()? {
+                    0 => false,
+                    1 => true,
+                    _ => return Err(Invalid),
+                };
+                Some(VoilureFixe { vitesse_min, roulage, virage, vitesse_roulage, gabarit, embarque })
             }
             _ => return Err(Invalid),
         };
-        let emport = match r.u8()? {
-            0 => None,
-            1 => {
-                let (b, n) = (IdBombe(r.u16()?), r.u16()?);
-                if b.0 as usize >= c.bombes.len() || n == 0 {
-                    return Err(Invalid);
-                }
-                Some((b, n))
+        let k = usize::from(r.u8()?);
+        if k > MAX_CHARGEMENTS {
+            return Err(Invalid);
+        }
+        let mut chargements: Vec<Chargement> = Vec::with_capacity(k);
+        for _ in 0..k {
+            let id = r.string()?;
+            let (bombe, nombre) = (IdBombe(r.u16()?), r.u16()?);
+            // Un missile balistique ne part pas d'un avion.
+            let valide = identifiant_valide(&id)
+                && !chargements.iter().any(|x| x.id == id)
+                && nombre > 0
+                && c.bombes
+                    .get(bombe.0 as usize)
+                    .is_some_and(|b| b.nucleaire.as_ref().is_none_or(|n| n.balistique.is_none()));
+            if !valide {
+                return Err(Invalid);
             }
-            _ => return Err(Invalid),
-        };
+            chargements.push(Chargement { id, bombe, nombre });
+        }
         let fret = lire_fret(&mut r)?;
         let largage = match r.u8()? {
             0 => None,
@@ -2432,7 +2659,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             debit_plein,
             portee_bruit,
             voilure_fixe,
-            emport,
+            chargements,
             fret,
             largage,
             reconnaissance,
@@ -2483,7 +2710,12 @@ fn decode(b: &[u8]) -> Result<Contenu> {
                 if hauteur <= 0.0 {
                     return Err(Invalid);
                 }
-                Some(PontEnvol { hauteur, spots })
+                let avions = match r.u8()? {
+                    0 => false,
+                    1 => true,
+                    _ => return Err(Invalid),
+                };
+                Some(PontEnvol { hauteur, spots, avions })
             }
             _ => return Err(Invalid),
         };
@@ -2844,10 +3076,29 @@ fn decode(b: &[u8]) -> Result<Contenu> {
                 cargaison.push((x, q));
             }
             // Du fret seulement à bord d'un aéronef qui en a.
-            if !cargaison.is_empty() && c.aeronefs[genre.0 as usize].fret.is_none() {
+            let t = &c.aeronefs[genre.0 as usize];
+            if !cargaison.is_empty() && t.fret.is_none() {
                 return Err(Invalid);
             }
-            aeronefs.push(AeronefInitial { genre, position, cap, carburant, cargaison });
+            let chargement = r.u8()?;
+            if usize::from(chargement) >= t.chargements.len().max(1) {
+                return Err(Invalid);
+            }
+            // Sur un pont : un navire placé avant, qui en a un, qui accueille ce genre d'aéronef.
+            let pont = lire_navire(&mut r)?;
+            if let Some(n) = pont {
+                let pont_ok = navires
+                    .get(usize::from(n))
+                    .and_then(|x| c.navires[x.genre.0 as usize].pont.as_ref())
+                    .is_some_and(|p| match &t.voilure_fixe {
+                        None => true,
+                        Some(f) => f.embarque && p.avions,
+                    });
+                if !pont_ok {
+                    return Err(Invalid);
+                }
+            }
+            aeronefs.push(AeronefInitial { genre, position, cap, carburant, cargaison, chargement, pont });
         }
         let mut depots = Vec::new();
         for _ in 0..r.count()? {
@@ -2900,6 +3151,24 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             }
             stocks_lieux.push(StocksLieux { categorie, rayon, stocks });
         }
+        let k = usize::from(r.u8()?);
+        if k > MAX_SNLE {
+            return Err(Invalid);
+        }
+        let mut snle: Vec<SnleInitial> = Vec::with_capacity(k);
+        for _ in 0..k {
+            let nom = r.string()?;
+            let (missile, nombre) = (IdBombe(r.u16()?), r.u16()?);
+            let balistique = c
+                .bombes
+                .get(missile.0 as usize)
+                .and_then(|b| b.nucleaire.as_ref())
+                .is_some_and(|n| n.balistique.is_some());
+            if nom.is_empty() || nom.len() > MAX_NOM_NAVIRE || !balistique {
+                return Err(Invalid);
+            }
+            snle.push(SnleInitial { nom, missile, nombre });
+        }
         c.scenarios.push(Scenario {
             id,
             graine,
@@ -2915,6 +3184,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             depots,
             constructions,
             stocks_lieux,
+            snle,
         });
     }
     // Surcharges de marée : une tile surchargée une seule fois, jamais source d'elle-même.
