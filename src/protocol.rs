@@ -222,6 +222,9 @@ pub struct AeronefVue {
     pub patrouille: Option<Patrouille>,
     /// Bombes à bord.
     pub emport: u8,
+    /// Chargement choisi (indice dans ceux de son type) : celui qu'il porte, ou qu'il attend
+    /// d'un dépôt (ordre [`Consigne::Armer`]).
+    pub chargement: u8,
     /// Axe de frappe qu'il suit, s'il en a un : (début, fin).
     pub frappe: Option<(Pos, Pos)>,
     /// Avion : numéro de l'emplacement où il stationne ou vers lequel il roule ; posé
@@ -382,6 +385,267 @@ pub struct BatimentVue {
     pub occupants: Vec<u32>,
     /// Zombies entrés.
     pub zombies: u32,
+}
+
+/// P-27 : une explosion nucléaire (G-05), gardée toute la partie : le client en tire tout le
+/// rendu (`crate::nucleaire`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ExplosionNucleaire {
+    /// Point zéro au sol.
+    pub pos: Pos,
+    /// Rendement (kt).
+    pub kt: f32,
+    /// Hauteur de l'explosion au-dessus du sol (m).
+    pub hauteur: f32,
+    /// Tick de l'explosion.
+    pub tick: u64,
+    /// Allumage par l'éclair, que le client refait à l'identique ([`crate::allumage`]) : graine
+    /// des tirages.
+    pub graine: u64,
+    /// Facteur d'humidité sur les seuils ([`crate::allumage::humide`]).
+    pub humide: f32,
+    /// Visibilité (m).
+    pub visibilite: f32,
+    /// Altitude de l'explosion (m) : relief grossier au point zéro et hauteur.
+    pub z: f32,
+}
+
+/// Explosions nucléaires au plus dans un [`ServerMessage::Nucleaire`] : toutes celles d'une partie.
+pub const NUCLEAIRES_MAX: usize = 2048;
+
+/// Demande d'une action irréversible (H-04) : un vote des joueurs connectés la décide ; acquise,
+/// le serveur donne l'ordre.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Demande {
+    /// Frappe nucléaire de l'avion `avion`, qui emporte une arme nucléaire (ASMP-A), sur `cible` :
+    /// acquise, il décolle s'il est posé, tire à portée et rentre se poser d'où il est parti.
+    FrappeNucleaire {
+        /// Numéro de l'avion.
+        avion: u32,
+        /// Point visé (point zéro).
+        cible: Pos,
+    },
+    /// Tir d'un missile balistique (M51) du SNLE `snle` : une cible par tête, dans l'ordre des
+    /// têtes. Acquis, l'ordre est transmis par le CTM, puis le missile vole.
+    TirBalistique {
+        /// Indice du SNLE dans ceux du scénario.
+        snle: u8,
+        /// Cibles, une par tête, de 1 à [`crate::catalogue::MAX_TETES`].
+        cibles: Vec<Pos>,
+    },
+}
+
+/// Écrit une [`Demande`].
+fn ecrire_demande(w: &mut Writer, d: &Demande) {
+    match d {
+        Demande::FrappeNucleaire { avion, cible } => {
+            w.u8(0);
+            w.varint(u64::from(*avion));
+            w.pos(*cible);
+        }
+        Demande::TirBalistique { snle, cibles } => {
+            w.u8(1);
+            w.u8(*snle);
+            w.u8(cibles.len() as u8);
+            for c in cibles {
+                w.pos(*c);
+            }
+        }
+    }
+}
+
+/// Lit ce qu'écrit [`ecrire_demande`] (strict).
+fn lire_demande(r: &mut Reader) -> Result<Demande> {
+    Ok(match r.u8()? {
+        0 => Demande::FrappeNucleaire { avion: u32::try_from(r.varint()?).map_err(|_| Invalid)?, cible: r.pos()? },
+        1 => {
+            let snle = r.u8()?;
+            let k = usize::from(r.u8()?);
+            if k == 0 || k > crate::catalogue::MAX_TETES {
+                return Err(Invalid);
+            }
+            let cibles = (0..k).map(|_| r.pos()).collect::<Result<Vec<_>>>()?;
+            Demande::TirBalistique { snle, cibles }
+        }
+        _ => return Err(Invalid),
+    })
+}
+
+/// Votes au plus dans un [`ServerMessage::Votes`] : en cours et récents.
+pub const MAX_VOTES: usize = 32;
+
+/// Où en est un vote (H-04).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EtatVote {
+    /// Ouvert : on peut voter.
+    EnCours = 0,
+    /// Acquis : la majorité des voix exprimées pour (au moins une) ; l'ordre est donné.
+    Acquis = 1,
+    /// Refusé : pas de majorité pour (égalité comprise).
+    Refuse = 2,
+    /// Acquis mais sans suite : ce qu'il fallait a disparu entre-temps (avion abattu ou
+    /// désarmé, CTM perdu, missiles épuisés).
+    Annule = 3,
+}
+
+impl EtatVote {
+    /// Tous, dans l'ordre de leur octet.
+    pub const TOUS: [EtatVote; 4] = [EtatVote::EnCours, EtatVote::Acquis, EtatVote::Refuse, EtatVote::Annule];
+}
+
+/// Un vote vu par un client.
+#[derive(Debug, Clone, PartialEq)]
+pub struct VoteVue {
+    /// Numéro.
+    pub numero: u32,
+    /// Ce qu'il décide.
+    pub demande: Demande,
+    /// Tick de sa fin (en cours) ou de sa clôture.
+    pub fin: u64,
+    /// Voix pour.
+    pub pour: u16,
+    /// Voix contre.
+    pub contre: u16,
+    /// Votants possibles : les adresses des joueurs connectés.
+    pub votants: u16,
+    /// Où il en est.
+    pub etat: EtatVote,
+    /// Voix de ce client (de son adresse), s'il a voté.
+    pub voix: Option<bool>,
+}
+
+/// Pourquoi une [`Demande`] est refusée sans vote.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RefusDemande {
+    /// Avion inconnu, ou sans arme nucléaire chargée.
+    SansArme = 0,
+    /// Cible hors du monde du jeu.
+    HorsMonde = 1,
+    /// Un vote est déjà ouvert pour cet avion ou ce SNLE.
+    DejaEnVote = 2,
+    /// Trop de votes ouverts à la fois.
+    TropDeVotes = 3,
+    /// SNLE inconnu, ou sans missile.
+    SansMissile = 4,
+    /// Pas autant de cibles que de têtes.
+    Cibles = 5,
+    /// Pas de CTM dans les données du serveur.
+    SansCtm = 6,
+    /// CTM sans garnison du génie suffisante dans son emprise.
+    CtmSansGarnison = 7,
+    /// CTM sans carburant pour ses groupes électrogènes.
+    CtmSansCarburant = 8,
+}
+
+impl RefusDemande {
+    /// Tous, dans l'ordre de leur octet.
+    pub const TOUS: [RefusDemande; 9] = [
+        RefusDemande::SansArme,
+        RefusDemande::HorsMonde,
+        RefusDemande::DejaEnVote,
+        RefusDemande::TropDeVotes,
+        RefusDemande::SansMissile,
+        RefusDemande::Cibles,
+        RefusDemande::SansCtm,
+        RefusDemande::CtmSansGarnison,
+        RefusDemande::CtmSansCarburant,
+    ];
+}
+
+/// Tirs balistiques en cours au plus dans un [`EtatDissuasion`].
+pub const MAX_TIRS: usize = 64;
+
+/// Un tir balistique en cours : l'ordre transmis par le CTM jusqu'à `depart`, puis le vol.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TirBalistiqueVue {
+    /// SNLE qui tire (indice dans ceux du scénario).
+    pub snle: u8,
+    /// Cibles, une par tête.
+    pub cibles: Vec<Pos>,
+    /// Tick du lancement (fin de la transmission).
+    pub depart: u64,
+    /// Tick de l'explosion de la première tête ; les suivantes à l'écart du catalogue.
+    pub arrivee: u64,
+}
+
+/// État de la dissuasion (G-05) : le CTM, les missiles des SNLE, les tirs en cours.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct EtatDissuasion {
+    /// Position du CTM, s'il est dans les données.
+    pub ctm: Option<Pos>,
+    /// Unités de la garnison dans son emprise.
+    pub garnison: u16,
+    /// Carburant de ses groupes électrogènes, aux dépôts de son emprise.
+    pub carburant: f32,
+    /// Missiles à bord de chaque SNLE du scénario, dans leur ordre ([`crate::catalogue::MAX_SNLE`] au plus).
+    pub missiles: Vec<u16>,
+    /// Tirs en cours, [`MAX_TIRS`] au plus.
+    pub tirs: Vec<TirBalistiqueVue>,
+}
+
+/// État d'un bâtiment après le souffle (B-02, G-05) : intact.
+pub const BATIMENT_INTACT: u8 = 0;
+/// Vitres soufflées.
+pub const BATIMENT_VITRES: u8 = 1;
+/// Toit arraché, façade éventrée.
+pub const BATIMENT_EVENTRE: u8 = 2;
+/// Effondré : des gravats.
+pub const BATIMENT_EFFONDRE: u8 = 3;
+/// Bâtiments au plus d'une tile dans un [`DegatsTile`].
+pub const MAX_BATIMENTS_TILE: usize = 65_536;
+/// Portée des dégâts envoyés autour de la vue du client (m) : les bâtiments se voient de loin.
+pub const RAYON_DEGATS: f32 = 12_000.0;
+/// Tiles au plus dans un [`ServerMessage::Degats`].
+pub const MAX_TILES_DEGATS: usize = 128;
+/// Octets visés par message [`ServerMessage::Degats`].
+pub const BUDGET_DEGATS: usize = 32_000;
+
+/// Feu d'un bâtiment : intact.
+pub const BATIMENT_SANS_FEU: u8 = 0;
+/// En feu.
+pub const BATIMENT_EN_FEU: u8 = 1;
+/// Brûlé.
+pub const BATIMENT_BRULE: u8 = 2;
+
+/// Dégâts et feu des bâtiments d'une tile (P-27) : l'état de chacun (0 à 3) et son feu (0 à 2),
+/// dans l'ordre de la section des bâtiments de la tile, que le serveur et le client lisent de
+/// la même façon.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DegatsTile {
+    /// Tile.
+    pub tile: TileId,
+    /// État de chaque bâtiment ([`BATIMENT_INTACT`] à [`BATIMENT_EFFONDRE`]).
+    pub etats: Vec<u8>,
+    /// Feu de chaque bâtiment ([`BATIMENT_SANS_FEU`] à [`BATIMENT_BRULE`]), même longueur.
+    pub feux: Vec<u8>,
+}
+
+impl DegatsTile {
+    /// Taille encodée (octets) : tile, nombre, 2 bits par bâtiment et par champ.
+    pub fn taille(&self) -> usize {
+        8 + varint_len(self.etats.len() as u64) + 2 * self.etats.len().div_ceil(4)
+    }
+}
+
+/// Écrit des valeurs de 2 bits, quatre par octet.
+fn ecrire_2bits(w: &mut Writer, v: &[u8]) {
+    for q in v.chunks(4) {
+        w.u8(q.iter().enumerate().fold(0u8, |o, (k, e)| o | ((e & 3) << (2 * k))));
+    }
+}
+
+/// Lit `k` valeurs de 2 bits ; strict : les bits au-delà de la dernière sont nuls.
+fn lire_2bits(r: &mut Reader, k: usize) -> Result<Vec<u8>> {
+    let mut v = Vec::with_capacity(k);
+    for o in 0..k.div_ceil(4) {
+        let b = r.u8()?;
+        let dans = (k - 4 * o).min(4);
+        if dans < 4 && b >> (2 * dans) != 0 {
+            return Err(Invalid);
+        }
+        v.extend((0..dans).map(|j| (b >> (2 * j)) & 3));
+    }
+    Ok(v)
 }
 
 /// Une explosion vue par le client (bombe) : où, sa taille, et si elle allume un feu.
@@ -1383,6 +1647,15 @@ pub enum Consigne {
         /// Fin de l'axe.
         a: Pos,
     },
+    /// Changer d'armement (D-02) : un aéronef posé prend le chargement `chargement` de son
+    /// type ; il rend au dépôt à portée (ou à la soute du navire qui le porte) les bombes d'un
+    /// autre et en demande de celui-ci, une à la fois, comme pour se réarmer. En vol, il le
+    /// prendra à son prochain poser. Une arme nucléaire ne se décharge pas : on la tire. Les
+    /// autres l'ignorent.
+    Armer {
+        /// Indice dans les chargements de son type.
+        chargement: u8,
+    },
 }
 
 impl Consigne {
@@ -1410,6 +1683,7 @@ impl Consigne {
             Consigne::Rattacher { .. } => CONSIGNE_RATTACHER,
             Consigne::Transborder { .. } => CONSIGNE_TRANSBORDER,
             Consigne::NavetteLargage { .. } => CONSIGNE_NAVETTE_LARGAGE,
+            Consigne::Armer { .. } => CONSIGNE_ARMER,
         }
     }
 
@@ -1733,6 +2007,16 @@ pub enum ClientMessage {
         /// Numéros, strictement croissants, de 0 à [`MAX_SUIVIES`] (vide : aucune).
         unites: Vec<u32>,
     },
+    /// Demande d'une action irréversible (H-04) : elle ouvre un vote des joueurs connectés ;
+    /// le serveur répond à son auteur par un [`ServerMessage::AccuseDemande`].
+    Demander(Demande),
+    /// Voix de ce joueur (son adresse) au vote `vote` : une voix par adresse, la dernière compte.
+    Voter {
+        /// Numéro du vote.
+        vote: u32,
+        /// Pour (`true`) ou contre.
+        pour: bool,
+    },
 }
 
 /// Message du serveur.
@@ -1827,6 +2111,35 @@ pub enum ServerMessage {
         /// (tile, niveau), tiles strictement croissantes.
         tiles: Vec<(TileId, u8)>,
     },
+    /// P-27 : toutes les explosions nucléaires de la partie, envoyées à l'arrivée du client et à
+    /// chaque nouvelle explosion.
+    Nucleaire {
+        /// Explosions, dans l'ordre.
+        explosions: Vec<ExplosionNucleaire>,
+    },
+    /// P-27 : dégâts des bâtiments des tiles proches de la vue qui ont changé.
+    Degats {
+        /// Tick.
+        tick: u64,
+        /// Tiles, de 1 à [`MAX_TILES_DEGATS`].
+        tiles: Vec<DegatsTile>,
+    },
+    /// Votes en cours et récents (H-04), à chaque client quand ils changent : la liste remplace
+    /// la précédente.
+    Votes {
+        /// Tick de cet état.
+        tick: u64,
+        /// Votes, numéros strictement croissants, [`MAX_VOTES`] au plus.
+        votes: Vec<VoteVue>,
+    },
+    /// Accusé d'une [`ClientMessage::Demander`], à son seul auteur : le vote ouvert, ou le refus.
+    AccuseDemande {
+        /// Numéro du vote ouvert, ou raison du refus.
+        reponse: std::result::Result<u32, RefusDemande>,
+    },
+    /// Dissuasion (G-05) : le CTM, les missiles des SNLE, les tirs en cours ; envoyé quand il
+    /// change.
+    Dissuasion(EtatDissuasion),
     /// Météo au centre de la vue, envoyée quand elle change (et après chaque
     /// nouvelle vue lointaine) ; à défaut, le client garde [`MeteoLocale::CALME`].
     Meteo {
@@ -1954,6 +2267,8 @@ const C_VUE: u8 = 2;
 const C_ORDRE: u8 = 3;
 const C_SUIVRE: u8 = 4;
 const C_ORDRE_FORMATION: u8 = 5;
+const C_DEMANDER: u8 = 6;
+const C_VOTER: u8 = 7;
 /// Genre de [`Consigne::Tenir`].
 pub const CONSIGNE_TENIR: u8 = 0;
 /// Genre de [`Consigne::Rejoindre`].
@@ -1996,6 +2311,8 @@ pub const CONSIGNE_RATTACHER: u8 = 18;
 pub const CONSIGNE_TRANSBORDER: u8 = 19;
 /// Genre de [`Consigne::NavetteLargage`].
 pub const CONSIGNE_NAVETTE_LARGAGE: u8 = 20;
+/// Genre de [`Consigne::Armer`] (le plus grand).
+pub const CONSIGNE_ARMER: u8 = 21;
 const VERS_DEPOT: u8 = 0;
 const VERS_POINT: u8 = 1;
 const VERS_UNITE: u8 = 2;
@@ -2020,6 +2337,11 @@ const S_ACCUSE_POSE: u8 = 18;
 const S_ORGANIGRAMME: u8 = 19;
 const S_ACTIONS: u8 = 20;
 const S_PASSAGERS: u8 = 21;
+const S_NUCLEAIRE: u8 = 22;
+const S_DEGATS: u8 = 23;
+const S_VOTES: u8 = 24;
+const S_ACCUSE_DEMANDE: u8 = 25;
+const S_DISSUASION: u8 = 26;
 /// Bit des drapeaux d'un aéronef : il suit un axe de frappe.
 const A_FRAPPE: u8 = 0x20;
 /// Bit des drapeaux d'un aéronef : il a un emplacement.
@@ -2068,6 +2390,15 @@ impl ClientMessage {
             ClientMessage::Suivre { unites } => {
                 w.u8(C_SUIVRE);
                 ecrire_suite(&mut w, unites.iter().copied());
+            }
+            ClientMessage::Demander(d) => {
+                w.u8(C_DEMANDER);
+                ecrire_demande(&mut w, d);
+            }
+            ClientMessage::Voter { vote, pour } => {
+                w.u8(C_VOTER);
+                w.varint(u64::from(*vote));
+                w.u8(u8::from(*pour));
             }
         }
         w.buf
@@ -2118,6 +2449,16 @@ impl ClientMessage {
                     return Err(Invalid);
                 }
                 ClientMessage::Suivre { unites: lire_suite(&mut r, k)? }
+            }
+            C_DEMANDER => ClientMessage::Demander(lire_demande(&mut r)?),
+            C_VOTER => {
+                let vote = u32::try_from(r.varint()?).map_err(|_| Invalid)?;
+                let pour = match r.u8()? {
+                    0 => false,
+                    1 => true,
+                    _ => return Err(Invalid),
+                };
+                ClientMessage::Voter { vote, pour }
             }
             _ => return Err(Invalid),
         };
@@ -2269,6 +2610,7 @@ impl ServerMessage {
                     w.u8(a.carburant);
                     w.u8(a.passagers);
                     w.u8(a.emport);
+                    w.u8(a.chargement);
                     w.u8(a.munitions);
                     let fret = a.fret.map_or(0, |f| 0x10 | f.etape as u8 | if f.navette { 0x20 } else { 0 });
                     w.u8(fret | if a.pont.is_some() { 0x80 } else { 0 });
@@ -2584,6 +2926,84 @@ impl ServerMessage {
                     }
                 }
             }
+            ServerMessage::Nucleaire { explosions } => {
+                w.u8(S_NUCLEAIRE);
+                w.u16(explosions.len().min(NUCLEAIRES_MAX) as u16);
+                for x in explosions.iter().take(NUCLEAIRES_MAX) {
+                    w.pos(x.pos);
+                    w.f32(x.kt);
+                    w.f32(x.hauteur);
+                    w.u64(x.tick);
+                    w.u64(x.graine);
+                    w.f32(x.humide);
+                    w.f32(x.visibilite);
+                    w.f32(x.z);
+                }
+            }
+            ServerMessage::Votes { tick, votes } => {
+                w.u8(S_VOTES);
+                w.u64(*tick);
+                w.u8(votes.len().min(MAX_VOTES) as u8);
+                for v in votes.iter().take(MAX_VOTES) {
+                    w.varint(u64::from(v.numero));
+                    ecrire_demande(&mut w, &v.demande);
+                    w.u64(v.fin);
+                    w.u16(v.pour);
+                    w.u16(v.contre);
+                    w.u16(v.votants);
+                    w.u8(v.etat as u8 | v.voix.map_or(0, |p| if p { 0x10 } else { 0x20 }));
+                }
+            }
+            ServerMessage::AccuseDemande { reponse } => {
+                w.u8(S_ACCUSE_DEMANDE);
+                match reponse {
+                    Ok(n) => {
+                        w.u8(0xFF);
+                        w.varint(u64::from(*n));
+                    }
+                    Err(x) => w.u8(*x as u8),
+                }
+            }
+            ServerMessage::Dissuasion(d) => {
+                w.u8(S_DISSUASION);
+                match d.ctm {
+                    None => w.u8(0),
+                    Some(p) => {
+                        w.u8(1);
+                        w.pos(p);
+                    }
+                }
+                w.u16(d.garnison);
+                w.f32(d.carburant);
+                w.u8(d.missiles.len() as u8);
+                for m in &d.missiles {
+                    w.u16(*m);
+                }
+                w.u8(d.tirs.len().min(MAX_TIRS) as u8);
+                for t in d.tirs.iter().take(MAX_TIRS) {
+                    w.u8(t.snle);
+                    w.u64(t.depart);
+                    w.u64(t.arrivee);
+                    w.u8(t.cibles.len() as u8);
+                    for c in &t.cibles {
+                        w.pos(*c);
+                    }
+                }
+            }
+            ServerMessage::Degats { tick, tiles } => {
+                w.u8(S_DEGATS);
+                w.u64(*tick);
+                w.varint(tiles.len() as u64);
+                for t in tiles {
+                    w.tile(t.tile);
+                    w.varint(t.etats.len() as u64);
+                    ecrire_2bits(&mut w, &t.etats);
+                    // Même longueur : le feu complété d'intacts, ou coupé.
+                    let mut f = t.feux.clone();
+                    f.resize(t.etats.len(), 0);
+                    ecrire_2bits(&mut w, &f);
+                }
+            }
             ServerMessage::Meteo { tick, meteo } => {
                 w.u8(S_METEO);
                 w.u64(*tick);
@@ -2660,6 +3080,119 @@ impl ServerMessage {
                 }
             }
             S_METEO => ServerMessage::Meteo { tick: r.u64()?, meteo: lire_meteo(&mut r)? },
+            S_NUCLEAIRE => {
+                let n = usize::from(r.u16()?);
+                if n > NUCLEAIRES_MAX {
+                    return Err(Invalid);
+                }
+                let mut explosions = Vec::with_capacity(n);
+                for _ in 0..n {
+                    let (pos, kt, hauteur, tick) = (r.pos()?, r.f32()?, r.f32()?, r.u64()?);
+                    let (graine, humide, visibilite, z) = (r.u64()?, r.f32()?, r.f32()?, r.f32()?);
+                    if !(kt.is_finite() && hauteur.is_finite() && kt > 0.0 && hauteur >= 0.0)
+                        || !((1.0..=4.0).contains(&humide)
+                            && visibilite.is_finite()
+                            && visibilite > 0.0
+                            && (-1000.0..=20_000.0).contains(&z))
+                    {
+                        return Err(Invalid);
+                    }
+                    explosions.push(ExplosionNucleaire { pos, kt, hauteur, tick, graine, humide, visibilite, z });
+                }
+                ServerMessage::Nucleaire { explosions }
+            }
+            S_VOTES => {
+                let tick = r.u64()?;
+                let k = usize::from(r.u8()?);
+                if k > MAX_VOTES {
+                    return Err(Invalid);
+                }
+                let mut votes: Vec<VoteVue> = Vec::with_capacity(k);
+                for _ in 0..k {
+                    let numero = u32::try_from(r.varint()?).map_err(|_| Invalid)?;
+                    if votes.last().is_some_and(|p| p.numero >= numero) {
+                        return Err(Invalid);
+                    }
+                    let demande = lire_demande(&mut r)?;
+                    let (fin, pour, contre, votants) = (r.u64()?, r.u16()?, r.u16()?, r.u16()?);
+                    let o = r.u8()?;
+                    let etat = *EtatVote::TOUS.get(usize::from(o & 0x0F)).ok_or(Invalid)?;
+                    let voix = match o >> 4 {
+                        0 => None,
+                        1 => Some(true),
+                        2 => Some(false),
+                        _ => return Err(Invalid),
+                    };
+                    votes.push(VoteVue { numero, demande, fin, pour, contre, votants, etat, voix });
+                }
+                ServerMessage::Votes { tick, votes }
+            }
+            S_ACCUSE_DEMANDE => {
+                let reponse = match r.u8()? {
+                    0xFF => Ok(u32::try_from(r.varint()?).map_err(|_| Invalid)?),
+                    x => Err(*RefusDemande::TOUS.get(usize::from(x)).ok_or(Invalid)?),
+                };
+                ServerMessage::AccuseDemande { reponse }
+            }
+            S_DISSUASION => {
+                let ctm = match r.u8()? {
+                    0 => None,
+                    1 => Some(r.pos()?),
+                    _ => return Err(Invalid),
+                };
+                let (garnison, carburant) = (r.u16()?, r.f32()?);
+                if !(carburant.is_finite() && carburant >= 0.0) {
+                    return Err(Invalid);
+                }
+                let k = usize::from(r.u8()?);
+                if k > crate::catalogue::MAX_SNLE {
+                    return Err(Invalid);
+                }
+                let missiles = (0..k).map(|_| r.u16()).collect::<Result<Vec<_>>>()?;
+                let k = usize::from(r.u8()?);
+                if k > MAX_TIRS {
+                    return Err(Invalid);
+                }
+                let mut tirs = Vec::with_capacity(k);
+                for _ in 0..k {
+                    let (snle, depart, arrivee) = (r.u8()?, r.u64()?, r.u64()?);
+                    let n = usize::from(r.u8()?);
+                    if n == 0 || n > crate::catalogue::MAX_TETES || arrivee < depart {
+                        return Err(Invalid);
+                    }
+                    let cibles = (0..n).map(|_| r.pos()).collect::<Result<Vec<_>>>()?;
+                    tirs.push(TirBalistiqueVue { snle, cibles, depart, arrivee });
+                }
+                ServerMessage::Dissuasion(EtatDissuasion { ctm, garnison, carburant, missiles, tirs })
+            }
+            S_DEGATS => {
+                let tick = r.u64()?;
+                let n = r.count()?;
+                if n == 0 || n > MAX_TILES_DEGATS {
+                    return Err(Invalid);
+                }
+                let mut tiles: Vec<DegatsTile> = Vec::with_capacity(n);
+                for _ in 0..n {
+                    let tile = r.tile()?;
+                    // Strict : tiles croissantes.
+                    if tiles.last().is_some_and(|t| t.tile >= tile) {
+                        return Err(Invalid);
+                    }
+                    // Quatre bâtiments par octet : pas `count`, qui en veut un par octet restant.
+                    let k = usize::try_from(r.varint()?).map_err(|_| Invalid)?;
+                    if k > MAX_BATIMENTS_TILE || 2 * k.div_ceil(4) > r.remaining() {
+                        return Err(Invalid);
+                    }
+                    let etats = lire_2bits(&mut r, k)?;
+                    let feux = lire_2bits(&mut r, k)?;
+                    // Strict : un feu vaut au plus « brûlé ».
+                    if feux.iter().any(|&f| f > BATIMENT_BRULE) {
+                        return Err(Invalid);
+                    }
+                    tiles.push(DegatsTile { tile, etats, feux });
+                }
+                ServerMessage::Degats { tick, tiles }
+            }
             S_REJECTED => ServerMessage::Rejected { reason: RejectReason::from_u8(r.u8()?)? },
             S_STATE => {
                 let (tick, joueurs, cadence) = (r.u64()?, r.u16()?, r.u8()?);
@@ -2788,6 +3321,10 @@ impl ServerMessage {
                     let carburant = r.u8()?;
                     let passagers = r.u8()?;
                     let emport = r.u8()?;
+                    let chargement = r.u8()?;
+                    if usize::from(chargement) >= crate::catalogue::MAX_CHARGEMENTS {
+                        return Err(Invalid);
+                    }
                     let munitions = r.u8()?;
                     let f = r.u8()?;
                     let fret = match f & 0x7f {
@@ -2819,6 +3356,7 @@ impl ServerMessage {
                         but,
                         patrouille,
                         emport,
+                        chargement,
                         frappe,
                         emplacement,
                         pont,
@@ -3632,6 +4170,7 @@ pub fn ecrire_consigne(w: &mut Writer, consigne: &Consigne) {
             w.pos(*de);
             w.pos(*a);
         }
+        Consigne::Armer { chargement } => w.u8(*chargement),
     }
 }
 
@@ -3706,6 +4245,13 @@ pub fn lire_consigne(r: &mut Reader) -> Result<Consigne> {
             }
             Consigne::NavetteLargage { depot, ressources, de: r.pos()?, a: r.pos()? }
         }
+        CONSIGNE_ARMER => {
+            let chargement = r.u8()?;
+            if usize::from(chargement) >= crate::catalogue::MAX_CHARGEMENTS {
+                return Err(Invalid);
+            }
+            Consigne::Armer { chargement }
+        }
         _ => return Err(Invalid),
     })
 }
@@ -3777,7 +4323,7 @@ fn lire_formation(r: &mut Reader, numero: u32) -> Result<FormationVue> {
         n => Some(u32::try_from(n - 1).map_err(|_| Invalid)?),
     };
     if parent == Some(numero)
-        || consigne > CONSIGNE_NAVETTE_LARGAGE
+        || consigne > CONSIGNE_ARMER
         || (dissoute
             && (!membres.is_empty() || consigne != CONSIGNE_TENIR || but.is_some() || propre || navire.is_some()))
     {

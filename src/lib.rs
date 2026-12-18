@@ -18,12 +18,14 @@
 //! - [`lieux`] : lieux d'intérêt de la carte, par catégorie (chaîne → client) ;
 //! - [`communes`] : communes, mairies, centrales et usines d'eau qui les alimentent, voisines (chaîne → serveur et client) ;
 //! - [`monde`] : masque des terres du monde, pour le globe (chaîne → client) ;
+//! - [`nucleaire`] : lois physiques d'une explosion nucléaire aérienne (serveur et client, G-05) ;
 //! - [`meteo`] : prévisions météo réelles d'ARPEGE (`meteo.bin`), chaîne → serveur (A-11) ;
 //! - [`paquets`] : liste des paquets de tiles de chaque département (chaîne → client) ;
 //! - [`piste`] : pistes en dur des tiles et rattachement des emplacements d'avion (serveur et client).
 //! - [`batiment`] : porte et capacité des bâtiments contenants (serveur et client, B-02).
 
 pub mod affichage;
+pub mod allumage;
 pub mod astres;
 pub mod batiment;
 pub mod carte;
@@ -42,6 +44,7 @@ pub mod lieux;
 pub mod marees;
 pub mod meteo;
 pub mod monde;
+pub mod nucleaire;
 pub mod paquets;
 pub mod piste;
 pub mod protocol;
