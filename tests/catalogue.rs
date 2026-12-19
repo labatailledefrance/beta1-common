@@ -34,6 +34,7 @@ fn zombie(id: &str) -> TypeZombie {
         rayon_contact: 1.0,
         delai_zombification: 200,
         duree_brulure: 600,
+        souffle_letal: 50.0,
         morsure_interieur: 0.2,
     }
 }
@@ -329,8 +330,8 @@ fn contenu() -> Contenu {
                 vitesse: 250.0,
                 precision: 10.0,
                 ecart_sans_guidage: 30.0,
-                rayon_letal: 30.0,
-                rayon_souffle: 80.0,
+                rendement: 100.0,
+                rayon_eclats: 80.0,
                 rayon_feu: 0.0,
                 portee_bruit: 8000.0,
                 nucleaire: None,
@@ -342,8 +343,8 @@ fn contenu() -> Contenu {
                 vitesse: 1000.0,
                 precision: 50.0,
                 ecart_sans_guidage: 50.0,
-                rayon_letal: 0.0,
-                rayon_souffle: 0.0,
+                rendement: 0.0,
+                rayon_eclats: 0.0,
                 rayon_feu: 0.0,
                 portee_bruit: 60_000.0,
                 nucleaire: Some(ChargeNucleaire { kt: 300.0, hauteur: 1500.0, tetes: 1, balistique: None }),
@@ -355,8 +356,8 @@ fn contenu() -> Contenu {
                 vitesse: 1.0,
                 precision: 100.0,
                 ecart_sans_guidage: 100.0,
-                rayon_letal: 0.0,
-                rayon_souffle: 0.0,
+                rendement: 0.0,
+                rayon_eclats: 0.0,
                 rayon_feu: 0.0,
                 portee_bruit: 50_000.0,
                 nucleaire: Some(ChargeNucleaire {
@@ -665,7 +666,7 @@ fn hash_change_avec_le_contenu() {
 
 #[test]
 fn refus() {
-    let cas: [fn(&mut Contenu); 157] = [
+    let cas: [fn(&mut Contenu); 159] = [
         // Vitesse des munitions : obligatoire au tir direct, interdite au tir indirect.
         |c| c.armes[0].munitions[0].vitesse = 0.0,
         |c| c.armes[0].munitions[0].vitesse = f32::NAN,
@@ -705,7 +706,9 @@ fn refus() {
         |c| c.constructions[1].batisseurs_min = 0,
         |c| c.bombes[0].munition = IdRessource(6),
         |c| c.bombes[0].portee_largage = 0.0,
-        |c| c.bombes[0].rayon_souffle = 10.0,
+        |c| c.bombes[0].rendement = 0.0,
+        |c| c.bombes[0].rayon_eclats = -1.0,
+        |c| c.bombes[1].rendement = 10.0,
         |c| c.bombes[0].rayon_feu = -1.0,
         |c| c.bombes[0].vitesse = f32::NAN,
         |c| c.combustibles[1].vegetation = 1,
