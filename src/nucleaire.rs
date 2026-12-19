@@ -1,8 +1,14 @@
-//! Lois physiques d'une explosion nucléaire aérienne (G-05) : impulsion thermique (double
-//! éclair), fluence, boule de feu, souffle (surpression, arrivée du choc, phases positive et
-//! négative, vent), montée et taille du nuage. Écrites une fois, partagées par le serveur (feux,
-//! dégâts) et le client (rendu) : l'éclair, le front de choc et les premiers feux tombent au
-//! même instant des deux côtés.
+//! Lois physiques d'une explosion (G-05) : impulsion thermique (double éclair), fluence, boule de
+//! feu, souffle (surpression, arrivée du choc, phases positive et négative, vent), montée et
+//! taille du nuage. Écrites une fois, partagées par le serveur (feux, dégâts) et le client
+//! (rendu) : l'éclair, le front de choc et les premiers feux tombent au même instant des deux
+//! côtés.
+//!
+//! **Une explosion est une explosion** : celle d'une bombe, d'un obus ou d'une roquette suit les
+//! mêmes lois du souffle, mises à l'échelle par W^⅓ (Hopkinson-Cranz) : une explosion chimique
+//! ([`Explosion::chimique`]) met tout son rendement dans le souffle, une explosion nucléaire la
+//! moitié environ (G&D § 3.01, 1.22) : le souffle d'une tonne de TNT est celui de deux tonnes
+//! nucléaires. Elle n'a pas d'impulsion thermique.
 //!
 //! Sources (domaine public) :
 //! - Glasstone et Dolan, *The Effects of Nuclear Weapons*, 3ᵉ éd., 1977 (G&D) ;
@@ -46,11 +52,17 @@ const PIED: f32 = 0.3048;
 /// Une explosion : rendement et hauteur au-dessus du sol (point zéro).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Explosion {
-    /// Rendement (kt).
+    /// Rendement nucléaire (kt) ; pour une explosion chimique, celui de même souffle.
     pub kt: f32,
     /// Hauteur de l'explosion au-dessus du sol (m).
     pub hauteur: f32,
+    /// Nucléaire : une impulsion thermique (éclair, fluence) ; chimique : aucune.
+    pub thermique: bool,
 }
+
+/// Souffle d'une explosion chimique rapporté à celui d'une explosion nucléaire de même rendement :
+/// tout le rendement contre la moitié environ (G&D § 3.01).
+pub const SOUFFLE_CHIMIQUE: f32 = 2.0;
 
 /// Nuage à un instant : tore (la boule de feu montée), colonne de poussière, chapeau.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -74,6 +86,22 @@ pub struct Nuage {
 }
 
 // ---------------------------------------------------------------------------- Brode 1987
+
+impl crate::catalogue::TypeBombe {
+    /// Son explosion, sans éclats (G-05) : aérienne pour une charge nucléaire, au sol sinon.
+    pub fn explosion(&self) -> Explosion {
+        match &self.nucleaire {
+            Some(n) => Explosion::new(n.kt, n.hauteur),
+            None => Explosion::chimique(self.rendement, 0.0),
+        }
+    }
+
+    /// Distance de sécurité (m) autour de l'impact : jusqu'où ses éclats portent, ou son souffle
+    /// atteint encore `blessure` (psi), la surpression qui blesse un humain (G-05).
+    pub fn securite(&self, blessure: f32) -> f32 {
+        self.explosion().portee_surpression(blessure * PSI).max(self.rayon_eclats)
+    }
+}
 
 /// Surpression de crête au sol (psi), Brode éq. 62 (version du texte). `x`, `y` : distance au
 /// sol et hauteur réduites (ft/kt^⅓).
@@ -185,7 +213,13 @@ const BOULE_20KT: [(f32, f32); 7] =
 impl Explosion {
     /// Explosion de `kt` kilotonnes à `hauteur` mètres du sol.
     pub fn new(kt: f32, hauteur: f32) -> Explosion {
-        Explosion { kt: kt.max(0.001), hauteur: hauteur.max(0.0) }
+        Explosion { kt: kt.max(0.001), hauteur: hauteur.max(0.0), thermique: true }
+    }
+
+    /// Explosion chimique de `kg` kilogrammes d'équivalent TNT à `hauteur` mètres du sol (bombe,
+    /// obus, roquette, missile) : le souffle seul.
+    pub fn chimique(kg: f32, hauteur: f32) -> Explosion {
+        Explosion { kt: (SOUFFLE_CHIMIQUE * kg * 1.0e-6).max(1.0e-9), hauteur: hauteur.max(0.0), thermique: false }
     }
 
     /// TNA de l'ASMP-A : 300 kt à 1,5 km (G-05).
@@ -228,6 +262,9 @@ impl Explosion {
 
     /// Énergie thermique totale (J).
     pub fn energie_thermique(&self) -> f64 {
+        if !self.thermique {
+            return 0.0;
+        }
         f64::from(PART_THERMIQUE) * f64::from(self.kt) * KT
     }
 
@@ -345,6 +382,33 @@ impl Explosion {
         }
         let (x, y) = self.reduites(distance_sol);
         brode_crete(x, y).max(0.0) * PSI
+    }
+
+    /// Distance au sol (m) jusqu'où la surpression de crête atteint encore `pa` (Pa) : la plus
+    /// grande, l'onde pouvant croître un peu loin du point zéro d'une explosion aérienne
+    /// (réflexion de Mach) ; 0 si elle ne l'atteint nulle part.
+    pub fn portee_surpression(&self, pa: f32) -> f32 {
+        // Pas géométriques de 2 % de 1 cm à 30 fois la distance réduite de 30 km à 300 kt.
+        let fin = 30.0 * 30_000.0 * libm::cbrtf(self.kt / 300.0);
+        let mut d = 0.01f32;
+        let mut dernier = None;
+        while d < fin {
+            if self.surpression(d) >= pa {
+                dernier = Some(d);
+            }
+            d *= 1.02;
+        }
+        let Some(mut a) = dernier else { return 0.0 };
+        let mut b = a * 1.02;
+        for _ in 0..30 {
+            let m = 0.5 * (a + b);
+            if self.surpression(m) >= pa {
+                a = m;
+            } else {
+                b = m;
+            }
+        }
+        a
     }
 
     /// Temps d'arrivée du choc au sol (s) à `distance_sol` (m). 300 kt à 1,5 km : 4,3 s à 2 km,
@@ -570,6 +634,32 @@ mod tests {
         let part = e.part_emise(10.0 * e.t_max());
         assert!((0.89..0.93).contains(&part), "part {part}");
         assert!((e.part_emise(1e6) - 1.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn explosion_chimique() {
+        // Souffle d'un kilo de TNT au sol, contre Kingery et Bulmash (UFC 3-340-02, fig. 2-15,
+        // explosion hémisphérique) : 250 kPa à 2 m, 110 kPa à 3 m, 40 kPa à 5 m, à 20 % près.
+        let e = Explosion::chimique(1.0, 0.0);
+        for (d, kpa) in [(2.0, 250.0), (3.0, 110.0), (5.0, 40.0)] {
+            let p = e.surpression(d) / 1000.0;
+            assert!((p / kpa - 1.0).abs() < 0.2, "{d} m : {p} kPa");
+        }
+        // Mise à l'échelle par W^⅓ : 1 000 kg à 10 fois la distance.
+        let grosse = Explosion::chimique(1000.0, 0.0);
+        assert!((grosse.surpression(30.0) / e.surpression(3.0) - 1.0).abs() < 0.01);
+        // Ni éclair ni fluence.
+        assert_eq!(e.energie_thermique(), 0.0);
+        assert_eq!(grosse.fluence(10.0, 20_000.0), 0.0);
+        // La portée d'une surpression : la plus grande distance qui l'atteint.
+        let r = grosse.portee_surpression(15.0 * PSI);
+        assert!(grosse.surpression(r * 0.99) >= 15.0 * PSI && grosse.surpression(r * 1.01) < 15.0 * PSI);
+        // Une explosion nucléaire aérienne : la portée passe la bosse de la réflexion de Mach ;
+        // au sol, sa crête n'atteint pas 50 psi.
+        let tna = Explosion::tna();
+        let r = tna.portee_surpression(15.0 * PSI);
+        assert!((1500.0..2500.0).contains(&r) && tna.surpression(r * 1.01) < 15.0 * PSI, "{r}");
+        assert_eq!(tna.portee_surpression(50.0 * PSI), 0.0);
     }
 
     #[test]

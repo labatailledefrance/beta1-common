@@ -111,6 +111,8 @@ pub struct TypeZombie {
     pub delai_zombification: u32,
     /// Ticks : un zombie en feu avance encore ce temps, puis le feu détruit sa tête (ZOMBIES.md).
     pub duree_brulure: u32,
+    /// Surpression de crête (psi) qui le tue (G-05) : plus que celle d'une explosion nucléaire aérienne au sol.
+    pub souffle_letal: f32,
     /// Chance, par seconde, qu'un zombie entré dans un bâtiment occupé y expose un humain
     /// (combat intérieur auto-résolu, B-02).
     pub morsure_interieur: f32,
@@ -240,8 +242,8 @@ impl TypeArme {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct IdBombe(pub u16);
 
-/// Bombe guidée compilée (aéronefs, axe de frappe) : larguée sur un point, elle y vole
-/// et y explose. Mètres, secondes.
+/// Bombe guidée compilée (aéronefs, axe de frappe), obus, roquette ou missile : larguée ou
+/// tirée sur un point, elle y vole et y explose (G-05). Mètres, secondes.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TypeBombe {
     /// Identifiant.
@@ -257,15 +259,15 @@ pub struct TypeBombe {
     pub precision: f32,
     /// Écart de l'impact au point visé, au plus (m), sans JTAC : au moins la précision.
     pub ecart_sans_guidage: f32,
-    /// Rayon où le souffle tue à coup sûr (m).
-    pub rayon_letal: f32,
-    /// Rayon où le souffle peut encore tuer, de moins en moins (m), au moins le rayon létal.
-    pub rayon_souffle: f32,
+    /// Rendement de sa charge (kg d'équivalent TNT, [`TypeBombe::explosion`]) ; 0 : charge nucléaire.
+    pub rendement: f32,
+    /// Rayon de ses éclats (m), qui blessent les humains à découvert ; 0 : sans éclats.
+    pub rayon_eclats: f32,
     /// Rayon où elle allume la végétation (m) ; 0 : elle n'allume rien.
     pub rayon_feu: f32,
     /// Portée du bruit de l'explosion (m) : les zombies qui l'entendent y vont.
     pub portee_bruit: f32,
-    /// Charge nucléaire (G-05) : à la place des rayons, une explosion aérienne au-dessus de
+    /// Charge nucléaire (G-05) : à la place du rendement, une explosion aérienne au-dessus de
     /// chaque point visé, dont le serveur tire feux, dégâts et victimes.
     pub nucleaire: Option<ChargeNucleaire>,
 }
@@ -1261,14 +1263,16 @@ regles_sante! {
         stabilisation,
         /// Matériel médical par heure pour stabiliser un blessé grave.
         materiel_stabilisation_par_heure,
-        /// Explosion nucléaire (G-05) : fluence (cal/cm²) qui tue un humain exposé (brûlures).
+        /// Explosion (G-05) : fluence (cal/cm²) qui tue un humain exposé (brûlures).
         brulure_mortelle,
         /// Fluence (cal/cm²) qui blesse un humain exposé (brûlures), sous la mortelle.
         brulure_blessure,
         /// Surpression de crête (psi) qui tue un humain (souffle).
         souffle_mortel,
-        /// Surpression de crête (psi) qui blesse un humain, sous la mortelle.
+        /// Surpression de crête (psi) qui blesse gravement un humain, sous la mortelle.
         souffle_blessure,
+        /// Surpression de crête (psi) qui blesse légèrement un humain, sous la grave ; distance de sécurité.
+        souffle_leger,
         /// Fluence (cal/cm²) qui enflamme un zombie exposé.
         brulure_zombie,
     }
@@ -1584,6 +1588,7 @@ fn encode(c: &Contenu) -> Vec<u8> {
         w.f32(z.rayon_contact);
         w.u32(z.delai_zombification);
         w.u32(z.duree_brulure);
+        w.f32(z.souffle_letal);
         w.f32(z.morsure_interieur);
     }
     w.varint(c.itineraires.len() as u64);
@@ -1645,8 +1650,7 @@ fn encode(c: &Contenu) -> Vec<u8> {
     for b in &c.bombes {
         w.string(&b.id);
         w.u16(b.munition.0);
-        for v in [b.portee_largage, b.vitesse, b.precision, b.rayon_letal, b.rayon_souffle, b.rayon_feu, b.portee_bruit]
-        {
+        for v in [b.portee_largage, b.vitesse, b.precision, b.rendement, b.rayon_eclats, b.rayon_feu, b.portee_bruit] {
             w.f32(v);
         }
         w.f32(b.ecart_sans_guidage);
@@ -2178,6 +2182,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             rayon_contact: fini(&mut r)?,
             delai_zombification: r.u32()?,
             duree_brulure: r.u32()?,
+            souffle_letal: fini(&mut r)?,
             morsure_interieur: fini(&mut r)?,
         });
     }
@@ -2314,7 +2319,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
         let id = identifiant(&mut r, c.bombes.last().map(|b| b.id.as_str()))?;
         let munition = ressource(&mut r, &c)?;
         let (portee_largage, vitesse, precision) = (fini(&mut r)?, fini(&mut r)?, fini(&mut r)?);
-        let (rayon_letal, rayon_souffle, rayon_feu, portee_bruit) =
+        let (rendement, rayon_eclats, rayon_feu, portee_bruit) =
             (fini(&mut r)?, fini(&mut r)?, fini(&mut r)?, fini(&mut r)?);
         let ecart_sans_guidage = fini(&mut r)?;
         let nucleaire = match r.u8()? {
@@ -2341,11 +2346,8 @@ fn decode(b: &[u8]) -> Result<Contenu> {
                             }
                             unites.push(u);
                         }
-                        if transmission < 0.0
-                            || vol <= 0.0
-                            || ecart_tetes < 0.0
-                            || rayon <= 0.0
-                            || consommation < 0.0
+                        if [transmission, ecart_tetes, consommation].iter().any(|&x| x < 0.0)
+                            || vol.min(rayon) <= 0.0
                             || (garnison > 0 && unites.is_empty())
                         {
                             return Err(Invalid);
@@ -2369,12 +2371,10 @@ fn decode(b: &[u8]) -> Result<Contenu> {
         }
         let valide = portee_largage > 0.0
             && vitesse > 0.0
-            && precision >= 0.0
             && ecart_sans_guidage >= precision
-            && rayon_letal >= 0.0
-            && rayon_souffle >= rayon_letal
-            && rayon_feu >= 0.0
-            && portee_bruit >= 0.0;
+            && (0.0..=1.0e6).contains(&rendement)
+            && (rendement > 0.0) != nucleaire.is_some()
+            && [precision, rayon_eclats, rayon_feu, portee_bruit].iter().all(|&x| x >= 0.0);
         if !valide {
             return Err(Invalid);
         }
@@ -2385,8 +2385,8 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             vitesse,
             precision,
             ecart_sans_guidage,
-            rayon_letal,
-            rayon_souffle,
+            rendement,
+            rayon_eclats,
             rayon_feu,
             portee_bruit,
             nucleaire,

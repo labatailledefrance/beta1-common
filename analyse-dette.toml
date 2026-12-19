@@ -8,7 +8,7 @@ doublons = []
 motifs = []
 
 [fonctions]
-"catalogue::decode" = 1103
+"catalogue::decode" = 1099
 "catalogue::encode" = 458
 "protocol::ServerMessage::decode" = 909
 "protocol::ServerMessage::encode" = 568
