@@ -8,7 +8,7 @@
 //! d'itinéraire. Analogie : la chaîne livre une table de routage déjà agrégée,
 //! le routeur n'applique que ses métriques.
 //!
-//! Format (repris de P-26, `P26G`) : signature, onze sections, puis l'empreinte
+//! Format (repris de P-26, `P26G`) : signature, douze sections, puis l'empreinte
 //! BLAKE3 de tout ce qui précède. Chaque section est un tableau d'entiers
 //! petit-boutiens, précédé de sa taille brute et de sa taille compressée (u64),
 //! compressé en zstd. Ordre des sections : nœuds, `u`, `v`, longueurs,
@@ -17,7 +17,9 @@
 //!
 //! Le décodage ne panique jamais et vérifie tout ce dont le serveur dépend
 //! (indices dans les bornes, ordre qui est une permutation) : un fichier faux
-//! rend [`Invalid`], jamais un graphe incohérent.
+//! rend [`Invalid`], jamais un graphe incohérent. L'empreinte vérifiée, les
+//! sections se décompressent chacune dans son thread : la plus grosse, celle des
+//! points, fixe la durée.
 
 use std::io::Read;
 
@@ -28,6 +30,8 @@ pub const MAGIC: &[u8; 4] = b"P26G";
 /// Quantification des coordonnées : 1/16 m, comme les tiles.
 pub const QUANT: i64 = 16;
 const HASH: usize = 32;
+/// Nombre de sections du fichier.
+const SECTIONS: usize = 12;
 /// Taille brute maximale d'une section (8 Gio : la France entière en demande
 /// environ 2 pour ses points) : borne contre les bombes zstd.
 pub const MAX_SECTION: usize = 8 << 30;
@@ -233,53 +237,61 @@ impl RoadGraph {
             return Err(Invalid);
         }
         let mut r = crate::codec::Reader::new(&b[4..corps]);
-        let mut sec = |taille: usize| -> Result<Vec<u8>> {
+        let mut sections = [(0, &b[..0]); SECTIONS];
+        for section in &mut sections {
             let raw = usize::try_from(r.u64()?).map_err(|_| Invalid)?;
             let z = usize::try_from(r.u64()?).map_err(|_| Invalid)?;
-            let v = decompress(r.slice(z)?, raw)?;
-            if v.len() % taille == 0 { Ok(v) } else { Err(Invalid) }
-        };
-        let nodes =
-            from_u32s(&sec(8)?).as_chunks::<2>().0.iter().map(|c| [c[0] as i32 as i64, c[1] as i32 as i64]).collect();
-        let u = from_u32s(&sec(4)?);
-        let v = from_u32s(&sec(4)?);
-        let length_mm = from_u32s(&sec(4)?);
-        let ids = sec(8)?.as_chunks::<8>().0.iter().map(|c| u64::from_le_bytes(*c)).collect();
-        let first_rank = sec(2)?.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect();
-        let attrs = sec(16)?.as_chunks::<16>().0.iter().map(decode_attr).collect();
-        let structure_of = from_u32s(&sec(4)?).into_iter().map(|o| (o != NONE).then_some(o)).collect();
-        let structures = sec(12)?
-            .as_chunks::<12>()
-            .0
-            .iter()
-            .map(|c| {
-                let id = u64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]);
-                Structure {
-                    bridge: (id != u64::MAX).then_some(id),
-                    load_t: u16::from_le_bytes([c[8], c[9]]),
-                    width_dm: u16::from_le_bytes([c[10], c[11]]),
-                }
-            })
-            .collect();
-        let geometry_start = from_u32s(&sec(4)?);
-        let d = from_u32s(&sec(8)?);
-        let order = from_u32s(&sec(4)?);
+            *section = (raw, r.slice(z)?);
+        }
         r.finish()?;
-        let mut points: Vec<[i32; 2]> = d.as_chunks::<2>().0.iter().map(|c| [c[0] as i32, c[1] as i32]).collect();
-        let g = RoadGraph {
-            nodes,
-            u,
-            v,
-            length_mm,
-            ids,
-            first_rank,
-            attrs,
-            structure_of,
-            structures,
-            geometry_start,
-            points: Vec::new(),
-            order,
-        };
+        let [nodes, u, v, length_mm, ids, first_rank, attrs, structure_of, structures, geometry_start, d, order] =
+            sections;
+        // Chaque section décompressée et convertie dans son thread.
+        let (g, mut points) = std::thread::scope(|s| -> Result<(RoadGraph, Vec<[i32; 2]>)> {
+            let nodes = fil(s, nodes, 8, |b| paires(b).map(|[x, y]| [i64::from(x), i64::from(y)]).collect());
+            let u = fil(s, u, 4, from_u32s);
+            let v = fil(s, v, 4, from_u32s);
+            let length_mm = fil(s, length_mm, 4, from_u32s);
+            let ids = fil(s, ids, 8, |b| b.as_chunks::<8>().0.iter().map(|c| u64::from_le_bytes(*c)).collect());
+            let first_rank =
+                fil(s, first_rank, 2, |b| b.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect());
+            let attrs = fil(s, attrs, 16, |b| b.as_chunks::<16>().0.iter().map(decode_attr).collect());
+            let structure_of = fil(s, structure_of, 4, |b| {
+                b.as_chunks::<4>().0.iter().map(|c| u32::from_le_bytes(*c)).map(|o| (o != NONE).then_some(o)).collect()
+            });
+            let structures = fil(s, structures, 12, |b| b.as_chunks::<12>().0.iter().map(decode_structure).collect());
+            let geometry_start = fil(s, geometry_start, 4, from_u32s);
+            // Différences dans l'arête, recomposées plus bas.
+            let d = fil(s, d, 8, |b| paires(b).collect());
+            let order = fil(s, order, 4, from_u32s);
+            // Toutes jointes avant la première erreur : un thread qui a paniqué et qui ne
+            // serait pas joint ferait paniquer la portée.
+            let (nodes, u, v, length_mm, ids, first_rank) =
+                (nodes.rendre(), u.rendre(), v.rendre(), length_mm.rendre(), ids.rendre(), first_rank.rendre());
+            let (attrs, structure_of, structures, geometry_start, d, order) = (
+                attrs.rendre(),
+                structure_of.rendre(),
+                structures.rendre(),
+                geometry_start.rendre(),
+                d.rendre(),
+                order.rendre(),
+            );
+            let g = RoadGraph {
+                nodes: nodes?,
+                u: u?,
+                v: v?,
+                length_mm: length_mm?,
+                ids: ids?,
+                first_rank: first_rank?,
+                attrs: attrs?,
+                structure_of: structure_of?,
+                structures: structures?,
+                geometry_start: geometry_start?,
+                points: Vec::new(),
+                order: order?,
+            };
+            Ok((g, d?))
+        })?;
         // Bornes de la géométrie vérifiées avant de recomposer les points.
         if g.geometry_start.last().is_none_or(|&l| l as usize != points.len())
             || !g.geometry_start.windows(2).all(|w| w[0] <= w[1])
@@ -343,6 +355,56 @@ fn from_u32s(b: &[u8]) -> Vec<u32> {
 fn permutation(o: &[u32]) -> bool {
     let mut vu = vec![false; o.len()];
     o.iter().all(|&x| vu.get_mut(x as usize).is_some_and(|v| !std::mem::replace(v, true)))
+}
+
+/// Une section décodée dans son thread ([`fil`]), ou sur place.
+enum Fil<'s, T> {
+    /// Dans son thread.
+    Lance(std::thread::ScopedJoinHandle<'s, Result<T>>),
+    /// Faite sur place : aucun thread n'a pu être créé.
+    Fait(Result<T>),
+}
+
+impl<T> Fil<'_, T> {
+    /// La section décodée ; refusée si son décodage a paniqué.
+    fn rendre(self) -> Result<T> {
+        match self {
+            Fil::Lance(f) => f.join().unwrap_or(Err(Invalid)),
+            Fil::Fait(r) => r,
+        }
+    }
+}
+
+/// Décode la section `(taille brute, données)`, d'éléments de `taille` octets, en `T` par
+/// `convertir`, dans un thread de `s` ; sur place si aucun thread ne peut être créé.
+fn fil<'s, 'e, T: Send + 's>(
+    s: &'s std::thread::Scope<'s, 'e>,
+    (raw, z): (usize, &'e [u8]),
+    taille: usize,
+    convertir: impl Fn(&[u8]) -> T + Copy + Send + 's,
+) -> Fil<'s, T> {
+    let tache = move || {
+        let v = decompress(z, raw)?;
+        if v.len().is_multiple_of(taille) { Ok(convertir(&v)) } else { Err(Invalid) }
+    };
+    match std::thread::Builder::new().spawn_scoped(s, tache) {
+        Ok(f) => Fil::Lance(f),
+        Err(_) => Fil::Fait(tache()),
+    }
+}
+
+/// Paires d'entiers 32 bits petit-boutiens.
+fn paires(b: &[u8]) -> impl Iterator<Item = [i32; 2]> + '_ {
+    b.as_chunks::<4>().0.as_chunks::<2>().0.iter().map(|[x, y]| [i32::from_le_bytes(*x), i32::from_le_bytes(*y)])
+}
+
+fn decode_structure(c: &[u8; 12]) -> Structure {
+    let id = u64::from_le_bytes([c[0], c[1], c[2], c[3], c[4], c[5], c[6], c[7]]);
+    Structure {
+        bridge: (id != u64::MAX).then_some(id),
+        load_t: u16::from_le_bytes([c[8], c[9]]),
+        width_dm: u16::from_le_bytes([c[10], c[11]]),
+    }
 }
 
 /// Décompresse une section de taille annoncée, sans jamais produire plus. La
