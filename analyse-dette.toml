@@ -1,0 +1,18 @@
+# Dette d'architecture acceptée, écrite par `analyse regles --dette` : infractions aux règles
+# d'analyse.toml présentes quand elles sont arrivées. Elle ne fait pas échouer la CI mais ne
+# peut que rétrécir : rien n'y entre sans `--accepter`, et ce qui est corrigé en sort.
+
+ecritures = []
+cycles = []
+doublons = []
+motifs = []
+
+[fonctions]
+"catalogue::decode" = 1103
+"catalogue::encode" = 458
+"protocol::ServerMessage::decode" = 909
+"protocol::ServerMessage::encode" = 568
+
+[fichiers]
+"src/catalogue.rs" = 3253
+"src/protocol.rs" = 4392
