@@ -1,8 +1,8 @@
 //! Catalogue compilé : aller-retour, hash, refus du décodage strict.
 
 use beta1_common::catalogue::{
-    AeronefInitial, ArmeDeBord, Balistique, Catalogue, Categorie, ChargeNucleaire, Chargement, ClasseItineraire,
-    ConstructionInitiale, Contenu, DepotInitial, Dotation, Echelon, ElementFormation, ElementPlan, Emplacement,
+    AeronefInitial, ArmeDeBord, ArmeNucleaire, Balistique, Catalogue, Categorie, Charge, Chargement, ClasseItineraire,
+    ConstructionInitiale, Contenu, DepotInitial, Dotation, Echelon, Eclats, ElementFormation, ElementPlan, Emplacement,
     FormationInitiale, Fret, Gabarit, GroupeInitial, Hopital, IdAeronef, IdArme, IdBombe, IdCombustible,
     IdConstruction, IdFormation, IdItineraire, IdNavire, IdRegiment, IdRessource, IdUnite, IdZombie, Incinerateur,
     LargageFret, MAX_EFFECTIF_FORMATION, Motorisation, MunitionArme, NavireInitial, Plan, PontEnvol, Regiment,
@@ -312,6 +312,7 @@ fn contenu() -> Contenu {
                     largeur: 3.0,
                     vitesse_tourelle: 0.8,
                     seuil_alerte: 0.25,
+                    souffle: [15.0, 40.0],
                     fret: Some(Fret { masse: 2000.0, volume: 6000.0, citerne: 0.0, debit: 50.0 }),
                 }),
                 sanitaire: false,
@@ -330,10 +331,14 @@ fn contenu() -> Contenu {
                 vitesse: 250.0,
                 precision: 10.0,
                 ecart_sans_guidage: 30.0,
-                rendement: 100.0,
-                rayon_eclats: 80.0,
-                rayon_feu: 0.0,
-                portee_bruit: 8000.0,
+                charge: Charge {
+                    rendement: 100.0,
+                    hauteur: 0.0,
+                    bruit: 8000.0,
+                    eclats: Some(Eclats { rayon: 80.0, tete: 0.3 }),
+                    incendiaire: Some(60.0),
+                    nucleaire: false,
+                },
                 nucleaire: None,
             },
             TypeBombe {
@@ -343,11 +348,15 @@ fn contenu() -> Contenu {
                 vitesse: 1000.0,
                 precision: 50.0,
                 ecart_sans_guidage: 50.0,
-                rendement: 0.0,
-                rayon_eclats: 0.0,
-                rayon_feu: 0.0,
-                portee_bruit: 60_000.0,
-                nucleaire: Some(ChargeNucleaire { kt: 300.0, hauteur: 1500.0, tetes: 1, balistique: None }),
+                charge: Charge {
+                    rendement: 3.0e8,
+                    hauteur: 1500.0,
+                    bruit: 60_000.0,
+                    eclats: None,
+                    incendiaire: None,
+                    nucleaire: true,
+                },
+                nucleaire: Some(ArmeNucleaire { tetes: 1, balistique: None }),
             },
             TypeBombe {
                 id: "m51".into(),
@@ -356,13 +365,15 @@ fn contenu() -> Contenu {
                 vitesse: 1.0,
                 precision: 100.0,
                 ecart_sans_guidage: 100.0,
-                rendement: 0.0,
-                rayon_eclats: 0.0,
-                rayon_feu: 0.0,
-                portee_bruit: 50_000.0,
-                nucleaire: Some(ChargeNucleaire {
-                    kt: 100.0,
+                charge: Charge {
+                    rendement: 1.0e8,
                     hauteur: 1000.0,
+                    bruit: 50_000.0,
+                    eclats: None,
+                    incendiaire: None,
+                    nucleaire: true,
+                },
+                nucleaire: Some(ArmeNucleaire {
                     tetes: 10,
                     balistique: Some(Balistique {
                         transmission: 300.0,
@@ -666,7 +677,7 @@ fn hash_change_avec_le_contenu() {
 
 #[test]
 fn refus() {
-    let cas: [fn(&mut Contenu); 159] = [
+    let cas: [fn(&mut Contenu); 161] = [
         // Vitesse des munitions : obligatoire au tir direct, interdite au tir indirect.
         |c| c.armes[0].munitions[0].vitesse = 0.0,
         |c| c.armes[0].munitions[0].vitesse = f32::NAN,
@@ -706,10 +717,11 @@ fn refus() {
         |c| c.constructions[1].batisseurs_min = 0,
         |c| c.bombes[0].munition = IdRessource(6),
         |c| c.bombes[0].portee_largage = 0.0,
-        |c| c.bombes[0].rendement = 0.0,
-        |c| c.bombes[0].rayon_eclats = -1.0,
-        |c| c.bombes[1].rendement = 10.0,
-        |c| c.bombes[0].rayon_feu = -1.0,
+        |c| c.bombes[0].charge.rendement = 0.0,
+        |c| c.bombes[0].charge.hauteur = -1.0,
+        |c| c.bombes[1].charge.nucleaire = false,
+        |c| c.bombes[0].charge.eclats = Some(Eclats { rayon: 50.0, tete: 1.5 }),
+        |c| c.bombes[0].charge.bruit = -1.0,
         |c| c.bombes[0].vitesse = f32::NAN,
         |c| c.combustibles[1].vegetation = 1,
         |c| c.combustibles[1].vegetation = 0,
@@ -724,7 +736,7 @@ fn refus() {
         |c| c.aeronefs[1].chargements[0].nombre = 0,
         // Plusieurs têtes sans être balistique ; une charge hors bornes ; garnison d'une unité inconnue.
         |c| c.bombes[1].nucleaire.as_mut().unwrap().tetes = 2,
-        |c| c.bombes[1].nucleaire.as_mut().unwrap().kt = 0.0,
+        |c| c.bombes[0].nucleaire = Some(ArmeNucleaire { tetes: 1, balistique: None }),
         |c| c.bombes[1].nucleaire.as_mut().unwrap().tetes = 17,
         |c| c.bombes[2].nucleaire.as_mut().unwrap().balistique.as_mut().unwrap().ctm.unites = vec![IdUnite(99)],
         |c| c.combustibles[0].seuils_allumage = [0.0, 5.0],
@@ -737,6 +749,7 @@ fn refus() {
         |c| c.unites[2].vehicule.as_mut().unwrap().consommation = f32::NAN,
         |c| c.unites[2].vehicule.as_mut().unwrap().ecart = 0.0,
         |c| c.unites[2].vehicule.as_mut().unwrap().largeur = 0.0,
+        |c| c.unites[2].vehicule.as_mut().unwrap().souffle = [40.0, 15.0],
         |c| c.unites[2].vehicule.as_mut().unwrap().largeur = 8.0,
         |c| c.aeronefs[0].vitesse = 0.0,
         |c| c.aeronefs[0].carburant = IdRessource(6),

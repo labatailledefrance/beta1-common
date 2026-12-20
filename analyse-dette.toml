@@ -8,11 +8,11 @@ doublons = []
 motifs = []
 
 [fonctions]
-"catalogue::decode" = 1099
-"catalogue::encode" = 458
+"catalogue::decode" = 1027
+"catalogue::encode" = 432
 "protocol::ServerMessage::decode" = 909
-"protocol::ServerMessage::encode" = 568
+"protocol::ServerMessage::encode" = 563
 
 [fichiers]
-"src/catalogue.rs" = 3253
-"src/protocol.rs" = 4392
+"src/catalogue.rs" = 3082
+"src/protocol.rs" = 4389
