@@ -1,0 +1,165 @@
+//! Régiments et modèles de formations (D-01).
+
+#[allow(unused_imports)]
+use super::*;
+
+/// Indice d'un régiment dans le catalogue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct IdRegiment(pub u16);
+
+/// Régiment et ses traits (SYSTEMES, traits de régiment) : ils modifient le comportement
+/// de ses soldats. Premier exemple : la Légion étrangère, qui résiste à la débandade.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Regiment {
+    /// Identifiant.
+    pub id: String,
+    /// Facteur des pertes de moral de ses soldats, dans [0, 1] (1 : sans trait).
+    pub moral: f32,
+    /// Facteur du seuil de débandade, dans [0, 1] (0 : il ne se débande jamais).
+    pub debandade: f32,
+}
+
+/// Indice d'un modèle de formation dans le catalogue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct IdFormation(pub u16);
+
+/// Subordonnées d'un modèle de formation : `nombre` formations du modèle `modele`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ElementFormation {
+    /// Modèle, d'un échelon plus petit.
+    pub modele: IdFormation,
+    /// Nombre, au moins 1.
+    pub nombre: u8,
+}
+
+/// Modèle de formation (D-01) : une organisation réelle (groupe de combat, section, compagnie,
+/// régiment), que le scénario pose d'un coup avec toutes ses subordonnées, comme un chart
+/// déploie tout un arbre de ressources. Son **ordre de commandement** : ses membres directs
+/// dans l'ordre, puis celui de chacune de ses subordonnées, dans l'ordre ; le premier vivant
+/// la commande.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TypeFormation {
+    /// Identifiant.
+    pub id: String,
+    /// Échelon.
+    pub echelon: Echelon,
+    /// Membres directs (son commandement), dans l'ordre de commandement ; peut être vide.
+    pub membres: Vec<IdUnite>,
+    /// Subordonnées, dans l'ordre ([`MAX_ELEMENTS_FORMATION`] entrées au plus).
+    pub elements: Vec<ElementFormation>,
+    /// Écart entre ses subordonnées en dispositif (m), dans ]0, [`ECART_FORMATION_MAX`]].
+    pub ecart: f32,
+    /// Numérotée parmi ses sœurs du même échelon (« 2e section ») ; sinon nommée par son
+    /// modèle (« Section de commandement »).
+    pub numerotee: bool,
+}
+
+/// Entrées de subordonnées d'un modèle de formation au plus.
+pub const MAX_ELEMENTS_FORMATION: usize = 16;
+
+/// Unités d'une formation au plus, subordonnées comprises (un régiment en compte 1 500).
+pub const MAX_EFFECTIF_FORMATION: u32 = 8192;
+
+/// Écart entre subordonnées d'une formation au plus (m).
+pub const ECART_FORMATION_MAX: f32 = 5000.0;
+
+/// Effectif de chaque modèle de formation, subordonnées comprises ; `None` si une subordonnée
+/// n'est pas d'un échelon plus petit ou si un effectif dépasse [`MAX_EFFECTIF_FORMATION`].
+/// Les échelons du plus petit au plus grand : chaque modèle ne compte que des effectifs déjà
+/// connus.
+pub(super) fn effectifs(formations: &[TypeFormation]) -> Option<Vec<u32>> {
+    let mut v = vec![0u32; formations.len()];
+    for echelon in Echelon::TOUS {
+        for (k, f) in formations.iter().enumerate().filter(|(_, f)| f.echelon == echelon) {
+            let mut n = f.membres.len() as u32;
+            for e in &f.elements {
+                let s = formations.get(e.modele.0 as usize)?;
+                if s.echelon >= f.echelon {
+                    return None;
+                }
+                n = n.checked_add(v[e.modele.0 as usize].checked_mul(u32::from(e.nombre))?)?;
+            }
+            if n > MAX_EFFECTIF_FORMATION {
+                return None;
+            }
+            v[k] = n;
+        }
+    }
+    Some(v)
+}
+
+impl Regiment {
+    /// Écrit l'objet, après son identifiant.
+    pub(super) fn ecrire(&self, w: &mut Writer, _: &Contenu) {
+        w.f32(self.moral);
+        w.f32(self.debandade);
+    }
+
+    /// Lit l'objet d'identifiant `id`, après son identifiant ; il désigne des objets déjà lus.
+    pub(super) fn lire(r: &mut Reader<'_>, _: &Contenu, id: String) -> Result<Regiment> {
+        let (moral, debandade) = (fini(r)?, fini(r)?);
+        if !(0.0..=1.0).contains(&moral) || !(0.0..=1.0).contains(&debandade) {
+            return Err(Invalid);
+        }
+        Ok(Regiment { id, moral, debandade })
+    }
+}
+
+impl TypeFormation {
+    /// Écrit l'objet, après son identifiant.
+    pub(super) fn ecrire(&self, w: &mut Writer, _: &Contenu) {
+        w.u8(self.echelon as u8);
+        w.varint(self.membres.len() as u64);
+        for m in &self.membres {
+            w.u16(m.0);
+        }
+        w.varint(self.elements.len() as u64);
+        for e in &self.elements {
+            w.u16(e.modele.0);
+            w.u8(e.nombre);
+        }
+        w.f32(self.ecart);
+        w.u8(u8::from(self.numerotee));
+    }
+
+    /// Lit l'objet d'identifiant `id`, après son identifiant ; il désigne des objets déjà lus.
+    pub(super) fn lire(r: &mut Reader<'_>, c: &Contenu, id: String) -> Result<TypeFormation> {
+        let echelon = Echelon::depuis(r.u8()?).ok_or(Invalid)?;
+        let k = r.count()?;
+        if k > MAX_EFFECTIF_FORMATION as usize {
+            return Err(Invalid);
+        }
+        let mut membres = Vec::with_capacity(k.min(64));
+        for _ in 0..k {
+            let m = IdUnite(r.u16()?);
+            if m.0 as usize >= c.unites.len() {
+                return Err(Invalid);
+            }
+            membres.push(m);
+        }
+        let k = r.count()?;
+        if k > MAX_ELEMENTS_FORMATION {
+            return Err(Invalid);
+        }
+        let mut elements = Vec::with_capacity(k);
+        for _ in 0..k {
+            let e = ElementFormation { modele: IdFormation(r.u16()?), nombre: r.u8()? };
+            // Le modèle (qu'il existe, d'un échelon plus petit) se vérifie quand toutes les
+            // formations sont lues ([`effectifs`]).
+            if e.nombre == 0 {
+                return Err(Invalid);
+            }
+            elements.push(e);
+        }
+        let ecart = fini(r)?;
+        let numerotee = match r.u8()? {
+            0 => false,
+            1 => true,
+            _ => return Err(Invalid),
+        };
+        if !(ecart > 0.0 && ecart <= ECART_FORMATION_MAX) || (membres.is_empty() && elements.is_empty()) {
+            return Err(Invalid);
+        }
+        Ok(TypeFormation { id, echelon, membres, elements, ecart, numerotee })
+    }
+}

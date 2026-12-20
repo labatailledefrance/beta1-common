@@ -25,7 +25,7 @@ pub struct TypeBombe {
     /// Vitesse moyenne de son vol, du largage à l'impact (m/s).
     pub vitesse: f32,
     /// Écart de l'impact au point visé, au plus (m), quand un JTAC guide la frappe
-    /// ([`TypeUnite::guidage`]).
+    /// ([`TypeUnite::guidage`](crate::catalogue::TypeUnite::guidage)).
     pub precision: f32,
     /// Écart de l'impact au point visé, au plus (m), sans JTAC : au moins la précision.
     pub ecart_sans_guidage: f32,

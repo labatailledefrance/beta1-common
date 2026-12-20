@@ -1,0 +1,315 @@
+//! Logistique (G-03) : dépôts, cargaisons, passagers, actions en cours et alertes (D-04).
+
+#[allow(unused_imports)]
+use super::*;
+
+/// Dépôts au plus dans un [`ServerMessage::Depots`].
+pub const MAX_DEPOTS_VUS: usize = 64;
+
+/// Ressources au plus d'un dépôt vu.
+pub const MAX_STOCKS_DEPOT: usize = 64;
+
+/// Un dépôt vu par le client (SYSTEMES, logistique) : ce qu'on y prend dans son rayon.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DepotVue {
+    /// Numéro.
+    pub numero: u32,
+    /// Position.
+    pub pos: Pos,
+    /// Rayon où l'on y puise (m).
+    pub rayon: f32,
+    /// (ressource, quantité), ressources strictement croissantes (indices dans les ressources
+    /// du catalogue).
+    pub stocks: Vec<(u16, f32)>,
+    /// Dépôt d'une mairie (LOCATIONS.md) : utilisable une fois la mairie reprise.
+    pub mairie: bool,
+    /// Soute d'aviation de ce navire (son numéro) : elle ne sert que ce qui est sur son pont.
+    pub navire: Option<u32>,
+}
+
+/// Actions au plus dans un [`ServerMessage::Actions`], unités et zones chacune.
+pub const MAX_ACTIONS: usize = 256;
+
+/// Ce que fait une unité, une action qui a un début et une fin.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum GenreAction {
+    /// Elle charge du fret, ou des unités (un engin de débarquement).
+    Chargement = 0,
+    /// Elle décharge, ou débarque.
+    Dechargement = 1,
+    /// Elle fait le plein de carburant.
+    Carburant = 2,
+    /// Elle refait ses munitions.
+    Munitions = 3,
+    /// Elle se met en batterie.
+    MiseEnBatterie = 4,
+    /// Elle tire sa mission de feu.
+    MissionDeFeu = 5,
+    /// Elle est opérée à l'hôpital.
+    Soins = 6,
+    /// Les corps de la zone sont ramassés.
+    Decontamination = 7,
+    /// L'incinérateur brûle un corps.
+    Incineration = 8,
+    /// L'avion largue sa cargaison.
+    Largage = 9,
+}
+
+impl GenreAction {
+    /// Toutes, dans l'ordre de leur code.
+    pub const TOUTES: [GenreAction; 10] = [
+        GenreAction::Chargement,
+        GenreAction::Dechargement,
+        GenreAction::Carburant,
+        GenreAction::Munitions,
+        GenreAction::MiseEnBatterie,
+        GenreAction::MissionDeFeu,
+        GenreAction::Soins,
+        GenreAction::Decontamination,
+        GenreAction::Incineration,
+        GenreAction::Largage,
+    ];
+}
+
+/// Action en cours d'une unité, d'un aéronef ou d'un navire.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ActionVue {
+    /// Son numéro.
+    pub numero: u32,
+    /// Ce qu'elle fait.
+    pub genre: GenreAction,
+    /// Avancement, en pour cent (0 à 100).
+    pub part: u8,
+}
+
+/// Action en cours sur une zone, ou sur une construction : elle n'appartient à aucune unité.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ZoneActive {
+    /// Où.
+    pub pos: Pos,
+    /// Ce qu'on y fait.
+    pub genre: GenreAction,
+    /// Avancement, en pour cent (0 à 100).
+    pub part: u8,
+}
+
+/// Lots au plus d'une [`CargaisonVue`].
+pub const MAX_LOTS: usize = 64;
+
+/// Alertes au plus dans un [`ServerMessage::Alertes`].
+pub const MAX_ALERTES: usize = 256;
+
+/// Cargaison d'un véhicule suivi : ses lots, en vrac sur son plateau ou dans sa citerne.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CargaisonVue {
+    /// Numéro du véhicule.
+    pub numero: u32,
+    /// (ressource, quantité dans son unité de compte), ressources strictement croissantes
+    /// (indices dans les ressources du catalogue) ; vide : il ne porte rien.
+    pub lots: Vec<(u16, f32)>,
+}
+
+/// Passagers au plus d'un [`PassagersVue`] (un aéronef en compte 255 au plus).
+pub const MAX_PASSAGERS_VUS: usize = 255;
+
+/// Passagers d'un véhicule ou d'un aéronef suivi : ils ne sont pas dans la liste des unités.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PassagersVue {
+    /// Numéro du véhicule ou de l'aéronef.
+    pub numero: u32,
+    /// Unités à bord, numéros strictement croissants, [`MAX_PASSAGERS_VUS`] au plus ; vide :
+    /// personne à bord.
+    pub unites: Vec<PassagerVue>,
+}
+
+/// Une unité à bord d'un véhicule ou d'un aéronef.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PassagerVue {
+    /// Numéro (celui des ordres : [`Consigne::Debarquer`] la fait descendre seule).
+    pub numero: u32,
+    /// Type (indice dans le catalogue).
+    pub genre: u16,
+    /// États de santé `S_*`.
+    pub etat: u8,
+}
+
+/// Genre d'une alerte commune (D-04).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum GenreAlerte {
+    /// Une arme de l'unité est sous son seuil d'alerte (catalogue).
+    MunitionsBasses = 0,
+    /// Le réservoir du véhicule est sous son seuil d'alerte (catalogue).
+    CarburantBas = 1,
+    /// L'avion attend une piste bloquée par un avion posé sans emplacement (bases aériennes).
+    PisteBloquee = 2,
+    /// Blessé grave : il meurt s'il n'est pas opéré à temps (A-18).
+    BlesseGrave = 3,
+    /// Blessé psychique : inapte, à évacuer vers une tile sûre (A-18).
+    BlessePsychique = 4,
+    /// En débandade (SYSTEMES, soldats).
+    Debandade = 5,
+    /// Usure au seuil de la relève (A-18).
+    Releve = 6,
+    /// Malade (A-17).
+    Malade = 7,
+    /// Faim ou soif pressante : pas de vivres à portée.
+    Vivres = 8,
+    /// Le groupe est au combat : un de ses membres a tiré ou a été mordu récemment ; une
+    /// alerte par groupe, sur son membre de plus petit rang (D-04).
+    Attaquee = 9,
+    /// Un chantier n'avance plus depuis [`ATTENTE_BLOQUE`], des bâtisseurs à pied d'œuvre
+    /// (matériaux, bâtisseurs en nombre, emprise occupée) ; `unite` est le numéro du chantier.
+    ChantierBloque = 10,
+}
+
+impl GenreAlerte {
+    /// Tous les genres, dans l'ordre de leur code.
+    pub const TOUS: [GenreAlerte; 11] = [
+        GenreAlerte::MunitionsBasses,
+        GenreAlerte::CarburantBas,
+        GenreAlerte::PisteBloquee,
+        GenreAlerte::BlesseGrave,
+        GenreAlerte::BlessePsychique,
+        GenreAlerte::Debandade,
+        GenreAlerte::Releve,
+        GenreAlerte::Malade,
+        GenreAlerte::Vivres,
+        GenreAlerte::Attaquee,
+        GenreAlerte::ChantierBloque,
+    ];
+}
+
+/// Une alerte commune : la même pour tous les joueurs (D-04).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AlerteVue {
+    /// Unité concernée (le chantier, pour [`GenreAlerte::ChantierBloque`] : même suite de numéros).
+    pub unite: u32,
+    /// Genre.
+    pub genre: GenreAlerte,
+    /// Position de l'unité quand l'alerte est apparue.
+    pub pos: Pos,
+    /// Tick où elle est apparue.
+    pub depuis: u64,
+}
+
+/// Lots d'une cargaison ou stocks d'un dépôt : (ressource, quantité), ressources strictement
+/// croissantes, `MAX` au plus.
+pub(super) type Lots<const MAX: usize> = Croissants<Couple<U16, Quantite>, MAX>;
+
+impl Cle for (u16, f32) {
+    type Cle = u16;
+    fn cle(&self) -> u16 {
+        self.0
+    }
+}
+
+impl Numerote for DepotVue {
+    fn numero(&self) -> u32 {
+        self.numero
+    }
+    fn ecrire_reste(&self, w: &mut Writer) {
+        w.pos(self.pos);
+        w.f32(self.rayon);
+        // Mairie, ou soute d'aviation d'un navire.
+        match self.navire {
+            None => w.u8(u8::from(self.mairie)),
+            Some(n) => {
+                w.u8(2);
+                w.varint(u64::from(n));
+            }
+        }
+        Lots::<MAX_STOCKS_DEPOT>::ecrire(w, &self.stocks);
+    }
+    fn lire_reste(r: &mut Reader<'_>, numero: u32) -> Result<DepotVue> {
+        let (pos, rayon) = (r.pos()?, Quantite::lire(r)?);
+        let (mairie, navire) = match r.u8()? {
+            0 => (false, None),
+            1 => (true, None),
+            2 => (false, Some(Varint::lire(r)?)),
+            _ => return Err(Invalid),
+        };
+        Ok(DepotVue { numero, pos, rayon, stocks: Lots::<MAX_STOCKS_DEPOT>::lire(r)?, mairie, navire })
+    }
+}
+
+/// Avancement d'une action, en pour cent.
+type Part = OctetDans<0, 100>;
+
+impl Codec for GenreAction {
+    fn ecrire(&self, w: &mut Writer) {
+        w.u8(*self as u8);
+    }
+    fn lire(r: &mut Reader<'_>) -> Result<GenreAction> {
+        GenreAction::TOUTES.get(usize::from(r.u8()?)).copied().ok_or(Invalid)
+    }
+}
+
+impl Numerote for ActionVue {
+    fn numero(&self) -> u32 {
+        self.numero
+    }
+    fn ecrire_reste(&self, w: &mut Writer) {
+        self.genre.ecrire(w);
+        w.u8(self.part);
+    }
+    fn lire_reste(r: &mut Reader<'_>, numero: u32) -> Result<ActionVue> {
+        Ok(ActionVue { numero, genre: GenreAction::lire(r)?, part: Part::lire(r)? })
+    }
+}
+
+codec_struct!(ZoneActive { pos: Position, genre: Lui, part: Part });
+
+impl Numerote for CargaisonVue {
+    fn numero(&self) -> u32 {
+        self.numero
+    }
+    fn ecrire_reste(&self, w: &mut Writer) {
+        Lots::<MAX_LOTS>::ecrire(w, &self.lots);
+    }
+    fn lire_reste(r: &mut Reader<'_>, numero: u32) -> Result<CargaisonVue> {
+        Ok(CargaisonVue { numero, lots: Lots::<MAX_LOTS>::lire(r)? })
+    }
+}
+
+impl Numerote for PassagerVue {
+    fn numero(&self) -> u32 {
+        self.numero
+    }
+    fn ecrire_reste(&self, w: &mut Writer) {
+        w.u16(self.genre);
+        w.u8(self.etat);
+    }
+    fn lire_reste(r: &mut Reader<'_>, numero: u32) -> Result<PassagerVue> {
+        Ok(PassagerVue { numero, genre: r.u16()?, etat: r.u8()? })
+    }
+}
+
+impl Numerote for PassagersVue {
+    fn numero(&self) -> u32 {
+        self.numero
+    }
+    fn ecrire_reste(&self, w: &mut Writer) {
+        Numerotes::<MAX_PASSAGERS_VUS>::ecrire(w, &self.unites);
+    }
+    fn lire_reste(r: &mut Reader<'_>, numero: u32) -> Result<PassagersVue> {
+        Ok(PassagersVue { numero, unites: Numerotes::<MAX_PASSAGERS_VUS>::lire(r)? })
+    }
+}
+
+impl Codec for GenreAlerte {
+    fn ecrire(&self, w: &mut Writer) {
+        w.u8(*self as u8);
+    }
+    fn lire(r: &mut Reader<'_>) -> Result<GenreAlerte> {
+        GenreAlerte::TOUS.get(usize::from(r.u8()?)).copied().ok_or(Invalid)
+    }
+}
+
+codec_struct!(AlerteVue { unite: Varint, genre: Lui, pos: Position, depuis: U64 });
+
+impl Cle for AlerteVue {
+    type Cle = (u32, GenreAlerte);
+    fn cle(&self) -> (u32, GenreAlerte) {
+        (self.unite, self.genre)
+    }
+}

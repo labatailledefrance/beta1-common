@@ -1,0 +1,638 @@
+//! Unités, aéronefs, navires, munitions en vol et tirs vus par le client ([`ServerMessage::Unites`]).
+
+#[allow(unused_imports)]
+use super::*;
+
+/// Drapeau d'une [`UniteVue`] : mordue, elle deviendra zombie.
+pub const U_MORDUE: u8 = 1;
+
+/// Drapeau d'une [`UniteVue`] : elle se déplace.
+pub const U_EN_MARCHE: u8 = 2;
+
+/// Drapeau d'une [`UniteVue`] : elle a tiré depuis le dernier état.
+pub const U_TIRE: u8 = 4;
+
+pub(super) const U_TOUS: u8 = U_MORDUE | U_EN_MARCHE | U_TIRE;
+
+/// Bit de l'encodage : l'unité est une personne, avec son état de santé ([`SanteVue`]).
+pub(super) const U_SANTE: u8 = 0x08;
+
+/// Bit de l'encodage : l'unité porte ses munitions.
+pub(super) const U_MUNITIONS: u8 = 0x20;
+
+/// Bit de l'encodage : l'unité a une tourelle.
+pub(super) const U_TOURELLE: u8 = 0x10;
+
+/// Armes d'une unité au plus (celles de son type, [`crate::catalogue::MAX_ARMES_UNITE`]).
+pub const ARMES_VUES: usize = crate::catalogue::MAX_ARMES_UNITE;
+
+/// Phase du vol d'un aéronef.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PhaseVol {
+    /// Posé, rotor arrêté.
+    Pose = 0,
+    /// Monte à sa hauteur de croisière.
+    Montee = 1,
+    /// Vole à sa hauteur de croisière, ou se tient en vol stationnaire.
+    Croisiere = 2,
+    /// Descend se poser.
+    Descente = 3,
+    /// Panne sèche : descend se poser où il est.
+    Panne = 4,
+    /// Avion au sol qui roule sur la piste : décollage ou atterrissage.
+    Roulage = 5,
+    /// Avion au sol qui roule entre son emplacement et la piste, lentement.
+    Taxi = 6,
+}
+
+impl PhaseVol {
+    pub(super) fn decode(v: u8) -> Result<PhaseVol> {
+        Ok(match v {
+            0 => PhaseVol::Pose,
+            1 => PhaseVol::Montee,
+            2 => PhaseVol::Croisiere,
+            3 => PhaseVol::Descente,
+            4 => PhaseVol::Panne,
+            5 => PhaseVol::Roulage,
+            6 => PhaseVol::Taxi,
+            _ => return Err(Invalid),
+        })
+    }
+}
+
+/// Un aéronef vu par le client.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AeronefVue {
+    /// Numéro (celui des ordres ; même suite que les unités).
+    pub numero: u32,
+    /// Type (indice dans les aéronefs du catalogue).
+    pub genre: u16,
+    /// Position au sol, sous l'aéronef.
+    pub pos: Pos,
+    /// Hauteur au-dessus du sol (dm).
+    pub hauteur: u16,
+    /// Cap, en 1/256 de tour.
+    pub cap: u8,
+    /// Phase du vol.
+    pub phase: PhaseVol,
+    /// Remplissage du réservoir, en 1/255.
+    pub carburant: u8,
+    /// Passagers à bord.
+    pub passagers: u8,
+    /// Point où il va se poser, s'il en a un.
+    pub but: Option<Pos>,
+    /// Circuit qu'il patrouille, s'il en a un.
+    pub patrouille: Option<Patrouille>,
+    /// Bombes à bord.
+    pub emport: u8,
+    /// Chargement choisi (indice dans ceux de son type) : celui qu'il porte, ou qu'il attend
+    /// d'un dépôt (ordre [`Consigne::Armer`]).
+    pub chargement: u8,
+    /// Axe de frappe qu'il suit, s'il en a un : (début, fin).
+    pub frappe: Option<(Pos, Pos)>,
+    /// Avion : numéro de l'emplacement où il stationne ou vers lequel il roule ; posé
+    /// sans emplacement, il bloque la piste (bases aériennes).
+    pub emplacement: Option<u32>,
+    /// Navire sur le pont duquel il est posé, ou va se poser (son numéro) : posé, sa hauteur
+    /// est celle du pont au-dessus de la flottaison.
+    pub pont: Option<u32>,
+    /// Coups qui restent à ses armes de bord, en 1/255 de leur dotation (0 : sans arme).
+    pub munitions: u8,
+    /// Mission de fret en cours (ordres `Charger` et `NavetteLargage`).
+    pub fret: Option<FretVue>,
+}
+
+/// Mission de fret d'un avion de transport vue par le client.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FretVue {
+    /// Ce qu'il fait.
+    pub etape: EtapeFret,
+    /// Navette de largage ([`Consigne::NavetteLargage`]) : il recommence jusqu'à épuisement.
+    pub navette: bool,
+}
+
+/// Étape d'une mission de fret.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum EtapeFret {
+    /// Il va au dépôt.
+    VersDepot = 0,
+    /// Il charge.
+    Chargement = 1,
+    /// Il va à destination, ou sur l'axe de largage.
+    VersDestination = 2,
+    /// Il décharge.
+    Dechargement = 3,
+}
+
+impl EtapeFret {
+    pub(super) fn decode(v: u8) -> Result<EtapeFret> {
+        Ok(match v {
+            0 => EtapeFret::VersDepot,
+            1 => EtapeFret::Chargement,
+            2 => EtapeFret::VersDestination,
+            3 => EtapeFret::Dechargement,
+            _ => return Err(Invalid),
+        })
+    }
+}
+
+/// Un navire à flot ou échoué vu par le client (un navire à bord d'un autre n'est pas vu).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct NavireVue {
+    /// Numéro (celui des ordres ; même suite que les unités).
+    pub numero: u32,
+    /// Type (indice dans les navires du catalogue).
+    pub genre: u16,
+    /// Position (milieu du navire, à la flottaison).
+    pub pos: Pos,
+    /// Cap, en 1/256 de tour.
+    pub cap: u8,
+    /// Échoué : son étrave touche le fond ou la grève (il débarque, s'il est une embarcation).
+    pub echoue: bool,
+    /// Point qu'il rejoint, s'il en a un.
+    pub but: Option<Pos>,
+    /// Circuit qu'il patrouille, s'il en a un.
+    pub patrouille: Option<Patrouille>,
+    /// Unités à bord.
+    pub unites: u16,
+    /// Embarcations à bord.
+    pub embarcations: u8,
+    /// Stocks en cale (t, arrondi au-dessus).
+    pub tonnes: u32,
+    /// Rang dans les navires du scénario : son nom y est, s'il en a un.
+    pub rang: u16,
+    /// Navette de débarquement en cours ([`Consigne::Transborder`]).
+    pub navette: Option<NavetteVue>,
+}
+
+/// Navette d'un engin de débarquement vue par le client ([`Consigne::Transborder`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct NavetteVue {
+    /// Numéro du navire qu'il vide.
+    pub navire: u32,
+    /// Ce qu'il fait.
+    pub etape: EtapeNavette,
+}
+
+/// Étape d'une navette de débarquement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub enum EtapeNavette {
+    /// Il va au navire.
+    #[default]
+    VersNavire = 0,
+    /// Bord à bord, il charge.
+    Chargement = 1,
+    /// Il va à la grève.
+    VersPlage = 2,
+    /// À la grève, il débarque ; il attend une place découverte s'il n'y en a plus.
+    Dechargement = 3,
+}
+
+impl EtapeNavette {
+    /// Toutes les étapes, dans l'ordre de leur code.
+    pub const TOUTES: [EtapeNavette; 4] =
+        [EtapeNavette::VersNavire, EtapeNavette::Chargement, EtapeNavette::VersPlage, EtapeNavette::Dechargement];
+
+    /// Étape d'un code.
+    pub fn depuis(code: u8) -> Option<EtapeNavette> {
+        EtapeNavette::TOUTES.get(usize::from(code)).copied()
+    }
+}
+
+/// Une munition en vol vue par le client (bombe larguée, obus d'artillerie, plus tard
+/// missile) : elle a son numéro, dans la suite de ceux des unités, et se suit comme un
+/// véhicule ; elle ne reçoit pas d'ordre.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct MunitionVue {
+    /// Numéro (même suite que les unités et les aéronefs).
+    pub numero: u32,
+    /// Bombe ou obus (indice dans les bombes du catalogue).
+    pub bombe: u16,
+    /// Position au sol, sous la munition.
+    pub pos: Pos,
+    /// Hauteur au-dessus du sol (dm).
+    pub hauteur: u16,
+    /// Cap, en 1/256 de tour.
+    pub cap: u8,
+    /// Numéro de l'aéronef qui l'a larguée, ou de l'unité qui a tiré l'obus.
+    pub tireur: u32,
+    /// Point d'impact.
+    pub but: Pos,
+    /// Ticks avant l'impact.
+    pub reste: u16,
+}
+
+/// Une plateforme de largage sous voile vue par le client : elle descend à la verticale,
+/// dérivée par le vent ; au sol, elle devient un dépôt (sa cargaison) et une construction.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PlateformeVue {
+    /// Numéro (même suite que les unités et les aéronefs).
+    pub numero: u32,
+    /// Position au sol, sous elle.
+    pub pos: Pos,
+    /// Hauteur au-dessus du sol (dm).
+    pub hauteur: u16,
+    /// Ressource qu'elle porte (indice dans les ressources du catalogue).
+    pub ressource: u16,
+}
+
+/// Un bâtiment occupé vu par le client (B-02) : ses humains, par leur numéro, et le
+/// nombre de zombies entrés. Ses occupants sont à sa porte, dans la liste des unités.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BatimentVue {
+    /// Tile qui possède le bâtiment.
+    pub tile: TileId,
+    /// Identifiant du bâtiment (BD TOPO, celui de la tile).
+    pub batiment: u64,
+    /// Numéros des unités entrées, croissants.
+    pub occupants: Vec<u32>,
+    /// Zombies entrés.
+    pub zombies: u32,
+}
+
+/// Une explosion vue par le client (bombe) : où, sa taille, et si elle allume un feu.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ExplosionVue {
+    /// Point d'impact.
+    pub pos: Pos,
+    /// Rayon du souffle (m).
+    pub rayon: u16,
+    /// Elle allume la végétation.
+    pub incendiaire: bool,
+}
+
+/// État d'un véhicule terrestre vu par le client.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct EtatVehicule {
+    /// Remplissage du réservoir, en 1/255.
+    pub carburant: u8,
+    /// Passagers à bord.
+    pub passagers: u8,
+    /// Barre de vie perdue, sur 255 (G-05) : immobilisé dès [`crate::catalogue::IMMOBILISE`], détruit à 255.
+    pub perte: u8,
+}
+
+/// Une unité vue par le client.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct UniteVue {
+    /// Numéro (celui des ordres).
+    pub numero: u32,
+    /// Type (indice dans le catalogue).
+    pub genre: u16,
+    /// Position.
+    pub pos: Pos,
+    /// Cap, en 1/256 de tour.
+    pub cap: u8,
+    /// Drapeaux `U_*`.
+    pub drapeaux: u8,
+    /// But de son ordre, si elle en a un.
+    pub but: Option<Pos>,
+    /// Carburant et passagers, si c'est un véhicule.
+    pub vehicule: Option<EtatVehicule>,
+    /// Munitions de chaque arme de son type (dans l'ordre du catalogue), en 1/255 de
+    /// sa dotation ; `None` au-delà de ses armes.
+    pub munitions: [Option<u8>; ARMES_VUES],
+    /// Cap de sa tourelle, en 1/256 de tour, si elle en a une.
+    pub tourelle: Option<u8>,
+    /// État de santé, si c'est une personne (pas un véhicule).
+    pub sante: Option<SanteVue>,
+}
+
+/// État `S_*` d'une [`SanteVue`] : blessé léger.
+pub const S_BLESSE: u8 = 1;
+
+/// État d'une [`SanteVue`] : blessé grave, il meurt s'il n'est pas opéré à temps.
+pub const S_GRAVE: u8 = 2;
+
+/// État d'une [`SanteVue`] : blessé psychique, inapte.
+pub const S_PSYCHIQUE: u8 = 4;
+
+/// État d'une [`SanteVue`] : malade.
+pub const S_MALADE: u8 = 8;
+
+/// État d'une [`SanteVue`] : en débandade, il fuit et n'obéit plus.
+pub const S_DEBANDADE: u8 = 16;
+
+/// État d'une [`SanteVue`] : inapte (convalescent, blessé psychique, blessé grave), il ne combat pas.
+pub const S_INAPTE: u8 = 32;
+
+/// État d'une [`SanteVue`] : blessé de guerre, amputé sans poste à l'arrière, une charge.
+pub const S_BLESSE_GUERRE: u8 = 64;
+
+/// État d'une [`SanteVue`] : à l'hôpital, en cours d'opération.
+pub const S_OPERE: u8 = 128;
+
+/// État de santé d'une personne vu par le client (A-17, A-18) : jauges en 1/255.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SanteVue {
+    /// Fatigue.
+    pub fatigue: u8,
+    /// Moral.
+    pub moral: u8,
+    /// Faim.
+    pub faim: u8,
+    /// Soif.
+    pub soif: u8,
+    /// Usure psychologique.
+    pub usure: u8,
+    /// Expérience.
+    pub experience: u8,
+    /// États `S_*`.
+    pub etat: u8,
+}
+
+/// Un tir vu par le client : du tireur au point visé, au 1/10 m.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TirVue {
+    /// Tireur.
+    pub de: Pos,
+    /// Écart du point visé au tireur (dm), à 3,2 km au plus.
+    pub vers: [i16; 2],
+    /// Le coup a abattu un zombie.
+    pub abat: bool,
+    /// Arme du tireur (indice dans les armes du catalogue) : son, traceur.
+    pub arme: u16,
+    /// Munition tirée (indice dans les munitions de l'arme) : éclatement ou non.
+    pub munition: u8,
+    /// Hauteur du tireur au-dessus du sol (m) : un aéronef en vol ; 0 au sol.
+    pub hauteur: u8,
+}
+
+impl TirVue {
+    /// Tir de `de`, à `hauteur` m du sol, vers `vers` avec la munition `munition` de l'arme
+    /// `arme` ; `None` au-delà de 3,2 km.
+    pub fn new(de: Pos, hauteur: f32, vers: Pos, abat: bool, arme: u16, munition: u8) -> Option<TirVue> {
+        let v = de.vector_to(vers);
+        let q = |x: f32| {
+            let d = (x * 10.0).round();
+            (-32_000.0..=32_000.0).contains(&d).then_some(d as i16)
+        };
+        let hauteur = hauteur.round().clamp(0.0, 255.0) as u8;
+        Some(TirVue { de, vers: [q(v[0])?, q(v[1])?], abat, arme, munition, hauteur })
+    }
+    /// Point visé.
+    pub fn vers(&self) -> Pos {
+        self.de.offset([f32::from(self.vers[0]) / 10.0, f32::from(self.vers[1]) / 10.0])
+    }
+}
+
+/// Bit des drapeaux d'un aéronef : il suit un axe de frappe.
+pub(super) const A_FRAPPE: u8 = 0x20;
+
+/// Bit des drapeaux d'un aéronef : il a un emplacement.
+pub(super) const A_EMPLACEMENT: u8 = 0x10;
+
+/// Bits de la phase dans les drapeaux d'un aéronef.
+pub(super) const A_PHASE: u8 = 0x0F;
+
+impl Numerote for UniteVue {
+    fn numero(&self) -> u32 {
+        self.numero
+    }
+    fn ecrire_reste(&self, w: &mut Writer) {
+        w.u16(self.genre);
+        w.pos(self.pos);
+        w.u8(self.cap);
+        let but = if self.but.is_some() { 0x80 } else { 0 };
+        let vehicule = if self.vehicule.is_some() { 0x40 } else { 0 };
+        // Munitions : les armes du type, dans l'ordre ; seules les premières, sans trou.
+        let n_mun = self.munitions.iter().take_while(|m| m.is_some()).count();
+        let munitions = if n_mun > 0 { U_MUNITIONS } else { 0 };
+        let tourelle = if self.tourelle.is_some() { U_TOURELLE } else { 0 };
+        let sante = if self.sante.is_some() { U_SANTE } else { 0 };
+        w.u8(self.drapeaux | but | vehicule | munitions | tourelle | sante);
+        if let Some(b) = self.but {
+            w.pos(b);
+        }
+        if let Some(v) = self.vehicule {
+            w.bytes(&[v.carburant, v.passagers, v.perte]);
+        }
+        if n_mun > 0 {
+            w.u8(n_mun as u8);
+            for m in self.munitions.iter().map_while(|m| *m) {
+                w.u8(m);
+            }
+        }
+        if let Some(t) = self.tourelle {
+            w.u8(t);
+        }
+        if let Some(x) = self.sante {
+            w.bytes(&[x.fatigue, x.moral, x.faim, x.soif, x.usure, x.experience, x.etat]);
+        }
+    }
+    fn lire_reste(r: &mut Reader<'_>, numero: u32) -> Result<UniteVue> {
+        let (genre, pos, cap, d) = (r.u16()?, r.pos()?, r.u8()?, r.u8()?);
+        if d & 0x3F & !(U_TOUS | U_MUNITIONS | U_TOURELLE | U_SANTE) != 0 {
+            return Err(Invalid);
+        }
+        let but = if d & 0x80 != 0 { Some(r.pos()?) } else { None };
+        let vehicule = if d & 0x40 != 0 {
+            Some(EtatVehicule { carburant: r.u8()?, passagers: r.u8()?, perte: r.u8()? })
+        } else {
+            None
+        };
+        let mut munitions = [None; ARMES_VUES];
+        if d & U_MUNITIONS != 0 {
+            let n = usize::from(r.u8()?);
+            if !(1..=ARMES_VUES).contains(&n) {
+                return Err(Invalid);
+            }
+            for m in munitions.iter_mut().take(n) {
+                *m = Some(r.u8()?);
+            }
+        }
+        let tourelle = if d & U_TOURELLE != 0 { Some(r.u8()?) } else { None };
+        let sante = if d & U_SANTE != 0 {
+            let [fatigue, moral, faim, soif, usure, experience, etat] = r.bytes::<7>()?;
+            Some(SanteVue { fatigue, moral, faim, soif, usure, experience, etat })
+        } else {
+            None
+        };
+        Ok(UniteVue { numero, genre, pos, cap, drapeaux: d & U_TOUS, but, vehicule, munitions, tourelle, sante })
+    }
+}
+
+impl Numerote for AeronefVue {
+    fn numero(&self) -> u32 {
+        self.numero
+    }
+    fn ecrire_reste(&self, w: &mut Writer) {
+        w.u16(self.genre);
+        w.pos(self.pos);
+        w.u16(self.hauteur);
+        w.u8(self.cap);
+        let but = if self.but.is_some() { 0x80 } else { 0 };
+        let patrouille = if self.patrouille.is_some() { 0x40 } else { 0 };
+        let frappe = if self.frappe.is_some() { A_FRAPPE } else { 0 };
+        let emplacement = if self.emplacement.is_some() { A_EMPLACEMENT } else { 0 };
+        w.u8(self.phase as u8 | but | patrouille | frappe | emplacement);
+        w.bytes(&[self.carburant, self.passagers, self.emport, self.chargement, self.munitions]);
+        let fret = self.fret.map_or(0, |f| 0x10 | f.etape as u8 | if f.navette { 0x20 } else { 0 });
+        w.u8(fret | if self.pont.is_some() { 0x80 } else { 0 });
+        if let Some(b) = self.but {
+            w.pos(b);
+        }
+        if let Some(p) = &self.patrouille {
+            p.ecrire(w);
+        }
+        if let Some((de, vers)) = self.frappe {
+            w.pos(de);
+            w.pos(vers);
+        }
+        if let Some(e) = self.emplacement {
+            w.varint(u64::from(e));
+        }
+        if let Some(n) = self.pont {
+            w.varint(u64::from(n));
+        }
+    }
+    fn lire_reste(r: &mut Reader<'_>, numero: u32) -> Result<AeronefVue> {
+        let (genre, pos, hauteur, cap, d) = (r.u16()?, r.pos()?, r.u16()?, r.u8()?, r.u8()?);
+        let phase = PhaseVol::decode(d & A_PHASE)?;
+        let [carburant, passagers, emport, chargement, munitions] = r.bytes::<5>()?;
+        if usize::from(chargement) >= crate::catalogue::MAX_CHARGEMENTS {
+            return Err(Invalid);
+        }
+        let f = r.u8()?;
+        let fret = match f & 0x7f {
+            0 => None,
+            x if x & 0x50 == 0x10 => Some(FretVue { etape: EtapeFret::decode(x & 0x0f)?, navette: x & 0x20 != 0 }),
+            _ => return Err(Invalid),
+        };
+        let numero_suivant = |r: &mut Reader<'_>| Varint::lire(r);
+        let but = if d & 0x80 != 0 { Some(r.pos()?) } else { None };
+        let patrouille = if d & 0x40 != 0 { Some(Patrouille::lire(r)?) } else { None };
+        let frappe = if d & A_FRAPPE != 0 { Some((r.pos()?, r.pos()?)) } else { None };
+        let emplacement = if d & A_EMPLACEMENT != 0 { Some(numero_suivant(r)?) } else { None };
+        let pont = if f & 0x80 != 0 { Some(numero_suivant(r)?) } else { None };
+        Ok(AeronefVue {
+            numero,
+            genre,
+            pos,
+            hauteur,
+            cap,
+            phase,
+            carburant,
+            passagers,
+            but,
+            patrouille,
+            emport,
+            chargement,
+            frappe,
+            emplacement,
+            pont,
+            munitions,
+            fret,
+        })
+    }
+}
+
+impl Numerote for NavireVue {
+    fn numero(&self) -> u32 {
+        self.numero
+    }
+    fn ecrire_reste(&self, w: &mut Writer) {
+        w.u16(self.genre);
+        w.pos(self.pos);
+        w.u8(self.cap);
+        let but = if self.but.is_some() { 0x80 } else { 0 };
+        let patrouille = if self.patrouille.is_some() { 0x40 } else { 0 };
+        let navette = if self.navette.is_some() { 0x20 } else { 0 };
+        w.u8(u8::from(self.echoue) | but | patrouille | navette);
+        w.varint(u64::from(self.unites));
+        w.u8(self.embarcations);
+        w.varint(u64::from(self.tonnes));
+        w.varint(u64::from(self.rang));
+        if let Some(b) = self.but {
+            w.pos(b);
+        }
+        if let Some(p) = &self.patrouille {
+            p.ecrire(w);
+        }
+        if let Some(x) = &self.navette {
+            w.varint(u64::from(x.navire));
+            w.u8(x.etape as u8);
+        }
+    }
+    fn lire_reste(r: &mut Reader<'_>, numero: u32) -> Result<NavireVue> {
+        let (genre, pos, cap, d) = (r.u16()?, r.pos()?, r.u8()?, r.u8()?);
+        if d & 0x1e != 0 {
+            return Err(Invalid);
+        }
+        let unites = Varint::lire(r)?;
+        let embarcations = r.u8()?;
+        let (tonnes, rang) = (Varint::lire(r)?, Varint::lire(r)?);
+        let but = if d & 0x80 != 0 { Some(r.pos()?) } else { None };
+        let patrouille = if d & 0x40 != 0 { Some(Patrouille::lire(r)?) } else { None };
+        let navette = if d & 0x20 != 0 {
+            let navire = Varint::lire(r)?;
+            Some(NavetteVue { navire, etape: EtapeNavette::depuis(r.u8()?).ok_or(Invalid)? })
+        } else {
+            None
+        };
+        Ok(NavireVue {
+            numero,
+            genre,
+            pos,
+            cap,
+            echoue: d & 1 != 0,
+            but,
+            patrouille,
+            unites,
+            embarcations,
+            tonnes,
+            rang,
+            navette,
+        })
+    }
+}
+
+codec_struct!(TirVue { de: Position, vers: Paire<I16>, abat: Booleen, arme: U16, munition: U8, hauteur: U8 }
+    si vers.iter().all(|v| (-32_000..=32_000).contains(v))
+        && usize::from(munition) < crate::catalogue::MAX_MUNITIONS_ARME);
+
+codec_struct!(ExplosionVue { pos: Position, rayon: U16, incendiaire: Booleen });
+
+impl Numerote for MunitionVue {
+    fn numero(&self) -> u32 {
+        self.numero
+    }
+    fn ecrire_reste(&self, w: &mut Writer) {
+        w.u16(self.bombe);
+        w.pos(self.pos);
+        w.u16(self.hauteur);
+        w.u8(self.cap);
+        w.varint(u64::from(self.tireur));
+        w.pos(self.but);
+        w.u16(self.reste);
+    }
+    fn lire_reste(r: &mut Reader<'_>, numero: u32) -> Result<MunitionVue> {
+        let (bombe, pos, hauteur, cap) = (r.u16()?, r.pos()?, r.u16()?, r.u8()?);
+        let tireur = Varint::lire(r)?;
+        let (but, reste) = (r.pos()?, r.u16()?);
+        Ok(MunitionVue { numero, bombe, pos, hauteur, cap, tireur, but, reste })
+    }
+}
+
+impl Numerote for PlateformeVue {
+    fn numero(&self) -> u32 {
+        self.numero
+    }
+    fn ecrire_reste(&self, w: &mut Writer) {
+        w.pos(self.pos);
+        w.u16(self.hauteur);
+        w.u16(self.ressource);
+    }
+    fn lire_reste(r: &mut Reader<'_>, numero: u32) -> Result<PlateformeVue> {
+        Ok(PlateformeVue { numero, pos: r.pos()?, hauteur: r.u16()?, ressource: r.u16()? })
+    }
+}
+
+codec_struct!(BatimentVue { tile: Tuile, batiment: Varint, occupants: Suite<MAX_OCCUPANTS_VUS>, zombies: Varint });
+
+impl Cle for BatimentVue {
+    type Cle = (TileId, u64);
+    fn cle(&self) -> (TileId, u64) {
+        (self.tile, self.batiment)
+    }
+}

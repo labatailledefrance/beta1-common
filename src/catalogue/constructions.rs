@@ -1,0 +1,335 @@
+//! Constructions (CONSTRUCTIONS.md) et plans de pose.
+
+#[allow(unused_imports)]
+use super::*;
+
+/// Indice d'un type de construction dans le catalogue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct IdConstruction(pub u16);
+
+/// Catégorie d'une construction (CONSTRUCTIONS.md) : où le joueur la trouve.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Categorie {
+    /// Obstacles et défenses.
+    Defenses = 0,
+    /// Franchissement et circulation.
+    Franchissement = 1,
+    /// Logistique et soutien.
+    Soutien = 2,
+}
+
+impl Categorie {
+    /// Toutes, dans l'ordre des codes.
+    pub const TOUTES: [Categorie; 3] = [Categorie::Defenses, Categorie::Franchissement, Categorie::Soutien];
+}
+
+/// Type de construction compilé (CONSTRUCTIONS.md) : un élément, posé en chantier,
+/// que des bâtisseurs bâtissent avec des matériaux pris au dépôt. Mètres, secondes.
+///
+/// L'élément est un pavé : `longueur` le long de son axe (son cap), `largeur` en
+/// travers. Bâti, il ferme le passage de ses cases aux piétons, aux véhicules et
+/// aux zombies.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TypeConstruction {
+    /// Identifiant.
+    pub id: String,
+    /// Catégorie.
+    pub categorie: Categorie,
+    /// Longueur (m), le long de son axe.
+    pub longueur: f32,
+    /// Largeur (m), en travers.
+    pub largeur: f32,
+    /// Hauteur (m) : un élément empilé se pose à cette hauteur au-dessus du précédent.
+    pub hauteur: f32,
+    /// Niveaux au plus : 1, on n'empile rien dessus ; 2, un élément du même type peut s'y poser, etc.
+    pub niveaux: u8,
+    /// Matériaux à prendre au dépôt : (ressource, quantité), ressources strictement croissantes.
+    /// La terre, prise sur place, n'en fait pas partie.
+    pub cout: Vec<(IdRessource, f32)>,
+    /// Types d'unités qui la bâtissent, triés, sans doublon, au moins un.
+    pub batisseurs: Vec<IdUnite>,
+    /// Bâtisseurs présents au moins pour que le travail avance ; au-delà, chacun l'accélère, en
+    /// proportion, jusqu'au double de ce minimum (CONSTRUCTIONS.md, 2026-12-13).
+    pub batisseurs_min: u16,
+    /// Durée du travail (s) avec `batisseurs_min` bâtisseurs ; la moitié avec le double.
+    pub duree: f32,
+    /// Distance (m) sous laquelle le chantier prend ses matériaux à un dépôt, ou à un véhicule
+    /// logistique à l'arrêt, même hors de son rayon : les bâtisseurs les portent.
+    pub portee_materiaux: f32,
+    /// Bâtie, elle ne ferme pas le passage et ne coupe pas la vue (filet de camouflage,
+    /// emplacement d'avion).
+    pub franchissable: bool,
+    /// Emplacement d'avion : où stationne un avion, rattaché à une piste (bases aériennes).
+    pub emplacement: Option<Emplacement>,
+    /// Hôpital de campagne : on y opère les blessés graves (A-18).
+    pub hopital: Option<Hopital>,
+    /// Incinérateur : on y brûle les corps (A-16) ; un par commune au plus.
+    pub incinerateur: Option<Incinerateur>,
+}
+
+/// Ce qu'un incinérateur a de plus qu'une autre construction (A-16) : bâti, il est aussi un
+/// dépôt, où l'on porte les corps et le combustible.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Incinerateur {
+    /// Corps brûlés par heure, au plus.
+    pub debit: f32,
+    /// Distance où ses équipes cherchent les corps, dans sa commune (m).
+    pub portee: f32,
+    /// Combustible brûlé par corps : (ressource, quantité) ; sans combustible, il s'arrête.
+    /// Aucun : il brûle sans.
+    pub combustible: Option<(IdRessource, f32)>,
+}
+
+/// Ce qu'un hôpital de campagne a de plus qu'une autre construction (A-18).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Hopital {
+    /// Blessés opérés à la fois, au plus.
+    pub lits: u16,
+    /// Rayon où il prend les blessés (m).
+    pub rayon: f32,
+}
+
+/// Ce qu'un emplacement d'avion a de plus qu'une autre construction.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Emplacement {
+    /// Distance à l'axe d'une piste en dur sous laquelle il s'y rattache, à la pose (m) ;
+    /// au-delà de toute piste, la pose est refusée ([`crate::piste::rattacher`]).
+    pub portee: f32,
+    /// Gabarit : les avions qu'il accueille ([`Gabarit::accueille`]).
+    pub gabarit: Gabarit,
+}
+
+/// Niveaux d'empilement au plus d'un type de construction.
+pub const MAX_NIVEAUX: u8 = 4;
+
+/// Éléments au plus d'un plan.
+pub const MAX_ELEMENTS_PLAN: usize = 2048;
+
+/// Distance au pivot au plus d'un élément de plan, de part et d'autre (m).
+pub const MAX_DECALAGE_PLAN: f32 = 1000.0;
+
+/// Un plan (CONSTRUCTIONS.md, 2026-12-13) : un groupe de constructions (poste de combat, FOB)
+/// enregistré depuis l'éditeur de scénario, que le joueur pose d'un coup ; chaque élément
+/// devient un chantier. Les éléments sont donnés autour d'un pivot, au format des constructions
+/// du scénario.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Plan {
+    /// Identifiant.
+    pub id: String,
+    /// Éléments, dans l'ordre de pose (un élément empilé après celui du dessous) ; au moins un.
+    pub elements: Vec<ElementPlan>,
+}
+
+/// Un élément d'un [`Plan`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ElementPlan {
+    /// Type.
+    pub genre: IdConstruction,
+    /// Centre de l'emprise depuis le pivot (m, vers l'est et vers le nord), plan non tourné.
+    pub decalage: [f32; 2],
+    /// Cap de son axe (1/256 de tour depuis l'est, sens direct), plan non tourné.
+    pub cap: u8,
+    /// Niveau : 0 au sol, 1 sur un élément du même type, etc.
+    pub niveau: u8,
+}
+
+impl Plan {
+    /// Éléments du plan posé au pivot `pivot`, tourné de `tour` (1/256 de tour, sens direct) :
+    /// (type, centre, cap, niveau), dans l'ordre du plan. Même calcul au client et au serveur
+    /// (`libm`).
+    pub fn poser(&self, pivot: Pos, tour: u8) -> Vec<(IdConstruction, Pos, u8, u8)> {
+        let a = f32::from(tour) / 256.0 * std::f32::consts::TAU;
+        let (c, s) = (libm::cosf(a), libm::sinf(a));
+        self.elements
+            .iter()
+            .map(|e| {
+                let [x, y] = e.decalage;
+                (e.genre, pivot.offset([x * c - y * s, x * s + y * c]).normalized(), e.cap.wrapping_add(tour), e.niveau)
+            })
+            .collect()
+    }
+}
+
+impl TypeConstruction {
+    /// Écrit l'objet, après son identifiant.
+    pub(super) fn ecrire(&self, w: &mut Writer, _: &Contenu) {
+        w.u8(self.categorie as u8);
+        for v in [self.longueur, self.largeur, self.hauteur] {
+            w.f32(v);
+        }
+        w.u8(self.niveaux);
+        w.varint(self.cout.len() as u64);
+        for (ressource, quantite) in &self.cout {
+            w.u16(ressource.0);
+            w.f32(*quantite);
+        }
+        w.varint(self.batisseurs.len() as u64);
+        for b in &self.batisseurs {
+            w.u16(b.0);
+        }
+        w.u16(self.batisseurs_min);
+        w.f32(self.duree);
+        w.f32(self.portee_materiaux);
+        w.u8(u8::from(self.franchissable)
+            | if self.emplacement.is_some() { 2 } else { 0 }
+            | if self.hopital.is_some() { 4 } else { 0 }
+            | if self.incinerateur.is_some() { 8 } else { 0 });
+        if let Some(e) = self.emplacement {
+            w.f32(e.portee);
+            w.u8(e.gabarit as u8);
+        }
+        if let Some(h) = self.hopital {
+            w.u16(h.lits);
+            w.f32(h.rayon);
+        }
+        if let Some(i) = self.incinerateur {
+            w.f32(i.debit);
+            w.f32(i.portee);
+            match i.combustible {
+                Some((r, q)) => {
+                    w.u8(1);
+                    w.u16(r.0);
+                    w.f32(q);
+                }
+                None => w.u8(0),
+            }
+        }
+    }
+
+    /// Lit l'objet d'identifiant `id`, après son identifiant ; il désigne des objets déjà lus.
+    pub(super) fn lire(r: &mut Reader<'_>, c: &Contenu, id: String) -> Result<TypeConstruction> {
+        let categorie = match r.u8()? {
+            0 => Categorie::Defenses,
+            1 => Categorie::Franchissement,
+            2 => Categorie::Soutien,
+            _ => return Err(Invalid),
+        };
+        let (longueur, largeur, hauteur) = (fini(r)?, fini(r)?, fini(r)?);
+        let niveaux = r.u8()?;
+        let k = r.count()?;
+        let mut cout: Vec<(IdRessource, f32)> = Vec::with_capacity(k / 8);
+        for _ in 0..k {
+            let x = ressource(r, c)?;
+            let quantite = fini(r)?;
+            if quantite <= 0.0 || cout.last().is_some_and(|(p, _)| *p >= x) {
+                return Err(Invalid);
+            }
+            cout.push((x, quantite));
+        }
+        let k = r.count()?;
+        let mut batisseurs: Vec<IdUnite> = Vec::with_capacity(k / 2);
+        for _ in 0..k {
+            let b = IdUnite(r.u16()?);
+            if b.0 as usize >= c.unites.len() || batisseurs.last().is_some_and(|p| *p >= b) {
+                return Err(Invalid);
+            }
+            batisseurs.push(b);
+        }
+        let batisseurs_min = r.u16()?;
+        let duree = fini(r)?;
+        let portee_materiaux = fini(r)?;
+        let drapeaux = r.u8()?;
+        if drapeaux & !15 != 0 {
+            return Err(Invalid);
+        }
+        let emplacement = if drapeaux & 2 != 0 {
+            let portee = fini(r)?;
+            if portee <= 0.0 {
+                return Err(Invalid);
+            }
+            Some(Emplacement { portee, gabarit: Gabarit::lire(r)? })
+        } else {
+            None
+        };
+        let hopital = if drapeaux & 4 != 0 {
+            let (lits, rayon) = (r.u16()?, fini(r)?);
+            if lits == 0 || rayon <= 0.0 {
+                return Err(Invalid);
+            }
+            Some(Hopital { lits, rayon })
+        } else {
+            None
+        };
+        let incinerateur = if drapeaux & 8 != 0 {
+            let (debit, portee) = (fini(r)?, fini(r)?);
+            let combustible = match r.u8()? {
+                0 => None,
+                1 => {
+                    let x = ressource(r, c)?;
+                    let q = fini(r)?;
+                    if q <= 0.0 {
+                        return Err(Invalid);
+                    }
+                    Some((x, q))
+                }
+                _ => return Err(Invalid),
+            };
+            if debit <= 0.0 || portee <= 0.0 {
+                return Err(Invalid);
+            }
+            Some(Incinerateur { debit, portee, combustible })
+        } else {
+            None
+        };
+        let valide = [longueur, largeur, hauteur].iter().all(|v| *v > 0.0)
+            && (1..=MAX_NIVEAUX).contains(&niveaux)
+            && !batisseurs.is_empty()
+            && batisseurs_min >= 1
+            && duree > 0.0
+            && portee_materiaux >= 0.0;
+        if !valide {
+            return Err(Invalid);
+        }
+        Ok(TypeConstruction {
+            id,
+            categorie,
+            longueur,
+            largeur,
+            hauteur,
+            niveaux,
+            cout,
+            batisseurs,
+            batisseurs_min,
+            duree,
+            portee_materiaux,
+            franchissable: drapeaux & 1 != 0,
+            emplacement,
+            hopital,
+            incinerateur,
+        })
+    }
+}
+
+impl Plan {
+    /// Écrit l'objet, après son identifiant.
+    pub(super) fn ecrire(&self, w: &mut Writer, _: &Contenu) {
+        w.varint(self.elements.len() as u64);
+        for e in &self.elements {
+            w.u16(e.genre.0);
+            w.f32(e.decalage[0]);
+            w.f32(e.decalage[1]);
+            w.u8(e.cap);
+            w.u8(e.niveau);
+        }
+    }
+
+    /// Lit l'objet d'identifiant `id`, après son identifiant ; il désigne des objets déjà lus.
+    pub(super) fn lire(r: &mut Reader<'_>, c: &Contenu, id: String) -> Result<Plan> {
+        let k = r.count()?;
+        if k == 0 || k > MAX_ELEMENTS_PLAN {
+            return Err(Invalid);
+        }
+        let mut elements = Vec::with_capacity(k);
+        for _ in 0..k {
+            let genre = IdConstruction(r.u16()?);
+            let decalage = [fini(r)?, fini(r)?];
+            let (cap, niveau) = (r.u8()?, r.u8()?);
+            let niveaux = c.constructions.get(genre.0 as usize).ok_or(Invalid)?.niveaux;
+            if niveau >= niveaux || decalage.iter().any(|v| v.abs() > MAX_DECALAGE_PLAN) {
+                return Err(Invalid);
+            }
+            elements.push(ElementPlan { genre, decalage, cap, niveau });
+        }
+        Ok(Plan { id, elements })
+    }
+}

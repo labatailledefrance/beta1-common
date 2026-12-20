@@ -19,10 +19,10 @@
 //! Enveloppe : [`crate::fichier`], signature `B1ME`. Entre deux échéances et
 //! entre deux points, la météo est interpolée ([`Prevision::au_point`]).
 
-use crate::codec::{Invalid, Reader, Result, Writer};
+use crate::codec::{Codec, Invalid, Reader, Result, Writer};
 use crate::fichier;
 use crate::geodesie::Geo;
-use crate::protocol::{MeteoLocale, ecrire_meteo, lire_meteo};
+use crate::protocol::MeteoLocale;
 
 /// Signature du fichier.
 pub const MAGIC: &[u8; 4] = b"B1ME";
@@ -227,7 +227,7 @@ impl Prevision {
             w.u16(g.colonnes);
         }
         for v in &self.valeurs {
-            ecrire_meteo(&mut w, v);
+            v.ecrire(&mut w);
         }
         w.buf
     }
@@ -251,7 +251,7 @@ impl Prevision {
             return Err(Invalid);
         }
         for v in &mut p.valeurs {
-            *v = lire_meteo(&mut r)?;
+            *v = MeteoLocale::lire(&mut r)?;
         }
         r.finish()?;
         Ok(p)

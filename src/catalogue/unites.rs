@@ -1,0 +1,283 @@
+//! Types d'unités : soldats et véhicules terrestres, motorisation, fret.
+
+#[allow(unused_imports)]
+use super::*;
+
+/// Indice d'un type d'unité dans le catalogue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct IdUnite(pub u16);
+
+/// Type d'unité compilé (UNITS.md) : un soldat, ou un véhicule terrestre (avec sa [`Motorisation`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct TypeUnite {
+    /// Identifiant.
+    pub id: String,
+    /// Classe d'itinéraire sur le réseau routier.
+    pub itineraire: IdItineraire,
+    /// Vitesse de marche (m/s).
+    pub vitesse_marche: f32,
+    /// Vitesse de course (m/s).
+    pub vitesse_course: f32,
+    /// Armes, la principale d'abord ([`MAX_ARMES_UNITE`] au plus, chacune une fois).
+    pub armes: Vec<Dotation>,
+    /// Motorisation, pour un véhicule : carburant, passagers.
+    pub vehicule: Option<Motorisation>,
+    /// Seuil de l'alerte « munitions basses » (D-04) : part de la dotation, dans [0, 1],
+    /// comparée arme par arme.
+    pub seuil_alerte: f32,
+    /// Équipe sanitaire (A-16) : elle manipule les corps sans risque de tomber malade.
+    pub sanitaire: bool,
+    /// Poste à l'arrière d'un amputé de ce type, pertinent pour son métier (A-18) : un autre
+    /// type d'unité, non combattant ; sans poste, l'amputé devient blessé de guerre.
+    pub reaffectation: Option<IdUnite>,
+    /// Infirmier de combat (A-18), un fantassin : il soigne les blessés légers à portée avec
+    /// sa trousse et stabilise les blessés graves ([`ReglesSante`]).
+    pub infirmier: bool,
+    /// JTAC : distance (m) sous laquelle il guide une frappe (bombe, obus, roquette) sur son
+    /// point visé, qui a alors la précision de sa bombe ; 0 : il ne guide pas.
+    pub guidage: f32,
+    /// Rayon (m) de ses drones de reconnaissance : les tiles à cette distance s'activent ;
+    /// 0 : sans drones.
+    pub reconnaissance: f32,
+    /// Expérience au départ, dans [0, 1] (A-18) : celle des forces spéciales.
+    pub experience: f32,
+}
+
+/// Armes d'une unité au plus.
+pub const MAX_ARMES_UNITE: usize = 4;
+
+/// Hauteur de croisière au plus d'un aéronef armé (m) : celle d'un tir vu par le client.
+pub const HAUTEUR_TIR_MAX: f32 = 255.0;
+
+/// Portée de guidage d'un JTAC au plus (m).
+pub const GUIDAGE_MAX: f32 = 20_000.0;
+
+/// Rayon des drones de reconnaissance au plus (m) : il active les tiles qu'il couvre.
+pub const RECONNAISSANCE_MAX: f32 = 5_000.0;
+
+impl TypeUnite {
+    /// Arme principale, s'il en a une.
+    pub fn arme(&self) -> Option<IdArme> {
+        self.armes.first().map(|d| d.arme)
+    }
+}
+
+/// Motorisation d'un véhicule terrestre (SYSTEMES, véhicules) : il roule tant
+/// qu'il a du carburant, emporte des passagers et s'entend. Mètres, secondes, litres.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Motorisation {
+    /// Passagers au plus (l'équipage n'en fait pas partie).
+    pub places: u16,
+    /// Carburant.
+    pub carburant: IdRessource,
+    /// Contenance du réservoir (L).
+    pub reservoir: f32,
+    /// Consommation en roulant (L/m).
+    pub consommation: f32,
+    /// Débit du plein à l'arrêt, depuis un dépôt (L/s).
+    pub debit_plein: f32,
+    /// Portée du bruit du moteur en marche (m) : les zombies qui l'entendent y vont.
+    pub portee_bruit: f32,
+    /// Écart entre deux véhicules d'une formation, ou au déploiement (m).
+    pub ecart: f32,
+    /// Gabarit au sol : longueur hors tout (m), canon compris.
+    pub longueur: f32,
+    /// Gabarit au sol : largeur hors tout (m), au plus la longueur.
+    pub largeur: f32,
+    /// Vitesse de rotation de la tourelle (rad/s) ; 0 : pas de tourelle.
+    pub vitesse_tourelle: f32,
+    /// Seuil de l'alerte « carburant bas » (D-04) : part du réservoir, dans [0, 1].
+    pub seuil_alerte: f32,
+    /// Surpressions de crête (psi) qui l'immobilisent puis le détruisent (G-05) : les seuils de sa
+    /// catégorie de blindage ; sa barre de vie perdue (sur 255) en suit la part ([`IMMOBILISE`]).
+    pub souffle: [f32; 2],
+    /// Fret : ce qu'il emporte en plus de ses passagers et des munitions de ses armes ;
+    /// `None` : rien (un blindé). Un véhicule qui a du fret est un véhicule logistique.
+    pub fret: Option<Fret>,
+}
+
+/// Barre de vie perdue (sur 255) à partir de laquelle un véhicule est immobilisé : la moitié.
+pub const IMMOBILISE: u8 = 128;
+
+/// Fret d'un véhicule logistique (SYSTEMES, cargaison ; D-05) : des lots de ressources,
+/// limités par la masse et le volume, et une citerne pour un liquide à la fois.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Fret {
+    /// Charge utile (kg) : masse au plus des lots, citerne comprise.
+    pub masse: f32,
+    /// Volume utile du plateau (L), hors citerne.
+    pub volume: f32,
+    /// Contenance de la citerne (L), pour une ressource comptée au litre ; 0 : pas de citerne
+    /// (un liquide voyage alors en jerricans ou en fûts sur le plateau).
+    pub citerne: f32,
+    /// Débit du chargement et du déchargement (kg/s) : grue, hayon, équipage.
+    pub debit: f32,
+}
+
+pub(super) fn ecrire_fret(w: &mut Writer, fret: &Option<Fret>) {
+    match fret {
+        None => w.u8(0),
+        Some(f) => {
+            w.u8(1);
+            for x in [f.masse, f.volume, f.citerne, f.debit] {
+                w.f32(x);
+            }
+        }
+    }
+}
+
+/// Lit ce qu'écrit [`ecrire_fret`] : charge utile et débit positifs, volume et citerne positifs ou nuls.
+pub(super) fn lire_fret(r: &mut Reader<'_>) -> Result<Option<Fret>> {
+    match r.u8()? {
+        0 => Ok(None),
+        1 => {
+            let f = Fret { masse: fini(r)?, volume: fini(r)?, citerne: fini(r)?, debit: fini(r)? };
+            if !(f.masse > 0.0 && f.volume >= 0.0 && f.citerne >= 0.0 && f.debit > 0.0) {
+                return Err(Invalid);
+            }
+            Ok(Some(f))
+        }
+        _ => Err(Invalid),
+    }
+}
+
+impl TypeUnite {
+    /// Écrit l'objet, après son identifiant.
+    pub(super) fn ecrire(&self, w: &mut Writer, c: &Contenu) {
+        w.u8(self.itineraire.0);
+        w.f32(self.vitesse_marche);
+        w.f32(self.vitesse_course);
+        w.f32(self.seuil_alerte);
+        w.u8(self.armes.len() as u8);
+        for d in &self.armes {
+            ecrire_dotation(w, d, c);
+        }
+        match &self.vehicule {
+            None => w.u8(0),
+            Some(v) => {
+                w.u8(1);
+                w.u16(v.places);
+                w.u16(v.carburant.0);
+                for x in [v.reservoir, v.consommation, v.debit_plein, v.portee_bruit, v.ecart, v.longueur, v.largeur] {
+                    w.f32(x);
+                }
+                for x in [v.vitesse_tourelle, v.seuil_alerte, v.souffle[0], v.souffle[1]] {
+                    w.f32(x);
+                }
+                ecrire_fret(w, &v.fret);
+            }
+        }
+        let drapeaux =
+            u8::from(self.sanitaire) | u8::from(self.reaffectation.is_some()) << 1 | u8::from(self.infirmier) << 2;
+        w.u8(drapeaux);
+        if let Some(x) = self.reaffectation {
+            w.u16(x.0);
+        }
+        for v in [self.guidage, self.reconnaissance, self.experience] {
+            w.f32(v);
+        }
+    }
+
+    /// Lit l'objet d'identifiant `id`, après son identifiant ; il désigne des objets déjà lus.
+    pub(super) fn lire(r: &mut Reader<'_>, c: &Contenu, id: String) -> Result<TypeUnite> {
+        let itineraire = IdItineraire(r.u8()?);
+        let vitesse_marche = fini(r)?;
+        let vitesse_course = fini(r)?;
+        let seuil_alerte = fini(r)?;
+        if itineraire.0 as usize >= c.itineraires.len()
+            || vitesse_marche <= 0.0
+            || vitesse_course < vitesse_marche
+            || !(0.0..=1.0).contains(&seuil_alerte)
+        {
+            return Err(Invalid);
+        }
+        let n_armes = usize::from(r.u8()?);
+        if n_armes > MAX_ARMES_UNITE {
+            return Err(Invalid);
+        }
+        let mut armes: Vec<Dotation> = Vec::with_capacity(n_armes);
+        for _ in 0..n_armes {
+            let d = lire_dotation(r, c)?;
+            if armes.iter().any(|x| x.arme == d.arme) {
+                return Err(Invalid);
+            }
+            armes.push(d);
+        }
+        let vehicule = match r.u8()? {
+            0 => None,
+            1 => {
+                let places = r.u16()?;
+                let carburant = ressource(r, c)?;
+                let (reservoir, consommation, debit_plein) = (fini(r)?, fini(r)?, fini(r)?);
+                let (portee_bruit, ecart) = (fini(r)?, fini(r)?);
+                let (longueur, largeur) = (fini(r)?, fini(r)?);
+                let (vitesse_tourelle, seuil_alerte) = (fini(r)?, fini(r)?);
+                let souffle = [fini(r)?, fini(r)?];
+                let fret = lire_fret(r)?;
+                let valide = vitesse_tourelle >= 0.0
+                    && (0.0..=1.0).contains(&seuil_alerte)
+                    && reservoir.min(debit_plein).min(ecart).min(largeur) > 0.0
+                    && consommation >= 0.0
+                    && portee_bruit >= 0.0
+                    && 0.0 < souffle[0]
+                    && souffle[0] <= souffle[1]
+                    && largeur <= longueur;
+                if !valide {
+                    return Err(Invalid);
+                }
+                Some(Motorisation {
+                    places,
+                    carburant,
+                    reservoir,
+                    consommation,
+                    debit_plein,
+                    portee_bruit,
+                    ecart,
+                    longueur,
+                    largeur,
+                    vitesse_tourelle,
+                    seuil_alerte,
+                    souffle,
+                    fret,
+                })
+            }
+            _ => return Err(Invalid),
+        };
+        // Une arme en tourelle demande un véhicule qui a une tourelle.
+        let tourelle = vehicule.as_ref().is_some_and(|v| v.vitesse_tourelle > 0.0);
+        if armes.iter().any(|d| c.armes[d.arme.0 as usize].tourelle) && !tourelle {
+            return Err(Invalid);
+        }
+        let drapeaux = r.u8()?;
+        if drapeaux & !7 != 0 {
+            return Err(Invalid);
+        }
+        // Vérifiée une fois tous les types lus : elle peut viser un type d'après.
+        let reaffectation = if drapeaux & 2 != 0 { Some(IdUnite(r.u16()?)) } else { None };
+        let infirmier = drapeaux & 4 != 0;
+        let (guidage, reconnaissance, experience) = (fini(r)?, fini(r)?, fini(r)?);
+        // Un infirmier est un fantassin ; drones et guidage à portée bornée.
+        let valide = !(infirmier && vehicule.is_some())
+            && (0.0..=GUIDAGE_MAX).contains(&guidage)
+            && (0.0..=RECONNAISSANCE_MAX).contains(&reconnaissance)
+            && (0.0..=1.0).contains(&experience);
+        if !valide {
+            return Err(Invalid);
+        }
+        Ok(TypeUnite {
+            id,
+            itineraire,
+            vitesse_marche,
+            vitesse_course,
+            armes,
+            vehicule,
+            seuil_alerte,
+            sanitaire: drapeaux & 1 != 0,
+            reaffectation,
+            infirmier,
+            guidage,
+            reconnaissance,
+            experience,
+        })
+    }
+}

@@ -902,6 +902,33 @@ fn regression_fuzzing_numero_d_aeronef_au_bout_de_u64() {
     assert!(ServerMessage::decode(&b).is_err());
 }
 
+#[test]
+fn regression_fuzzing_comptes_ecart_de_ligne_enorme() {
+    // Trouvé par le fuzzing différentiel du codec (2026-12-20) : dans la même colonne, un écart
+    // de ligne proche de i64::MAX faisait déborder l'addition (panique en débogage).
+    let mut w = Writer::default();
+    w.u8(6);
+    w.u64(1);
+    w.varint(2);
+    w.tile(TileId { ix: 146, iy: 6839 });
+    w.u8(1);
+    w.varint(0);
+    w.varint(i64::MAX as u64);
+    w.u8(1);
+    assert!(ServerMessage::decode(&w.buf).is_err());
+    // Écart de colonne aussi : refusé sans paniquer.
+    let mut w = Writer::default();
+    w.u8(6);
+    w.u64(1);
+    w.varint(2);
+    w.tile(TileId { ix: 146, iy: 6839 });
+    w.u8(1);
+    w.varint(i64::MAX as u64);
+    w.svarint(6840);
+    w.u8(1);
+    assert!(ServerMessage::decode(&w.buf).is_err());
+}
+
 fn huit() -> beta1_common::protocol::Patrouille {
     use beta1_common::protocol::{Forme, Patrouille};
     Patrouille { centre: BREST, rayon: 1500, axe: 32, forme: Forme::Huit }
