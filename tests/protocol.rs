@@ -621,7 +621,7 @@ fn unites_et_tirs() {
         tourelle: None,
         sante: None,
     };
-    let vbci = EtatVehicule { carburant: 180, passagers: 9 };
+    let vbci = EtatVehicule { carburant: 180, passagers: 9, perte: 40 };
     let tir = TirVue::new(BREST, 150.2, BREST.offset([123.45, -67.8]), true, 3, 1).unwrap();
     assert!((tir.vers().distance(BREST.offset([123.45, -67.8]))) < 0.08);
     assert!(TirVue::new(BREST, 0.0, BREST.offset([3300.0, 0.0]), false, 0, 0).is_none());

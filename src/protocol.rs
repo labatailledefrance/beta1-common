@@ -1262,6 +1262,8 @@ pub struct EtatVehicule {
     pub carburant: u8,
     /// Passagers à bord.
     pub passagers: u8,
+    /// Barre de vie perdue, sur 255 (G-05) : immobilisé dès [`crate::catalogue::IMMOBILISE`], détruit à 255.
+    pub perte: u8,
 }
 
 /// Une unité vue par le client.
@@ -2513,10 +2515,7 @@ impl ServerMessage {
                     w.u8(p.ve);
                 });
                 ecrire_numeros(&mut w, corrections.iter().map(|c| (c.n, c)), |w, c| {
-                    w.u8(c.d[0] as u8);
-                    w.u8(c.d[1] as u8);
-                    w.u8(c.cap);
-                    w.u8(c.ve);
+                    w.bytes(&[c.d[0] as u8, c.d[1] as u8, c.cap, c.ve]);
                 });
             }
             ServerMessage::Densites { tick, tiles } => {
@@ -2578,8 +2577,7 @@ impl ServerMessage {
                         w.pos(b);
                     }
                     if let Some(v) = u.vehicule {
-                        w.u8(v.carburant);
-                        w.u8(v.passagers);
+                        w.bytes(&[v.carburant, v.passagers, v.perte]);
                     }
                     if n_mun > 0 {
                         w.u8(n_mun as u8);
@@ -2607,8 +2605,7 @@ impl ServerMessage {
                     let frappe = if a.frappe.is_some() { A_FRAPPE } else { 0 };
                     let emplacement = if a.emplacement.is_some() { A_EMPLACEMENT } else { 0 };
                     w.u8(a.phase as u8 | if a.but.is_some() { 0x80 } else { 0 } | patrouille | frappe | emplacement);
-                    w.u8(a.carburant);
-                    w.u8(a.passagers);
+                    w.bytes(&[a.carburant, a.passagers]);
                     w.u8(a.emport);
                     w.u8(a.chargement);
                     w.u8(a.munitions);
@@ -3268,7 +3265,7 @@ impl ServerMessage {
                     }
                     let but = if d & 0x80 != 0 { Some(r.pos()?) } else { None };
                     let vehicule = if d & 0x40 != 0 {
-                        Some(EtatVehicule { carburant: r.u8()?, passagers: r.u8()? })
+                        Some(EtatVehicule { carburant: r.u8()?, passagers: r.u8()?, perte: r.u8()? })
                     } else {
                         None
                     };
