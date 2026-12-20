@@ -87,19 +87,20 @@ pub struct Nuage {
 
 // ---------------------------------------------------------------------------- Brode 1987
 
-impl crate::catalogue::TypeBombe {
-    /// Son explosion, sans éclats (G-05) : aérienne pour une charge nucléaire, au sol sinon.
-    pub fn explosion(&self) -> Explosion {
-        match &self.nucleaire {
-            Some(n) => Explosion::new(n.kt, n.hauteur),
-            None => Explosion::chimique(self.rendement, 0.0),
+impl crate::catalogue::Charge {
+    /// La loi de son explosion, sans éclats (G-05) : nucléaire ou chimique, à sa hauteur.
+    pub fn loi(&self) -> Explosion {
+        if self.nucleaire {
+            Explosion::new(self.rendement * 1.0e-6, self.hauteur)
+        } else {
+            Explosion::chimique(self.rendement, self.hauteur)
         }
     }
 
-    /// Distance de sécurité (m) autour de l'impact : jusqu'où ses éclats portent, ou son souffle
-    /// atteint encore `blessure` (psi), la surpression qui blesse un humain (G-05).
+    /// Distance de sécurité (m) autour du point d'impact : jusqu'où ses éclats portent, ou son
+    /// souffle atteint encore `blessure` (psi), la surpression qui blesse un humain (G-05).
     pub fn securite(&self, blessure: f32) -> f32 {
-        self.explosion().portee_surpression(blessure * PSI).max(self.rayon_eclats)
+        self.loi().portee_surpression(blessure * PSI).max(self.eclats.map_or(0.0, |e| e.rayon))
     }
 }
 

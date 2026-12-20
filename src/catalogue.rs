@@ -22,7 +22,7 @@ use crate::codec::{Invalid, Reader, Result, Writer};
 mod bombes;
 use crate::geo::{Pos, TileId, ZONES};
 pub use crate::protocol::Echelon;
-pub use bombes::{Balistique, ChargeNucleaire, IdBombe, MAX_TETES, ReglesCtm, TypeBombe};
+pub use bombes::{ArmeNucleaire, Balistique, Charge, Eclats, IdBombe, MAX_TETES, ReglesCtm, TypeBombe};
 
 /// Version de l'encodage binaire du catalogue.
 pub const FORMAT: u8 = 31;

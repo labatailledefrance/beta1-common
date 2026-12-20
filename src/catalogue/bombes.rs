@@ -1,5 +1,9 @@
-//! Bombes, obus, roquettes et missiles du catalogue (G-05) : leur vol, leur explosion, leur
-//! charge nucléaire ; leur encodage dans le catalogue envoyé au handshake.
+//! Bombes, obus, roquettes et missiles du catalogue (G-05) : leur vol, leur **charge** (ce que
+//! fait leur explosion), l'arme nucléaire ; leur encodage dans le catalogue envoyé au handshake.
+//!
+//! Une explosion est une explosion : sa charge dit tout ce qu'elle fait, en parties que chaque
+//! domaine lit pour lui : le souffle toujours ([`Charge::loi`]), et s'il y a lieu ses éclats, sa
+//! part incendiaire, son éclair nucléaire.
 
 use super::{IdRessource, IdUnite, fini, ressource};
 use crate::codec::{Invalid, Reader, Result, Writer};
@@ -25,32 +29,46 @@ pub struct TypeBombe {
     pub precision: f32,
     /// Écart de l'impact au point visé, au plus (m), sans JTAC : au moins la précision.
     pub ecart_sans_guidage: f32,
-    /// Rendement de sa charge (kg d'équivalent TNT, [`TypeBombe::explosion`]) ; 0 : charge nucléaire.
+    /// Sa charge : ce que fait son explosion (une par tête).
+    pub charge: Charge,
+    /// Arme nucléaire (G-05, H-04) : têtes, tir balistique ; sa charge est nucléaire.
+    pub nucleaire: Option<ArmeNucleaire>,
+}
+
+/// Charge d'une arme (G-05) : ce que fait son explosion, pour chaque domaine qui la subit.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Charge {
+    /// Rendement (kg d'équivalent TNT), dans ]0, 10¹²].
     pub rendement: f32,
-    /// Rayon de ses éclats (m), qui blessent les humains à découvert ; 0 : sans éclats.
-    pub rayon_eclats: f32,
-    /// Chance que ses éclats touchent la tête d'un zombie au point d'impact (0 à 1), de moins en
-    /// moins jusqu'au bord de leur rayon (G-05).
-    pub tete_eclats: f32,
-    /// Rayon où elle allume la végétation (m) ; 0 : elle n'allume rien.
-    pub rayon_feu: f32,
-    /// Portée du bruit de l'explosion (m) : les zombies qui l'entendent y vont.
-    pub portee_bruit: f32,
-    /// Charge nucléaire (G-05) : à la place du rendement, une explosion aérienne au-dessus de
-    /// chaque point visé, dont le serveur tire feux, dégâts et victimes.
-    pub nucleaire: Option<ChargeNucleaire>,
+    /// Hauteur de l'explosion au-dessus du sol (m), dans [0, 5000] ; 0 : au sol.
+    pub hauteur: f32,
+    /// Portée de son bruit (m) : les zombies qui l'entendent y vont.
+    pub bruit: f32,
+    /// Ses éclats, s'il en a.
+    pub eclats: Option<Eclats>,
+    /// Rayon où elle allume la végétation (m), si elle est incendiaire.
+    pub incendiaire: Option<f32>,
+    /// Nucléaire : la moitié environ de son rendement dans le souffle, le tiers en chaleur
+    /// (éclair, fluence) ; chimique sinon, tout dans le souffle.
+    pub nucleaire: bool,
+}
+
+/// Éclats d'une charge (G-05) : ils blessent les humains à découvert et peuvent toucher la tête
+/// des zombies, de moins en moins jusqu'au bord de leur rayon.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Eclats {
+    /// Rayon (m).
+    pub rayon: f32,
+    /// Chance de toucher la tête d'un zombie au point d'impact, dans [0, 1].
+    pub tete: f32,
 }
 
 /// Têtes au plus d'un missile à têtes multiples (MIRV).
 pub const MAX_TETES: usize = 16;
 
-/// Charge nucléaire d'une bombe ou d'un missile (G-05) : explosion aérienne.
+/// Arme nucléaire (G-05, H-04) : ce qui la distingue d'une autre, hors de sa charge.
 #[derive(Debug, Clone, PartialEq)]
-pub struct ChargeNucleaire {
-    /// Rendement d'une tête (kt), dans ]0, 1000].
-    pub kt: f32,
-    /// Hauteur de l'explosion au-dessus du sol (m), dans [0, 5000].
-    pub hauteur: f32,
+pub struct ArmeNucleaire {
     /// Têtes, de 1 à [`MAX_TETES`] : une cible chacune, choisie par le joueur (MIRV).
     pub tetes: u8,
     /// Missile balistique tiré d'un SNLE ; `None` : tiré d'un avion, comme une bombe.
@@ -92,17 +110,19 @@ pub struct ReglesCtm {
 /// Écrit une bombe (après son identifiant, écrit par l'appelant).
 pub(super) fn ecrire(w: &mut Writer, b: &TypeBombe) {
     w.u16(b.munition.0);
-    for v in [b.portee_largage, b.vitesse, b.precision, b.rendement, b.rayon_eclats, b.rayon_feu, b.portee_bruit] {
+    let c = &b.charge;
+    let (eclats, tete) = c.eclats.map_or((0.0, 0.0), |e| (e.rayon, e.tete));
+    for v in [b.portee_largage, b.vitesse, b.precision, b.ecart_sans_guidage, c.rendement, c.hauteur, c.bruit] {
         w.f32(v);
     }
-    w.f32(b.ecart_sans_guidage);
-    w.f32(b.tete_eclats);
+    for v in [eclats, tete, c.incendiaire.unwrap_or(0.0)] {
+        w.f32(v);
+    }
+    w.u8(u8::from(c.nucleaire));
     match &b.nucleaire {
         None => w.u8(0),
         Some(n) => {
             w.u8(n.tetes);
-            w.f32(n.kt);
-            w.f32(n.hauteur);
             match &n.balistique {
                 None => w.u8(0),
                 Some(x) => {
@@ -125,16 +145,24 @@ pub(super) fn ecrire(w: &mut Writer, b: &TypeBombe) {
 /// Lit une bombe d'identifiant `id`.
 pub(super) fn lire(r: &mut Reader<'_>, c: &super::Contenu, id: String) -> Result<TypeBombe> {
     let munition = ressource(r, c)?;
-    let (portee_largage, vitesse, precision) = (fini(r)?, fini(r)?, fini(r)?);
-    let (rendement, rayon_eclats, rayon_feu, portee_bruit) = (fini(r)?, fini(r)?, fini(r)?, fini(r)?);
-    let (ecart_sans_guidage, tete_eclats) = (fini(r)?, fini(r)?);
+    let (portee_largage, vitesse, precision, ecart_sans_guidage) = (fini(r)?, fini(r)?, fini(r)?, fini(r)?);
+    let (rendement, hauteur, bruit) = (fini(r)?, fini(r)?, fini(r)?);
+    let (eclats, tete, incendiaire) = (fini(r)?, fini(r)?, fini(r)?);
+    let charge = Charge {
+        rendement,
+        hauteur,
+        bruit,
+        eclats: (eclats > 0.0).then_some(Eclats { rayon: eclats, tete }),
+        incendiaire: (incendiaire > 0.0).then_some(incendiaire),
+        nucleaire: match r.u8()? {
+            0 => false,
+            1 => true,
+            _ => return Err(Invalid),
+        },
+    };
     let nucleaire = match r.u8()? {
         0 => None,
         tetes if usize::from(tetes) <= MAX_TETES => {
-            let (kt, hauteur) = (fini(r)?, fini(r)?);
-            if !(kt > 0.0 && kt <= 1000.0 && (0.0..=5000.0).contains(&hauteur)) {
-                return Err(Invalid);
-            }
             let balistique = match r.u8()? {
                 0 => None,
                 1 => {
@@ -167,7 +195,7 @@ pub(super) fn lire(r: &mut Reader<'_>, c: &super::Contenu, id: String) -> Result
                 }
                 _ => return Err(Invalid),
             };
-            Some(ChargeNucleaire { kt, hauteur, tetes, balistique })
+            Some(ArmeNucleaire { tetes, balistique })
         }
         _ => return Err(Invalid),
     };
@@ -178,25 +206,14 @@ pub(super) fn lire(r: &mut Reader<'_>, c: &super::Contenu, id: String) -> Result
     let valide = portee_largage > 0.0
         && vitesse > 0.0
         && ecart_sans_guidage >= precision
-        && (0.0..=1.0e6).contains(&rendement)
-        && (rendement > 0.0) != nucleaire.is_some()
-        && [precision, rayon_eclats, rayon_feu, portee_bruit].iter().all(|&x| x >= 0.0)
-        && (0.0..=1.0).contains(&tete_eclats);
+        && rendement > 0.0
+        && rendement <= 1.0e12
+        && (0.0..=5000.0).contains(&hauteur)
+        && [precision, eclats, incendiaire, bruit].iter().all(|&x| x >= 0.0)
+        && (0.0..=1.0).contains(&tete)
+        && charge.nucleaire == nucleaire.is_some();
     if !valide {
         return Err(Invalid);
     }
-    Ok(TypeBombe {
-        id,
-        munition,
-        portee_largage,
-        vitesse,
-        precision,
-        ecart_sans_guidage,
-        rendement,
-        rayon_eclats,
-        tete_eclats,
-        rayon_feu,
-        portee_bruit,
-        nucleaire,
-    })
+    Ok(TypeBombe { id, munition, portee_largage, vitesse, precision, ecart_sans_guidage, charge, nucleaire })
 }
