@@ -73,6 +73,14 @@
 use crate::codec::{Invalid, Reader, Result, Writer};
 use crate::geo::{Pos, TileId};
 
+mod degats;
+pub use degats::{
+    BATIMENT_BRULE, BATIMENT_EFFONDRE, BATIMENT_EN_FEU, BATIMENT_EVENTRE, BATIMENT_INTACT, BATIMENT_SANS_FEU,
+    BATIMENT_VITRES, BUDGET_COUPURES, BUDGET_DEGATS, CoupuresTile, CratereVue, DegatsTile, MAX_BATIMENTS_TILE,
+    MAX_CRATERES_TILE, MAX_PONTS_TILE, MAX_TILES_COUPURES, MAX_TILES_DEGATS, PONT_DETRUIT, PONT_ENDOMMAGE, PontVue,
+    RAYON_COUPURES, RAYON_DEGATS,
+};
+
 include!(concat!(env!("OUT_DIR"), "/fingerprint.rs"));
 
 /// Fréquence de la simulation (ticks par seconde).
@@ -581,71 +589,6 @@ pub struct EtatDissuasion {
     pub missiles: Vec<u16>,
     /// Tirs en cours, [`MAX_TIRS`] au plus.
     pub tirs: Vec<TirBalistiqueVue>,
-}
-
-/// État d'un bâtiment après le souffle (B-02, G-05) : intact.
-pub const BATIMENT_INTACT: u8 = 0;
-/// Vitres soufflées.
-pub const BATIMENT_VITRES: u8 = 1;
-/// Toit arraché, façade éventrée.
-pub const BATIMENT_EVENTRE: u8 = 2;
-/// Effondré : des gravats.
-pub const BATIMENT_EFFONDRE: u8 = 3;
-/// Bâtiments au plus d'une tile dans un [`DegatsTile`].
-pub const MAX_BATIMENTS_TILE: usize = 65_536;
-/// Portée des dégâts envoyés autour de la vue du client (m) : les bâtiments se voient de loin.
-pub const RAYON_DEGATS: f32 = 12_000.0;
-/// Tiles au plus dans un [`ServerMessage::Degats`].
-pub const MAX_TILES_DEGATS: usize = 128;
-/// Octets visés par message [`ServerMessage::Degats`].
-pub const BUDGET_DEGATS: usize = 32_000;
-
-/// Feu d'un bâtiment : intact.
-pub const BATIMENT_SANS_FEU: u8 = 0;
-/// En feu.
-pub const BATIMENT_EN_FEU: u8 = 1;
-/// Brûlé.
-pub const BATIMENT_BRULE: u8 = 2;
-
-/// Dégâts et feu des bâtiments d'une tile (P-27) : l'état de chacun (0 à 3) et son feu (0 à 2),
-/// dans l'ordre de la section des bâtiments de la tile, que le serveur et le client lisent de
-/// la même façon.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DegatsTile {
-    /// Tile.
-    pub tile: TileId,
-    /// État de chaque bâtiment ([`BATIMENT_INTACT`] à [`BATIMENT_EFFONDRE`]).
-    pub etats: Vec<u8>,
-    /// Feu de chaque bâtiment ([`BATIMENT_SANS_FEU`] à [`BATIMENT_BRULE`]), même longueur.
-    pub feux: Vec<u8>,
-}
-
-impl DegatsTile {
-    /// Taille encodée (octets) : tile, nombre, 2 bits par bâtiment et par champ.
-    pub fn taille(&self) -> usize {
-        8 + varint_len(self.etats.len() as u64) + 2 * self.etats.len().div_ceil(4)
-    }
-}
-
-/// Écrit des valeurs de 2 bits, quatre par octet.
-fn ecrire_2bits(w: &mut Writer, v: &[u8]) {
-    for q in v.chunks(4) {
-        w.u8(q.iter().enumerate().fold(0u8, |o, (k, e)| o | ((e & 3) << (2 * k))));
-    }
-}
-
-/// Lit `k` valeurs de 2 bits ; strict : les bits au-delà de la dernière sont nuls.
-fn lire_2bits(r: &mut Reader, k: usize) -> Result<Vec<u8>> {
-    let mut v = Vec::with_capacity(k);
-    for o in 0..k.div_ceil(4) {
-        let b = r.u8()?;
-        let dans = (k - 4 * o).min(4);
-        if dans < 4 && b >> (2 * dans) != 0 {
-            return Err(Invalid);
-        }
-        v.extend((0..dans).map(|j| (b >> (2 * j)) & 3));
-    }
-    Ok(v)
 }
 
 /// Une explosion vue par le client (bombe) : où, sa taille, et si elle allume un feu.
@@ -1459,17 +1402,20 @@ pub enum RefusChantier {
     Piste = 4,
     /// Incinérateur dans une commune qui en a déjà un.
     Incinerateur = 5,
+    /// Remise en état sans rien à remettre en état sous son emprise : ni cratère, ni pont touché.
+    Rien = 6,
 }
 
 impl RefusChantier {
     /// Tous les refus, dans l'ordre de leur code.
-    pub const TOUS: [RefusChantier; 6] = [
+    pub const TOUS: [RefusChantier; 7] = [
         RefusChantier::Inconnu,
         RefusChantier::Terrain,
         RefusChantier::Occupee,
         RefusChantier::Dessous,
         RefusChantier::Piste,
         RefusChantier::Incinerateur,
+        RefusChantier::Rien,
     ];
 }
 
@@ -2126,6 +2072,13 @@ pub enum ServerMessage {
         /// Tiles, de 1 à [`MAX_TILES_DEGATS`].
         tiles: Vec<DegatsTile>,
     },
+    /// B-05 : cratères et ponts touchés des tiles proches de la vue qui ont changé.
+    Coupures {
+        /// Tick.
+        tick: u64,
+        /// Tiles, de 1 à [`MAX_TILES_COUPURES`].
+        tiles: Vec<CoupuresTile>,
+    },
     /// Votes en cours et récents (H-04), à chaque client quand ils changent : la liste remplace
     /// la précédente.
     Votes {
@@ -2344,6 +2297,7 @@ const S_DEGATS: u8 = 23;
 const S_VOTES: u8 = 24;
 const S_ACCUSE_DEMANDE: u8 = 25;
 const S_DISSUASION: u8 = 26;
+const S_COUPURES: u8 = 27;
 /// Bit des drapeaux d'un aéronef : il suit un axe de frappe.
 const A_FRAPPE: u8 = 0x20;
 /// Bit des drapeaux d'un aéronef : il a un emplacement.
@@ -2990,16 +2944,12 @@ impl ServerMessage {
             ServerMessage::Degats { tick, tiles } => {
                 w.u8(S_DEGATS);
                 w.u64(*tick);
-                w.varint(tiles.len() as u64);
-                for t in tiles {
-                    w.tile(t.tile);
-                    w.varint(t.etats.len() as u64);
-                    ecrire_2bits(&mut w, &t.etats);
-                    // Même longueur : le feu complété d'intacts, ou coupé.
-                    let mut f = t.feux.clone();
-                    f.resize(t.etats.len(), 0);
-                    ecrire_2bits(&mut w, &f);
-                }
+                degats::ecrire_degats(&mut w, tiles);
+            }
+            ServerMessage::Coupures { tick, tiles } => {
+                w.u8(S_COUPURES);
+                w.u64(*tick);
+                degats::ecrire_coupures(&mut w, tiles);
             }
             ServerMessage::Meteo { tick, meteo } => {
                 w.u8(S_METEO);
@@ -3162,34 +3112,8 @@ impl ServerMessage {
                 }
                 ServerMessage::Dissuasion(EtatDissuasion { ctm, garnison, carburant, missiles, tirs })
             }
-            S_DEGATS => {
-                let tick = r.u64()?;
-                let n = r.count()?;
-                if n == 0 || n > MAX_TILES_DEGATS {
-                    return Err(Invalid);
-                }
-                let mut tiles: Vec<DegatsTile> = Vec::with_capacity(n);
-                for _ in 0..n {
-                    let tile = r.tile()?;
-                    // Strict : tiles croissantes.
-                    if tiles.last().is_some_and(|t| t.tile >= tile) {
-                        return Err(Invalid);
-                    }
-                    // Quatre bâtiments par octet : pas `count`, qui en veut un par octet restant.
-                    let k = usize::try_from(r.varint()?).map_err(|_| Invalid)?;
-                    if k > MAX_BATIMENTS_TILE || 2 * k.div_ceil(4) > r.remaining() {
-                        return Err(Invalid);
-                    }
-                    let etats = lire_2bits(&mut r, k)?;
-                    let feux = lire_2bits(&mut r, k)?;
-                    // Strict : un feu vaut au plus « brûlé ».
-                    if feux.iter().any(|&f| f > BATIMENT_BRULE) {
-                        return Err(Invalid);
-                    }
-                    tiles.push(DegatsTile { tile, etats, feux });
-                }
-                ServerMessage::Degats { tick, tiles }
-            }
+            S_DEGATS => ServerMessage::Degats { tick: r.u64()?, tiles: degats::lire_degats(&mut r)? },
+            S_COUPURES => ServerMessage::Coupures { tick: r.u64()?, tiles: degats::lire_coupures(&mut r)? },
             S_REJECTED => ServerMessage::Rejected { reason: RejectReason::from_u8(r.u8()?)? },
             S_STATE => {
                 let (tick, joueurs, cadence) = (r.u64()?, r.u16()?, r.u8()?);

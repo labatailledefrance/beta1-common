@@ -21,15 +21,17 @@ use crate::codec::{Invalid, Reader, Result, Writer};
 
 mod bombes;
 mod combustibles;
+mod constructions;
 mod ouvrages;
 use crate::geo::{Pos, TileId, ZONES};
 pub use crate::protocol::Echelon;
 pub use bombes::{ArmeNucleaire, Balistique, Charge, Eclats, IdBombe, MAX_TETES, ReglesCtm, TypeBombe};
 pub use combustibles::TypeCombustible;
+pub use constructions::{Categorie, Emplacement, Hopital, Incinerateur, MAX_NIVEAUX, Remise, TypeConstruction};
 pub use ouvrages::TypeOuvrage;
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 32;
+pub const FORMAT: u8 = 33;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Identifiant d'objet ou de mod : minuscules ASCII, chiffres, tirets, commence par une lettre.
@@ -570,98 +572,6 @@ pub struct LargageFret {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct IdConstruction(pub u16);
 
-/// Catégorie d'une construction (CONSTRUCTIONS.md) : où le joueur la trouve.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Categorie {
-    /// Obstacles et défenses.
-    Defenses = 0,
-    /// Franchissement et circulation.
-    Franchissement = 1,
-    /// Logistique et soutien.
-    Soutien = 2,
-}
-
-impl Categorie {
-    /// Toutes, dans l'ordre des codes.
-    pub const TOUTES: [Categorie; 3] = [Categorie::Defenses, Categorie::Franchissement, Categorie::Soutien];
-}
-
-/// Type de construction compilé (CONSTRUCTIONS.md) : un élément, posé en chantier,
-/// que des bâtisseurs bâtissent avec des matériaux pris au dépôt. Mètres, secondes.
-///
-/// L'élément est un pavé : `longueur` le long de son axe (son cap), `largeur` en
-/// travers. Bâti, il ferme le passage de ses cases aux piétons, aux véhicules et
-/// aux zombies.
-#[derive(Debug, Clone, PartialEq)]
-pub struct TypeConstruction {
-    /// Identifiant.
-    pub id: String,
-    /// Catégorie.
-    pub categorie: Categorie,
-    /// Longueur (m), le long de son axe.
-    pub longueur: f32,
-    /// Largeur (m), en travers.
-    pub largeur: f32,
-    /// Hauteur (m) : un élément empilé se pose à cette hauteur au-dessus du précédent.
-    pub hauteur: f32,
-    /// Niveaux au plus : 1, on n'empile rien dessus ; 2, un élément du même type peut s'y poser, etc.
-    pub niveaux: u8,
-    /// Matériaux à prendre au dépôt : (ressource, quantité), ressources strictement croissantes.
-    /// La terre, prise sur place, n'en fait pas partie.
-    pub cout: Vec<(IdRessource, f32)>,
-    /// Types d'unités qui la bâtissent, triés, sans doublon, au moins un.
-    pub batisseurs: Vec<IdUnite>,
-    /// Bâtisseurs présents au moins pour que le travail avance ; au-delà, chacun l'accélère, en
-    /// proportion, jusqu'au double de ce minimum (CONSTRUCTIONS.md, 2026-12-13).
-    pub batisseurs_min: u16,
-    /// Durée du travail (s) avec `batisseurs_min` bâtisseurs ; la moitié avec le double.
-    pub duree: f32,
-    /// Distance (m) sous laquelle le chantier prend ses matériaux à un dépôt, ou à un véhicule
-    /// logistique à l'arrêt, même hors de son rayon : les bâtisseurs les portent.
-    pub portee_materiaux: f32,
-    /// Bâtie, elle ne ferme pas le passage et ne coupe pas la vue (filet de camouflage,
-    /// emplacement d'avion).
-    pub franchissable: bool,
-    /// Emplacement d'avion : où stationne un avion, rattaché à une piste (bases aériennes).
-    pub emplacement: Option<Emplacement>,
-    /// Hôpital de campagne : on y opère les blessés graves (A-18).
-    pub hopital: Option<Hopital>,
-    /// Incinérateur : on y brûle les corps (A-16) ; un par commune au plus.
-    pub incinerateur: Option<Incinerateur>,
-}
-
-/// Ce qu'un incinérateur a de plus qu'une autre construction (A-16) : bâti, il est aussi un
-/// dépôt, où l'on porte les corps et le combustible.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Incinerateur {
-    /// Corps brûlés par heure, au plus.
-    pub debit: f32,
-    /// Distance où ses équipes cherchent les corps, dans sa commune (m).
-    pub portee: f32,
-    /// Combustible brûlé par corps : (ressource, quantité) ; sans combustible, il s'arrête.
-    /// Aucun : il brûle sans.
-    pub combustible: Option<(IdRessource, f32)>,
-}
-
-/// Ce qu'un hôpital de campagne a de plus qu'une autre construction (A-18).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Hopital {
-    /// Blessés opérés à la fois, au plus.
-    pub lits: u16,
-    /// Rayon où il prend les blessés (m).
-    pub rayon: f32,
-}
-
-/// Ce qu'un emplacement d'avion a de plus qu'une autre construction.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Emplacement {
-    /// Distance à l'axe d'une piste en dur sous laquelle il s'y rattache, à la pose (m) ;
-    /// au-delà de toute piste, la pose est refusée ([`crate::piste::rattacher`]).
-    pub portee: f32,
-    /// Gabarit : les avions qu'il accueille ([`Gabarit::accueille`]).
-    pub gabarit: Gabarit,
-}
-
 /// Surcharge des constantes de marée (A-11) : là où FES2022 se trompe, les tiles côtières
 /// de `tiles` prennent les constantes de la tile `source`, un point voisin juste du modèle
 /// ([`crate::marees::Marees::surcharger`]). La chaîne ignore les mods : le serveur applique
@@ -675,9 +585,6 @@ pub struct SurchargeMaree {
     /// Tiles surchargées, triées, sans doublon, sans la source.
     pub tiles: Vec<TileId>,
 }
-
-/// Niveaux d'empilement au plus d'un type de construction.
-pub const MAX_NIVEAUX: u8 = 4;
 
 /// Éléments au plus d'un plan.
 pub const MAX_ELEMENTS_PLAN: usize = 2048;
@@ -1688,47 +1595,7 @@ fn encode(c: &Contenu) -> Vec<u8> {
     w.varint(c.constructions.len() as u64);
     for x in &c.constructions {
         w.string(&x.id);
-        w.u8(x.categorie as u8);
-        for v in [x.longueur, x.largeur, x.hauteur] {
-            w.f32(v);
-        }
-        w.u8(x.niveaux);
-        w.varint(x.cout.len() as u64);
-        for (ressource, quantite) in &x.cout {
-            w.u16(ressource.0);
-            w.f32(*quantite);
-        }
-        w.varint(x.batisseurs.len() as u64);
-        for b in &x.batisseurs {
-            w.u16(b.0);
-        }
-        w.u16(x.batisseurs_min);
-        w.f32(x.duree);
-        w.f32(x.portee_materiaux);
-        w.u8(u8::from(x.franchissable)
-            | if x.emplacement.is_some() { 2 } else { 0 }
-            | if x.hopital.is_some() { 4 } else { 0 }
-            | if x.incinerateur.is_some() { 8 } else { 0 });
-        if let Some(e) = x.emplacement {
-            w.f32(e.portee);
-            w.u8(e.gabarit as u8);
-        }
-        if let Some(h) = x.hopital {
-            w.u16(h.lits);
-            w.f32(h.rayon);
-        }
-        if let Some(i) = x.incinerateur {
-            w.f32(i.debit);
-            w.f32(i.portee);
-            match i.combustible {
-                Some((r, q)) => {
-                    w.u8(1);
-                    w.u16(r.0);
-                    w.f32(q);
-                }
-                None => w.u8(0),
-            }
-        }
+        constructions::ecrire(&mut w, x);
     }
     w.varint(c.plans.len() as u64);
     for p in &c.plans {
@@ -2543,112 +2410,8 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             pont,
         });
     }
-    let n = r.count()?;
-    if n > u16::MAX as usize {
-        return Err(Invalid);
-    }
-    for _ in 0..n {
-        let id = identifiant(&mut r, c.constructions.last().map(|x| x.id.as_str()))?;
-        let categorie = match r.u8()? {
-            0 => Categorie::Defenses,
-            1 => Categorie::Franchissement,
-            2 => Categorie::Soutien,
-            _ => return Err(Invalid),
-        };
-        let (longueur, largeur, hauteur) = (fini(&mut r)?, fini(&mut r)?, fini(&mut r)?);
-        let niveaux = r.u8()?;
-        let k = r.count()?;
-        let mut cout: Vec<(IdRessource, f32)> = Vec::with_capacity(k / 8);
-        for _ in 0..k {
-            let x = ressource(&mut r, &c)?;
-            let quantite = fini(&mut r)?;
-            if quantite <= 0.0 || cout.last().is_some_and(|(p, _)| *p >= x) {
-                return Err(Invalid);
-            }
-            cout.push((x, quantite));
-        }
-        let k = r.count()?;
-        let mut batisseurs: Vec<IdUnite> = Vec::with_capacity(k / 2);
-        for _ in 0..k {
-            let b = IdUnite(r.u16()?);
-            if b.0 as usize >= c.unites.len() || batisseurs.last().is_some_and(|p| *p >= b) {
-                return Err(Invalid);
-            }
-            batisseurs.push(b);
-        }
-        let batisseurs_min = r.u16()?;
-        let duree = fini(&mut r)?;
-        let portee_materiaux = fini(&mut r)?;
-        let drapeaux = r.u8()?;
-        if drapeaux & !15 != 0 {
-            return Err(Invalid);
-        }
-        let emplacement = if drapeaux & 2 != 0 {
-            let portee = fini(&mut r)?;
-            if portee <= 0.0 {
-                return Err(Invalid);
-            }
-            Some(Emplacement { portee, gabarit: Gabarit::lire(&mut r)? })
-        } else {
-            None
-        };
-        let hopital = if drapeaux & 4 != 0 {
-            let (lits, rayon) = (r.u16()?, fini(&mut r)?);
-            if lits == 0 || rayon <= 0.0 {
-                return Err(Invalid);
-            }
-            Some(Hopital { lits, rayon })
-        } else {
-            None
-        };
-        let incinerateur = if drapeaux & 8 != 0 {
-            let (debit, portee) = (fini(&mut r)?, fini(&mut r)?);
-            let combustible = match r.u8()? {
-                0 => None,
-                1 => {
-                    let x = ressource(&mut r, &c)?;
-                    let q = fini(&mut r)?;
-                    if q <= 0.0 {
-                        return Err(Invalid);
-                    }
-                    Some((x, q))
-                }
-                _ => return Err(Invalid),
-            };
-            if debit <= 0.0 || portee <= 0.0 {
-                return Err(Invalid);
-            }
-            Some(Incinerateur { debit, portee, combustible })
-        } else {
-            None
-        };
-        let valide = [longueur, largeur, hauteur].iter().all(|v| *v > 0.0)
-            && (1..=MAX_NIVEAUX).contains(&niveaux)
-            && !batisseurs.is_empty()
-            && batisseurs_min >= 1
-            && duree > 0.0
-            && portee_materiaux >= 0.0;
-        if !valide {
-            return Err(Invalid);
-        }
-        c.constructions.push(TypeConstruction {
-            id,
-            categorie,
-            longueur,
-            largeur,
-            hauteur,
-            niveaux,
-            cout,
-            batisseurs,
-            batisseurs_min,
-            duree,
-            portee_materiaux,
-            franchissable: drapeaux & 1 != 0,
-            emplacement,
-            hopital,
-            incinerateur,
-        });
-    }
+    let max = u16::MAX as usize;
+    c.constructions = liste(&mut r, max, |x: &TypeConstruction| &x.id, |r, _, id| constructions::lire(r, &c, id))?;
     // Plateformes de largage : des constructions du catalogue.
     if c.aeronefs.iter().filter_map(|a| a.largage).any(|l| l.plateforme.0 as usize >= c.constructions.len()) {
         return Err(Invalid);

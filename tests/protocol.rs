@@ -1668,6 +1668,38 @@ fn nucleaire_tir_et_degats() {
 }
 
 #[test]
+fn coupures_par_tile() {
+    use beta1_common::protocol::{CoupuresTile, CratereVue, MAX_TILES_COUPURES, PONT_DETRUIT, PONT_ENDOMMAGE, PontVue};
+    let t = |ix, n: usize| CoupuresTile {
+        tile: TileId { ix, iy: 6839 },
+        crateres: (0..n).map(|k| CratereVue { local: [k as f32, -3.5], rayon: 1.7, coupe: k % 2 == 0 }).collect(),
+        ponts: (0..n % 3).map(|k| PontVue { local: [12.0, k as f32], etat: PONT_ENDOMMAGE + (k % 2) as u8 }).collect(),
+    };
+    let tiles = vec![t(146, 0), t(147, 5), t(148, 40)];
+    let m = ServerMessage::Coupures { tick: 9, tiles: tiles.clone() };
+    let b = m.encode();
+    assert!(b.len() <= 1 + 8 + 1 + tiles.iter().map(CoupuresTile::taille).sum::<usize>());
+    assert_eq!(ServerMessage::decode(&b), Ok(m));
+    for n in 0..b.len() {
+        assert!(ServerMessage::decode(&b[..n]).is_err());
+    }
+    let refuse = |m: ServerMessage| assert!(ServerMessage::decode(&m.encode()).is_err());
+    refuse(ServerMessage::Coupures { tick: 1, tiles: vec![] });
+    refuse(ServerMessage::Coupures { tick: 1, tiles: vec![t(147, 1), t(146, 1)] });
+    refuse(ServerMessage::Coupures { tick: 1, tiles: (0..MAX_TILES_COUPURES as i32 + 1).map(|i| t(i, 1)).collect() });
+    let cratere = |local, rayon| CoupuresTile { crateres: vec![CratereVue { local, rayon, coupe: true }], ..t(146, 0) };
+    refuse(ServerMessage::Coupures { tick: 1, tiles: vec![cratere([0.0, 0.0], 0.0)] });
+    refuse(ServerMessage::Coupures { tick: 1, tiles: vec![cratere([0.0, f32::NAN], 2.0)] });
+    refuse(ServerMessage::Coupures { tick: 1, tiles: vec![cratere([900.0, 0.0], 2.0)] });
+    let pont = |etat| CoupuresTile { ponts: vec![PontVue { local: [0.0, 0.0], etat }], ..t(146, 0) };
+    assert!(
+        ServerMessage::decode(&ServerMessage::Coupures { tick: 1, tiles: vec![pont(PONT_DETRUIT)] }.encode()).is_ok()
+    );
+    refuse(ServerMessage::Coupures { tick: 1, tiles: vec![pont(0)] });
+    refuse(ServerMessage::Coupures { tick: 1, tiles: vec![pont(3)] });
+}
+
+#[test]
 fn dissuasion_et_votes() {
     use beta1_common::protocol::{
         Consigne, Demande, EtatDissuasion, EtatVote, MAX_VOTES, RefusDemande, TirBalistiqueVue, VoteVue,

@@ -10,7 +10,8 @@
 use std::fs;
 use std::path::Path;
 
-const SOURCES: [&str; 5] = ["src/affichage.rs", "src/catalogue.rs", "src/codec.rs", "src/geo.rs", "src/protocol.rs"];
+const SOURCES: [&str; 6] =
+    ["src/affichage.rs", "src/catalogue.rs", "src/codec.rs", "src/geo.rs", "src/protocol.rs", "src/protocol/degats.rs"];
 
 fn main() {
     let mut hasher = blake3::Hasher::new();
