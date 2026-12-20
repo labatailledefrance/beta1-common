@@ -8,7 +8,9 @@ Ses décodeurs lisent des données venues du réseau ou d'Internet : ils ne pani
 
 ```
 src/
-  protocol.rs, codec.rs, geo.rs   protocole réseau, encodage binaire, positions
+  protocol.rs, protocol/          protocole réseau : messages, par famille
+  codec.rs, geo.rs                encodage binaire, positions
+  catalogue.rs, catalogue/        contenu du jeu envoyé au handshake, par famille d'objets
   tile/                           format des tiles (relief, bâtiments, routes, occupation du sol…)
   *.rs                            un module par autre sujet (voir ci-dessous)
 build.rs                          calcule le fingerprint du protocole
@@ -16,7 +18,7 @@ tests/                            tests d'intégration (protocole, tiles, graphe
 fuzz/                             fuzzing des décodeurs (espace de travail séparé)
 ```
 
-`build.rs` calcule à la compilation une empreinte BLAKE3 (le *fingerprint*) des sources du protocole : `protocol.rs`, `codec.rs` et `geo.rs`, et de ce qui est envoyé au handshake : `catalogue.rs` et `affichage.rs`. Client et serveur la comparent au handshake et refusent de se parler si elle diffère. Toute modification de ces fichiers impose donc de livrer le serveur et le client ensemble.
+`build.rs` calcule à la compilation une empreinte BLAKE3 (le *fingerprint*) des sources du protocole : `protocol.rs` et `protocol/`, `codec.rs` et `geo.rs`, et de ce qui est envoyé au handshake : `catalogue.rs`, `catalogue/` et `affichage.rs`. Client et serveur la comparent au handshake et refusent de se parler si elle diffère. Toute modification de ces fichiers impose donc de livrer le serveur et le client ensemble.
 
 ## Utilisation
 
@@ -28,7 +30,7 @@ beta1-common = { git = "https://github.com/labatailledefrance/beta1-common", tag
 
 Modules publics principaux (`cargo doc --open` pour le détail) :
 
-- **Réseau** : `protocol` (messages entre client et serveur, handshake), `codec` (`Reader` et `Writer` binaires), `catalogue` et `affichage` (contenu du jeu compilé par le serveur depuis les mods, envoyé au client au handshake).
+- **Réseau** : `protocol` (messages entre client et serveur, handshake), `codec` (`Reader` et `Writer` binaires ; chaque type décrit son écriture et sa lecture côte à côte, les messages champ par champ), `catalogue` et `affichage` (contenu du jeu compilé par le serveur depuis les mods, envoyé au client au handshake).
 - **Géographie** : `geo` (position = tile de 1 km + position locale), `geodesie` (Lambert-93, UTM, ECEF, globe), `astres` (soleil et lune à l'heure et au lieu réels).
 - **Fichiers de la chaîne de données** : `tile`, `graph` (graphe routier national), `index` (index national des tiles), `carte` (carte de fond), `lieux` (lieux d'intérêt), `communes` (noms, mairies, voisines), `fragments` (communes et habitants de chaque tile, pour le serveur), `paquets` (où lire chaque tile), `monde` (masque des terres, pour le globe), `meteo` (prévisions réelles), `marees`.
 - **Simulation** : `emprise` (emprise au sol des constructions), `batiment` (porte et capacité des bâtiments où l'on entre), `piste` (pistes en dur et rattachement des emplacements d'avion), `tile::passage` (cases praticables et constructibles) et `formation` (places d'un groupe du scénario), `nucleaire` (lois physiques d'une explosion : bombe, obus ou arme nucléaire) et `allumage` (cases allumées par son éclair), même calcul au serveur et au client (éditeur compris) ; `rng` (aléatoire déterministe, indépendant de l'ordre et des threads).

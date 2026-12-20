@@ -11,10 +11,25 @@ use std::fs;
 use std::path::Path;
 
 const SOURCES: [&str; 5] = ["src/affichage.rs", "src/catalogue.rs", "src/codec.rs", "src/geo.rs", "src/protocol.rs"];
+/// Dossiers des sous-modules du catalogue et du protocole : tous leurs fichiers comptent.
+const DOSSIERS: [&str; 2] = ["src/catalogue", "src/protocol"];
 
 fn main() {
+    let mut fichiers: Vec<String> = SOURCES.iter().map(|s| s.to_string()).collect();
+    for d in DOSSIERS {
+        println!("cargo::rerun-if-changed={d}");
+        let mut dedans: Vec<String> = fs::read_dir(d)
+            .unwrap_or_else(|e| panic!("{d} : {e}"))
+            .map(|e| e.unwrap_or_else(|e| panic!("{d} : {e}")).file_name().to_string_lossy().into_owned())
+            .filter(|n| n.ends_with(".rs"))
+            .map(|n| format!("{d}/{n}"))
+            .collect();
+        // Même ordre partout (le système rend les fichiers dans un ordre quelconque).
+        dedans.sort();
+        fichiers.extend(dedans);
+    }
     let mut hasher = blake3::Hasher::new();
-    for s in SOURCES {
+    for s in &fichiers {
         println!("cargo::rerun-if-changed={s}");
         let mut bytes = fs::read(s).unwrap_or_else(|e| panic!("{s} : {e}"));
         // Sans les CR : Git pour Windows extrait en CRLF (core.autocrlf), cargo aussi pour

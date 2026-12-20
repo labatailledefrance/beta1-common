@@ -1,0 +1,347 @@
+//! État des tiles proches de la vue : feu, corps, constructions, dégâts des bâtiments.
+
+#[allow(unused_imports)]
+use super::*;
+
+/// État d'un bâtiment après le souffle (B-02, G-05) : intact.
+pub const BATIMENT_INTACT: u8 = 0;
+
+/// Vitres soufflées.
+pub const BATIMENT_VITRES: u8 = 1;
+
+/// Toit arraché, façade éventrée.
+pub const BATIMENT_EVENTRE: u8 = 2;
+
+/// Effondré : des gravats.
+pub const BATIMENT_EFFONDRE: u8 = 3;
+
+/// Bâtiments au plus d'une tile dans un [`DegatsTile`].
+pub const MAX_BATIMENTS_TILE: usize = 65_536;
+
+/// Portée des dégâts envoyés autour de la vue du client (m) : les bâtiments se voient de loin.
+pub const RAYON_DEGATS: f32 = 12_000.0;
+
+/// Tiles au plus dans un [`ServerMessage::Degats`].
+pub const MAX_TILES_DEGATS: usize = 128;
+
+/// Octets visés par message [`ServerMessage::Degats`].
+pub const BUDGET_DEGATS: usize = 32_000;
+
+/// Feu d'un bâtiment : intact.
+pub const BATIMENT_SANS_FEU: u8 = 0;
+
+/// En feu.
+pub const BATIMENT_EN_FEU: u8 = 1;
+
+/// Brûlé.
+pub const BATIMENT_BRULE: u8 = 2;
+
+/// Dégâts et feu des bâtiments d'une tile (P-27) : l'état de chacun (0 à 3) et son feu (0 à 2),
+/// dans l'ordre de la section des bâtiments de la tile, que le serveur et le client lisent de
+/// la même façon.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DegatsTile {
+    /// Tile.
+    pub tile: TileId,
+    /// État de chaque bâtiment ([`BATIMENT_INTACT`] à [`BATIMENT_EFFONDRE`]).
+    pub etats: Vec<u8>,
+    /// Feu de chaque bâtiment ([`BATIMENT_SANS_FEU`] à [`BATIMENT_BRULE`]), même longueur.
+    pub feux: Vec<u8>,
+}
+
+impl DegatsTile {
+    /// Taille encodée (octets) : tile, nombre, 2 bits par bâtiment et par champ.
+    pub fn taille(&self) -> usize {
+        8 + varint_len(self.etats.len() as u64) + 2 * self.etats.len().div_ceil(4)
+    }
+}
+
+/// Écrit des valeurs de 2 bits, quatre par octet.
+pub(super) fn ecrire_2bits(w: &mut Writer, v: &[u8]) {
+    for q in v.chunks(4) {
+        w.u8(q.iter().enumerate().fold(0u8, |o, (k, e)| o | ((e & 3) << (2 * k))));
+    }
+}
+
+/// Lit `k` valeurs de 2 bits ; strict : les bits au-delà de la dernière sont nuls.
+pub(super) fn lire_2bits(r: &mut Reader, k: usize) -> Result<Vec<u8>> {
+    let mut v = Vec::with_capacity(k);
+    for o in 0..k.div_ceil(4) {
+        let b = r.u8()?;
+        let dans = (k - 4 * o).min(4);
+        if dans < 4 && b >> (2 * dans) != 0 {
+            return Err(Invalid);
+        }
+        v.extend((0..dans).map(|j| (b >> (2 * j)) & 3));
+    }
+    Ok(v)
+}
+
+/// État du feu d'une tile (A-06) : ce qui brûle et ce qui a brûlé.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FeuTile {
+    /// Tile.
+    pub tile: TileId,
+    /// Cases en feu.
+    pub en_feu: Plages,
+    /// Cases brûlées (le feu y est passé, éteint).
+    pub brulees: Plages,
+}
+
+impl FeuTile {
+    /// Taille encodée (octets).
+    pub fn taille(&self) -> usize {
+        8 + self.en_feu.taille() + self.brulees.taille()
+    }
+}
+
+/// Corps d'une tile (A-16) : nombre de corps des cases de 10 m qui en ont.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CorpsTile {
+    /// Tile.
+    pub tile: TileId,
+    /// (case, nombre) : cases strictement croissantes (indice `j * 100 + i`), nombres d'au
+    /// moins 1 ; une liste vide : la tile n'a plus de corps.
+    pub cases: Vec<(u16, u16)>,
+}
+
+impl CorpsTile {
+    /// Taille encodée (octets).
+    pub fn taille(&self) -> usize {
+        let mut n = 8 + varint_len(self.cases.len() as u64);
+        let mut suivant = 0u64;
+        for &(k, c) in &self.cases {
+            n += varint_len(u64::from(k).saturating_sub(suivant)) + varint_len(u64::from(c).saturating_sub(1));
+            suivant = u64::from(k) + 1;
+        }
+        n
+    }
+}
+
+/// Tiles au plus dans un [`ServerMessage::Constructions`].
+pub const MAX_TILES_CONSTRUCTIONS: usize = 64;
+
+/// Octets visés par message [`ServerMessage::Constructions`] (24 ko au plus deux fois par seconde,
+/// seulement quand des constructions changent près de la vue).
+pub const BUDGET_CONSTRUCTIONS: usize = 24_000;
+
+/// Rayon autour de la vue où le client reçoit les constructions (m).
+pub const RAYON_CONSTRUCTIONS: f32 = 5000.0;
+
+/// Avancement d'une construction bâtie.
+pub const BATIE: u8 = 255;
+
+/// Drapeau d'un chantier : il attend des matériaux qu'aucun dépôt à portée n'a.
+pub const C_MATERIAUX: u8 = 1;
+
+/// Drapeau d'un chantier : il attend des bâtisseurs (moins que le minimum sur place).
+pub const C_BATISSEURS: u8 = 2;
+
+/// Drapeau d'un chantier : son emprise est occupée (zombies, unités, corps), le travail attend.
+pub const C_OCCUPEE: u8 = 4;
+
+/// Drapeau d'un chantier : bloqué, il n'avance plus depuis [`ATTENTE_BLOQUE`] avec des bâtisseurs
+/// à pied d'œuvre ; une alerte [`GenreAlerte::ChantierBloque`] le signale (D-04).
+pub const C_BLOQUE: u8 = 8;
+
+/// Ticks sans avancer, des bâtisseurs à pied d'œuvre, après lesquels un chantier est bloqué : 2 min.
+pub const ATTENTE_BLOQUE: u32 = 120 * TICKS_PER_SECOND;
+
+/// Éléments au plus d'une pose ([`Consigne::Construire`]) : une ligne, ou une part d'un plan.
+pub const MAX_ELEMENTS_POSE: usize = 128;
+
+/// Matériaux manquants au plus d'une tile dans un [`ServerMessage::Constructions`].
+pub const MAX_MANQUES_TILE: usize = 1024;
+
+/// Une construction vue par le client, bâtie ou en chantier.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ConstructionVue {
+    /// Numéro (celui de [`Consigne::Batir`] ne sert pas : on bâtit une zone).
+    pub numero: u32,
+    /// Type (indice dans les constructions du catalogue).
+    pub genre: u16,
+    /// Centre de l'emprise au sol, dans le repère de sa tile (m, au 1/64 m, dans [-500, 500[,
+    /// comme une [`Pos`]).
+    pub local: [f32; 2],
+    /// Cap de son axe (longueur), en 1/256 de tour depuis l'est.
+    pub cap: u8,
+    /// Niveau : 0 au sol, 1 posé sur un élément du même type, etc.
+    pub niveau: u8,
+    /// Avancement du travail, en 1/255 ; [`BATIE`] : bâtie.
+    pub avancement: u8,
+    /// Drapeaux `C_*` d'un chantier (0 pour une construction bâtie).
+    pub drapeaux: u8,
+}
+
+/// Ce qui manque encore à un chantier : une ressource, une quantité dans son unité de compte.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ManqueChantier {
+    /// Numéro du chantier.
+    pub numero: u32,
+    /// Ressource (indice dans les ressources du catalogue).
+    pub ressource: u16,
+    /// Quantité qui manque, plus de zéro.
+    pub quantite: f32,
+}
+
+/// Constructions d'une tile, numéros strictement croissants ; une liste vide : il n'y en a plus.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConstructionsTile {
+    /// Tile.
+    pub tile: TileId,
+    /// Constructions.
+    pub liste: Vec<ConstructionVue>,
+    /// Matériaux qui manquent aux chantiers de la liste, (numéro, ressource) strictement croissants.
+    pub manques: Vec<ManqueChantier>,
+}
+
+impl ConstructionsTile {
+    /// Taille encodée (octets), au plus.
+    pub fn taille(&self) -> usize {
+        8 + 6 + self.liste.len() * 15 + self.manques.len() * 11
+    }
+}
+
+impl Codec for DegatsTile {
+    fn ecrire(&self, w: &mut Writer) {
+        w.tile(self.tile);
+        w.varint(self.etats.len() as u64);
+        ecrire_2bits(w, &self.etats);
+        // Même longueur : le feu complété d'intacts, ou coupé.
+        let mut f = self.feux.clone();
+        f.resize(self.etats.len(), 0);
+        ecrire_2bits(w, &f);
+    }
+    fn lire(r: &mut Reader<'_>) -> Result<DegatsTile> {
+        let tile = r.tile()?;
+        // Quatre bâtiments par octet : pas `count`, qui en veut un par octet restant.
+        let k = usize::try_from(r.varint()?).map_err(|_| Invalid)?;
+        if k > MAX_BATIMENTS_TILE || 2 * k.div_ceil(4) > r.remaining() {
+            return Err(Invalid);
+        }
+        let etats = lire_2bits(r, k)?;
+        let feux = lire_2bits(r, k)?;
+        // Strict : un feu vaut au plus « brûlé ».
+        if feux.iter().any(|&f| f > BATIMENT_BRULE) {
+            return Err(Invalid);
+        }
+        Ok(DegatsTile { tile, etats, feux })
+    }
+}
+
+codec_struct!(FeuTile { tile: Tuile, en_feu: PlagesCases, brulees: PlagesCases });
+
+impl Codec for CorpsTile {
+    fn ecrire(&self, w: &mut Writer) {
+        w.tile(self.tile);
+        w.varint(self.cases.len() as u64);
+        let mut suivant = 0u64;
+        for &(k, c) in &self.cases {
+            w.varint(u64::from(k).saturating_sub(suivant));
+            suivant = u64::from(k) + 1;
+            w.varint(u64::from(c).saturating_sub(1));
+        }
+    }
+    fn lire(r: &mut Reader<'_>) -> Result<CorpsTile> {
+        let tile = r.tile()?;
+        // Une case tient au moins en deux octets.
+        let k = r.count()?;
+        if k > CASES_CORPS * CASES_CORPS {
+            return Err(Invalid);
+        }
+        let mut suivant = 0u64;
+        let cases = lire_n(r, k, |r| {
+            let case = suivant.checked_add(r.varint()?).ok_or(Invalid)?;
+            if case >= (CASES_CORPS * CASES_CORPS) as u64 {
+                return Err(Invalid);
+            }
+            suivant = case + 1;
+            let nombre = r.varint()?.checked_add(1).and_then(|c| u16::try_from(c).ok()).ok_or(Invalid)?;
+            Ok((case as u16, nombre))
+        })?;
+        Ok(CorpsTile { tile, cases })
+    }
+}
+
+impl Numerote for ConstructionVue {
+    fn numero(&self) -> u32 {
+        self.numero
+    }
+    fn ecrire_reste(&self, w: &mut Writer) {
+        w.u16(self.genre);
+        for v in self.local {
+            w.i16((v * 64.0).round().clamp(-32_000.0, 31_999.0) as i16);
+        }
+        w.bytes(&[self.cap, self.niveau, self.avancement, self.drapeaux]);
+    }
+    fn lire_reste(r: &mut Reader<'_>, numero: u32) -> Result<ConstructionVue> {
+        let genre = r.u16()?;
+        let mut local = [0.0; 2];
+        for l in &mut local {
+            let v = r.i16()?;
+            if !(-32_000..=31_999).contains(&v) {
+                return Err(Invalid);
+            }
+            *l = f32::from(v) / 64.0;
+        }
+        let [cap, niveau, avancement, drapeaux] = r.bytes::<4>()?;
+        let valide = niveau < crate::catalogue::MAX_NIVEAUX
+            && drapeaux & !(C_MATERIAUX | C_BATISSEURS | C_OCCUPEE | C_BLOQUE) == 0
+            && (avancement < BATIE || drapeaux == 0);
+        if !valide {
+            return Err(Invalid);
+        }
+        Ok(ConstructionVue { numero, genre, local, cap, niveau, avancement, drapeaux })
+    }
+}
+
+impl Codec for ConstructionsTile {
+    fn ecrire(&self, w: &mut Writer) {
+        w.tile(self.tile);
+        Numerotes::<{ usize::MAX }>::ecrire(w, &self.liste);
+        // Un chantier peut manquer de plusieurs ressources : écart au numéro précédent, pas au suivant.
+        w.varint(self.manques.len() as u64);
+        let mut suivant = 0u64;
+        for m in &self.manques {
+            w.varint(u64::from(m.numero).saturating_sub(suivant));
+            suivant = u64::from(m.numero);
+            w.u16(m.ressource);
+            w.f32(m.quantite);
+        }
+    }
+    fn lire(r: &mut Reader<'_>) -> Result<ConstructionsTile> {
+        let tile = r.tile()?;
+        let liste: Vec<ConstructionVue> = Numerotes::<{ usize::MAX }>::lire(r)?;
+        // Un manque désigne un chantier de la liste, (numéro, ressource) strictement croissants.
+        let k = r.count()?;
+        if k > MAX_MANQUES_TILE {
+            return Err(Invalid);
+        }
+        let mut manques: Vec<ManqueChantier> = Vec::with_capacity(k.min(256));
+        let mut suivant = 0u64;
+        for _ in 0..k {
+            let numero = u32::try_from(suivant.checked_add(r.varint()?).ok_or(Invalid)?).map_err(|_| Invalid)?;
+            suivant = u64::from(numero);
+            let (ressource, quantite) = (r.u16()?, r.f32()?);
+            let croissant = manques.last().is_none_or(|p| (p.numero, p.ressource) < (numero, ressource));
+            let chantier = liste.binary_search_by_key(&numero, |c| c.numero).is_ok_and(|i| liste[i].avancement < BATIE);
+            if quantite <= 0.0 || !croissant || !chantier {
+                return Err(Invalid);
+            }
+            manques.push(ManqueChantier { numero, ressource, quantite });
+        }
+        Ok(ConstructionsTile { tile, liste, manques })
+    }
+}
+
+macro_rules! cle_tile {
+    ($($t:ident),*) => {$(
+        impl Cle for $t {
+            type Cle = TileId;
+            fn cle(&self) -> TileId {
+                self.tile
+            }
+        }
+    )*};
+}
+cle_tile!(DegatsTile, FeuTile, CorpsTile, ConstructionsTile);

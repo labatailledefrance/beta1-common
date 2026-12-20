@@ -1,0 +1,747 @@
+//! Ordres (D-02) et organigramme (D-01) : consignes, patrouilles, formations, poses de chantiers.
+
+#[allow(unused_imports)]
+use super::*;
+
+/// Où décharger, dans un [`Consigne::Charger`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Destination {
+    /// Dans un dépôt (son numéro).
+    Depot(u32),
+    /// Au sol en ce point : un dépôt au sol y naît, commun à tous, et disparaît une fois vide.
+    Point(Pos),
+    /// Auprès d'une unité (son numéro) : le véhicule s'arrête près d'elle et la ravitaille,
+    /// en dépôt mobile, elle et celles qui l'entourent.
+    Unite(u32),
+}
+
+/// Forme d'un circuit de patrouille.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Forme {
+    /// Un cercle autour du centre.
+    Cercle,
+    /// Un huit : deux boucles de même rayon, de part et d'autre du centre, le long de l'axe.
+    Huit,
+}
+
+/// Rayon d'un circuit de patrouille (m) : bornes.
+pub const RAYON_PATROUILLE: std::ops::RangeInclusive<u16> = 200..=20_000;
+
+/// Circuit de patrouille d'un aéronef. Le paramètre d'un point va de 0 à 1 sur le
+/// circuit, à vitesse constante ; il part du centre pour un huit, de l'est du cercle
+/// sinon, dans le sens trigonométrique.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Patrouille {
+    /// Centre du circuit (le croisement, pour un huit).
+    pub centre: Pos,
+    /// Rayon du cercle, ou de chaque boucle du huit (m), dans [`RAYON_PATROUILLE`].
+    pub rayon: u16,
+    /// Axe du huit, en 1/256 de tour depuis l'est (toujours 0 pour un cercle).
+    pub axe: u8,
+    /// Cercle ou huit.
+    pub forme: Forme,
+}
+
+impl Patrouille {
+    /// Longueur du circuit (m).
+    pub fn longueur(&self) -> f32 {
+        let tour = std::f32::consts::TAU * f32::from(self.rayon);
+        match self.forme {
+            Forme::Cercle => tour,
+            Forme::Huit => 2.0 * tour,
+        }
+    }
+
+    /// Point du circuit au paramètre `s` (ramené dans [0, 1[).
+    pub fn point(&self, s: f32) -> Pos {
+        let s = s.rem_euclid(1.0);
+        let r = f32::from(self.rayon);
+        let tau = std::f32::consts::TAU;
+        match self.forme {
+            Forme::Cercle => {
+                let a = tau * s;
+                self.centre.offset([r * a.cos(), r * a.sin()])
+            }
+            Forme::Huit => {
+                let axe = f32::from(self.axe) / 256.0 * tau;
+                let (ux, uy) = (axe.cos(), axe.sin());
+                // Repère du huit : x le long de l'axe, y à sa gauche.
+                let (x, y) = if s < 0.5 {
+                    // Boucle de devant, centre en +r, partie du croisement (angle π), sens direct.
+                    let a = std::f32::consts::PI + tau * 2.0 * s;
+                    (r + r * a.cos(), r * a.sin())
+                } else {
+                    // Boucle de derrière, centre en −r, partie du croisement (angle 0), sens indirect.
+                    let a = -tau * 2.0 * (s - 0.5);
+                    (-r + r * a.cos(), r * a.sin())
+                };
+                self.centre.offset([x * ux - y * uy, x * uy + y * ux])
+            }
+        }
+    }
+}
+
+/// Unités au plus dans un [`ClientMessage::Ordre`].
+pub const MAX_UNITES_ORDRE: usize = 256;
+
+/// Échelon d'une formation (D-01), du plus petit au plus grand. La brigade et au-dessus ne
+/// sont pas commandables : l'organigramme du jeu s'arrête au régiment.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Echelon {
+    /// Équipe (une demi-groupe : binôme, équipe de pièce).
+    Equipe = 0,
+    /// Groupe (groupe de combat, équipage d'un char isolé).
+    Groupe = 1,
+    /// Section (ou peloton).
+    Section = 2,
+    /// Compagnie (ou escadron, batterie).
+    Compagnie = 3,
+    /// Régiment.
+    Regiment = 4,
+}
+
+impl Echelon {
+    /// Tous les échelons, du plus petit au plus grand.
+    pub const TOUS: [Echelon; 5] =
+        [Echelon::Equipe, Echelon::Groupe, Echelon::Section, Echelon::Compagnie, Echelon::Regiment];
+
+    /// Échelon d'un octet de l'encodage (`echelon as u8`).
+    pub fn depuis(o: u8) -> Option<Echelon> {
+        Echelon::TOUS.get(usize::from(o)).copied()
+    }
+}
+
+/// Formations au plus dans un [`ServerMessage::Organigramme`].
+pub const MAX_FORMATIONS_VUES: usize = 1024;
+
+/// Plages de membres directs d'une [`FormationVue`] au plus.
+pub const MAX_PLAGES_MEMBRES: usize = 256;
+
+/// Une formation (D-01) vue par le client : sa place dans l'organigramme, ses membres directs
+/// et sa consigne. Ses subordonnées sont les formations dont elle est le `parent`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FormationVue {
+    /// Numéro (une suite à part de celle des unités).
+    pub numero: u32,
+    /// Modèle (indice dans les formations du catalogue) ; `None` : groupe ad hoc (posé tel
+    /// quel par le scénario, ou formé en détachant des unités).
+    pub modele: Option<u16>,
+    /// Échelon.
+    pub echelon: Echelon,
+    /// Formation supérieure ; `None` : au sommet (un régiment, une formation détachée).
+    pub parent: Option<u32>,
+    /// Rang parmi ses sœurs numérotées du même échelon, fixé à sa création (2 : « 2e
+    /// section ») ; 0 : sans numéro (nommée par son modèle).
+    pub ordinal: u8,
+    /// Régiment (indice dans les régiments du catalogue).
+    pub regiment: Option<u16>,
+    /// Membres directs (numéros d'unités), [`MAX_PLAGES_MEMBRES`] plages au plus.
+    pub membres: Plages,
+    /// Genre de sa consigne ([`Consigne::genre`]).
+    pub consigne: u8,
+    /// But de sa consigne, si elle en a un.
+    pub but: Option<Pos>,
+    /// Sa consigne lui a été donnée à elle (par un joueur) : son chef ne la remplace pas.
+    pub propre: bool,
+    /// Dissoute (plus aucune unité) : le client l'oublie. Sans membres, consigne `Tenir`.
+    pub dissoute: bool,
+    /// Navire à bord duquel elle a encore des unités, subordonnées comprises (celui de la
+    /// première qui n'a pas débarqué, dans l'ordre de l'organigramme).
+    pub navire: Option<u32>,
+}
+
+/// Un élément à poser en chantier ([`Consigne::Construire`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ElementPose {
+    /// Type (indice dans les constructions du catalogue).
+    pub construction: u16,
+    /// Centre de l'emprise au sol.
+    pub pos: Pos,
+    /// Cap de son axe, en 1/256 de tour depuis l'est.
+    pub cap: u8,
+    /// Niveau : 0 au sol, 1 sur un élément du même type, etc.
+    pub niveau: u8,
+}
+
+/// Pourquoi le serveur refuse un élément d'une pose ([`ServerMessage::AccusePose`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum RefusChantier {
+    /// Type inconnu, ou niveau au-delà de ceux du type.
+    Inconnu = 0,
+    /// Terrain : eau, bâtiment, hors des terres où l'on marche, hors des tiles actives.
+    Terrain = 1,
+    /// Emprise prise par une autre construction du même niveau.
+    Occupee = 2,
+    /// Empilé sans l'élément du dessous (même type, même cap, même centre, un niveau plus bas).
+    Dessous = 3,
+    /// Emplacement d'avion sans piste en dur à portée.
+    Piste = 4,
+    /// Incinérateur dans une commune qui en a déjà un.
+    Incinerateur = 5,
+}
+
+impl RefusChantier {
+    /// Tous les refus, dans l'ordre de leur code.
+    pub const TOUS: [RefusChantier; 6] = [
+        RefusChantier::Inconnu,
+        RefusChantier::Terrain,
+        RefusChantier::Occupee,
+        RefusChantier::Dessous,
+        RefusChantier::Piste,
+        RefusChantier::Incinerateur,
+    ];
+}
+
+/// Ce qu'un ordre demande (D-02) : l'état désiré des unités.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Consigne {
+    /// Tenir sa position et se défendre.
+    Tenir,
+    /// Rejoindre un point et y rester ; plusieurs unités s'y placent en formation.
+    /// Un aéronef y vole et se pose sur la case libre la plus proche. Un navire y va
+    /// en ligne droite et s'arrête où la mer devient trop peu profonde ; une embarcation
+    /// envoyée sur la grève s'y échoue.
+    Rejoindre {
+        /// Point à rejoindre.
+        but: Pos,
+    },
+    /// Monter à bord d'un aéronef posé ou d'un véhicule terrestre (son numéro) ; les véhicules
+    /// l'ignorent. Un hélicoptère va se poser sur le pont d'envol de ce **navire**, sur un spot
+    /// libre, l'y suit et s'y ravitaille ; il ignore le reste.
+    Embarquer {
+        /// Numéro de l'aéronef, du véhicule ou du navire.
+        vehicule: u32,
+    },
+    /// Un aéronef posé, ou un véhicule, fait descendre tous ses passagers autour de lui ;
+    /// donné à un passager, il descend seul (le véhicule à l'arrêt, l'aéronef posé). Une embarcation échouée débarque ses unités devant elle, sur les cases découvertes
+    /// seulement ; un navire à radier met ses embarcations à l'eau derrière lui.
+    Debarquer,
+    /// Entrer dans un bâtiment par sa porte, et y rester (B-02) : les unités à pied seulement,
+    /// jusqu'à sa capacité ; les autres attendent devant. Un autre ordre que `Tenir` les en fait
+    /// sortir.
+    Entrer {
+        /// Tile qui possède le bâtiment.
+        tile: TileId,
+        /// Identifiant du bâtiment (BD TOPO, celui de la tile).
+        batiment: u64,
+    },
+    /// Un aéronef patrouille ce circuit à sa hauteur de croisière, jusqu'à sa réserve de
+    /// carburant ; plusieurs aéronefs s'y espacent. Un navire le parcourt sans fin, là où
+    /// la mer le porte. Les unités au sol l'ignorent.
+    Patrouiller(Patrouille),
+    /// Axe de frappe (D-02, ordonné par le joueur) : un aéronef qui emporte des bombes
+    /// vole le long de la droite de `de` à `a` et les y largue toutes, réparties
+    /// régulièrement, puis rentre se poser d'où il est parti. Les autres l'ignorent.
+    Frapper {
+        /// Premier point visé.
+        de: Pos,
+        /// Dernier point visé (le même que `de` : toutes les bombes sur un point).
+        a: Pos,
+    },
+    /// Poser des chantiers (CONSTRUCTIONS.md) : un élément, une ligne d'un glisser ou une part
+    /// d'un plan, de 1 à [`MAX_ELEMENTS_POSE`] éléments, posés dans l'ordre (un élément empilé
+    /// après celui du dessous). Le serveur juge chaque élément seul et répond à l'auteur de
+    /// l'ordre par un [`ServerMessage::AccusePose`] de même `jeton`. Les unités qui savent
+    /// bâtir l'un d'eux (le catalogue le dit) vont **bâtir** la zone ([`Consigne::Batir`]), les
+    /// autres l'ignorent. Le seul ordre qu'on peut donner sans unité.
+    Construire {
+        /// Éléments.
+        elements: Vec<ElementPose>,
+        /// Choisi par le client, rendu dans l'accusé.
+        jeton: u16,
+    },
+    /// Bâtir les chantiers ouverts autour de `zone`, le plus proche d'abord, et ceux qu'on y
+    /// posera ensuite. Seules les unités qui savent bâtir y vont.
+    Batir {
+        /// Centre de la zone.
+        zone: Pos,
+    },
+    /// Ordre d'un véhicule qui a du fret (D-03) : aller au dépôt `depot`, y charger
+    /// `quantite` de la ressource `ressource` (0 : autant qu'il en tient), la porter à
+    /// `vers` et l'y décharger, puis tenir sur place ; en **navette** (ordre permanent),
+    /// recommencer sans fin, en attendant au dépôt qu'il y en ait. Les autres l'ignorent.
+    Charger {
+        /// Dépôt où charger (son numéro).
+        depot: u32,
+        /// Ressource (indice dans les ressources du catalogue).
+        ressource: u16,
+        /// Quantité dans son unité de compte ; 0 : le plein.
+        quantite: f32,
+        /// Où décharger.
+        vers: Destination,
+        /// Navette : recommencer sans fin.
+        navette: bool,
+    },
+    /// Ordre permanent d'un véhicule qui a du fret (D-03) : **tenir ravitaillé** le groupe de
+    /// l'unité `unite` depuis le dépôt `depot`. Il charge au dépôt les munitions des armes et
+    /// le carburant des véhicules du groupe, le suit à distance, s'arrête près de lui quand il
+    /// en a besoin (dépôt mobile) et retourne au dépôt une fois vide. Les autres l'ignorent.
+    Ravitailler {
+        /// Une unité du groupe à tenir ravitaillé.
+        unite: u32,
+        /// Dépôt où charger.
+        depot: u32,
+    },
+    /// Mission de feu sur zone (D-02, ordonnée par le joueur) : les unités qui ont une arme à
+    /// tir indirect (artillerie) se mettent en batterie là où elles sont et tirent `coups`
+    /// coups chacune, répartis au hasard dans le disque de centre `centre` et de rayon
+    /// `rayon`, puis tiennent. Une unité dont la portée ne couvre pas le centre l'ignore,
+    /// comme les autres.
+    MissionDeFeu {
+        /// Centre de la zone.
+        centre: Pos,
+        /// Rayon de la zone (m), au plus [`RAYON_MISSION_MAX`].
+        rayon: u16,
+        /// Coups par pièce, au moins 1.
+        coups: u16,
+    },
+    /// Largage de fret (D-05) : un aéronef qui en est capable vole le long de la droite de
+    /// `de` à `a` à sa hauteur de largage et y largue toute sa cargaison en plateformes sous
+    /// voile, réparties régulièrement, puis rentre se poser d'où il est parti. Les autres
+    /// l'ignorent.
+    Larguer {
+        /// Début de l'axe.
+        de: Pos,
+        /// Fin de l'axe.
+        a: Pos,
+    },
+    /// Décontaminer la zone autour de `zone` (A-16) : les fantassins y ramassent les corps et
+    /// les rassemblent en un tas au centre (un dépôt au sol de corps), à charger ensuite. Les
+    /// véhicules l'ignorent.
+    Decontaminer {
+        /// Centre de la zone.
+        zone: Pos,
+    },
+    /// Ordre permanent d'un véhicule qui a du fret (D-03, 2026-12-13) : **approvisionner les
+    /// chantiers** autour de `zone` (même rayon que [`Consigne::Batir`]). Il charge ce qui leur
+    /// manque au dépôt le plus proche qui l'a, le décharge dans la zone (où les chantiers puisent),
+    /// et recommence ; il s'arrête quand plus aucun chantier de la zone n'attend de matériaux.
+    /// Les autres l'ignorent.
+    Approvisionner {
+        /// Centre de la zone.
+        zone: Pos,
+    },
+    /// Affectation à un incinérateur (A-16) : les personnes sanitaires (le catalogue le dit)
+    /// vont seules chercher les corps de sa commune, le plus proche d'abord, et les y portent ;
+    /// un véhicule qui a du fret y devient leur camion : il s'arrête près des corps, elles le
+    /// chargent au maximum, il les ramène à l'incinérateur. Les autres l'ignorent.
+    Incinerer {
+        /// Numéro de l'incinérateur (une construction).
+        site: u32,
+    },
+    /// Détacher (D-01) : les unités quittent leur formation et forment ensemble un groupe ad
+    /// hoc, sans formation supérieure ; elles gardent leur ordre en cours. Donné à une
+    /// formation, elle quitte sa formation supérieure.
+    Detacher,
+    /// Rattacher à la formation `formation` (D-01) : les unités en deviennent membres directs,
+    /// après les siens ; une formation, d'un échelon plus petit, en devient la dernière
+    /// subordonnée. Ils prennent sa consigne en cours.
+    Rattacher {
+        /// Numéro de la formation.
+        formation: u32,
+    },
+    /// Ordre permanent d'un engin de débarquement : **navette** entre le navire `navire` et la
+    /// grève `plage` (G-06). Bord à bord, il y charge des formations entières, dans l'ordre de
+    /// l'organigramme, puis, quand plus aucune unité n'y est, ses stocks ; il s'échoue devant
+    /// `plage`, les débarque et revient, jusqu'à avoir vidé le navire. Déjà chargé, il commence
+    /// par la grève. Donné au navire `navire` lui-même, il met à l'eau les engins qu'il porte, et
+    /// chacun reçoit cette navette. Les autres l'ignorent.
+    Transborder {
+        /// Numéro du navire à vider.
+        navire: u32,
+        /// Point de débarquement.
+        plage: Pos,
+    },
+    /// Ordre permanent d'un avion qui largue du fret (D-05) : **navette de largage**. Il se pose
+    /// au dépôt `depot`, y charge des plateformes pleines, une ressource chacune et chacune son
+    /// tour, les largue le long de l'axe de `de` à `a`, rentre et recommence, jusqu'à ce que le
+    /// dépôt n'ait plus rien de demandé ou qu'un autre ordre arrive. Déjà chargé, il commence
+    /// par larguer. Les autres l'ignorent.
+    NavetteLargage {
+        /// Dépôt où charger (son numéro).
+        depot: u32,
+        /// Ressources à livrer (indices dans celles du catalogue), strictement croissantes,
+        /// [`MAX_LOTS`] au plus ; vide : tout le dépôt.
+        ressources: Vec<u16>,
+        /// Début de l'axe.
+        de: Pos,
+        /// Fin de l'axe.
+        a: Pos,
+    },
+    /// Changer d'armement (D-02) : un aéronef posé prend le chargement `chargement` de son
+    /// type ; il rend au dépôt à portée (ou à la soute du navire qui le porte) les bombes d'un
+    /// autre et en demande de celui-ci, une à la fois, comme pour se réarmer. En vol, il le
+    /// prendra à son prochain poser. Une arme nucléaire ne se décharge pas : on la tire. Les
+    /// autres l'ignorent.
+    Armer {
+        /// Indice dans les chargements de son type.
+        chargement: u8,
+    },
+}
+
+impl Consigne {
+    /// Genre de la consigne : l'octet `CONSIGNE_*` qui l'ouvre dans l'encodage.
+    pub fn genre(&self) -> u8 {
+        match self {
+            Consigne::Tenir => CONSIGNE_TENIR,
+            Consigne::Rejoindre { .. } => CONSIGNE_REJOINDRE,
+            Consigne::Embarquer { .. } => CONSIGNE_EMBARQUER,
+            Consigne::Debarquer => CONSIGNE_DEBARQUER,
+            Consigne::Entrer { .. } => CONSIGNE_ENTRER,
+            Consigne::Patrouiller(_) => CONSIGNE_PATROUILLER,
+            Consigne::Frapper { .. } => CONSIGNE_FRAPPER,
+            Consigne::Construire { .. } => CONSIGNE_CONSTRUIRE,
+            Consigne::Batir { .. } => CONSIGNE_BATIR,
+            Consigne::Charger { navette: false, .. } => CONSIGNE_CHARGER,
+            Consigne::Charger { navette: true, .. } => CONSIGNE_NAVETTE,
+            Consigne::Ravitailler { .. } => CONSIGNE_RAVITAILLER,
+            Consigne::MissionDeFeu { .. } => CONSIGNE_MISSION_DE_FEU,
+            Consigne::Larguer { .. } => CONSIGNE_LARGUER,
+            Consigne::Decontaminer { .. } => CONSIGNE_DECONTAMINER,
+            Consigne::Approvisionner { .. } => CONSIGNE_APPROVISIONNER,
+            Consigne::Incinerer { .. } => CONSIGNE_INCINERER,
+            Consigne::Detacher => CONSIGNE_DETACHER,
+            Consigne::Rattacher { .. } => CONSIGNE_RATTACHER,
+            Consigne::Transborder { .. } => CONSIGNE_TRANSBORDER,
+            Consigne::NavetteLargage { .. } => CONSIGNE_NAVETTE_LARGAGE,
+            Consigne::Armer { .. } => CONSIGNE_ARMER,
+        }
+    }
+
+    /// But de la consigne, s'il y a un point où aller.
+    pub fn but(&self) -> Option<Pos> {
+        match self {
+            Consigne::Rejoindre { but } => Some(*but),
+            Consigne::Batir { zone } | Consigne::Decontaminer { zone } | Consigne::Approvisionner { zone } => {
+                Some(*zone)
+            }
+            Consigne::Patrouiller(p) => Some(p.centre),
+            Consigne::MissionDeFeu { centre, .. } => Some(*centre),
+            Consigne::Transborder { plage, .. } => Some(*plage),
+            _ => None,
+        }
+    }
+}
+
+/// Genre de [`Consigne::Tenir`].
+pub const CONSIGNE_TENIR: u8 = 0;
+
+/// Genre de [`Consigne::Rejoindre`].
+pub const CONSIGNE_REJOINDRE: u8 = 1;
+
+/// Genre de [`Consigne::Embarquer`].
+pub const CONSIGNE_EMBARQUER: u8 = 2;
+
+/// Genre de [`Consigne::Debarquer`].
+pub const CONSIGNE_DEBARQUER: u8 = 3;
+
+/// Genre de [`Consigne::Patrouiller`].
+pub const CONSIGNE_PATROUILLER: u8 = 4;
+
+/// Genre de [`Consigne::Frapper`].
+pub const CONSIGNE_FRAPPER: u8 = 5;
+
+/// Genre de [`Consigne::Construire`].
+pub const CONSIGNE_CONSTRUIRE: u8 = 6;
+
+/// Genre de [`Consigne::Batir`].
+pub const CONSIGNE_BATIR: u8 = 7;
+
+/// Genre de [`Consigne::Charger`] sans navette.
+pub const CONSIGNE_CHARGER: u8 = 8;
+
+/// Genre de [`Consigne::Charger`] en navette.
+pub const CONSIGNE_NAVETTE: u8 = 9;
+
+/// Genre de [`Consigne::Ravitailler`].
+pub const CONSIGNE_RAVITAILLER: u8 = 10;
+
+/// Genre de [`Consigne::Decontaminer`].
+pub const CONSIGNE_DECONTAMINER: u8 = 11;
+
+/// Genre de [`Consigne::Entrer`].
+pub const CONSIGNE_ENTRER: u8 = 12;
+
+/// Genre de [`Consigne::MissionDeFeu`].
+pub const CONSIGNE_MISSION_DE_FEU: u8 = 13;
+
+/// Genre de [`Consigne::Larguer`].
+pub const CONSIGNE_LARGUER: u8 = 14;
+
+/// Genre de [`Consigne::Incinerer`].
+pub const CONSIGNE_INCINERER: u8 = 15;
+
+/// Genre de [`Consigne::Approvisionner`].
+pub const CONSIGNE_APPROVISIONNER: u8 = 16;
+
+/// Genre de [`Consigne::Detacher`].
+pub const CONSIGNE_DETACHER: u8 = 17;
+
+/// Genre de [`Consigne::Rattacher`].
+pub const CONSIGNE_RATTACHER: u8 = 18;
+
+/// Genre de [`Consigne::Transborder`].
+pub const CONSIGNE_TRANSBORDER: u8 = 19;
+
+/// Genre de [`Consigne::NavetteLargage`].
+pub const CONSIGNE_NAVETTE_LARGAGE: u8 = 20;
+
+/// Genre de [`Consigne::Armer`] (le plus grand).
+pub const CONSIGNE_ARMER: u8 = 21;
+
+pub(super) const VERS_DEPOT: u8 = 0;
+
+pub(super) const VERS_POINT: u8 = 1;
+
+pub(super) const VERS_UNITE: u8 = 2;
+
+impl Codec for Patrouille {
+    fn ecrire(&self, w: &mut Writer) {
+        w.pos(self.centre);
+        w.u16(self.rayon);
+        w.u8(self.axe);
+        w.u8(match self.forme {
+            Forme::Cercle => 0,
+            Forme::Huit => 1,
+        });
+    }
+    /// Strict : rayon borné, forme connue, axe nul pour un cercle (une seule écriture).
+    fn lire(r: &mut Reader<'_>) -> Result<Patrouille> {
+        let (centre, rayon, axe) = (r.pos()?, r.u16()?, r.u8()?);
+        let forme = match r.u8()? {
+            0 if axe == 0 => Forme::Cercle,
+            1 => Forme::Huit,
+            _ => return Err(Invalid),
+        };
+        if !RAYON_PATROUILLE.contains(&rayon) {
+            return Err(Invalid);
+        }
+        Ok(Patrouille { centre, rayon, axe, forme })
+    }
+}
+
+codec_enum!(Destination {
+    VERS_DEPOT => Depot(n: Varint),
+    VERS_POINT => Point(p: Position),
+    VERS_UNITE => Unite(n: Varint),
+});
+
+codec_struct!(ElementPose { construction: U16, pos: Position, cap: U8, niveau: U8 }
+    si niveau < crate::catalogue::MAX_NIVEAUX);
+
+impl Codec for RefusChantier {
+    fn ecrire(&self, w: &mut Writer) {
+        w.u8(*self as u8);
+    }
+    fn lire(r: &mut Reader<'_>) -> Result<RefusChantier> {
+        RefusChantier::TOUS.get(usize::from(r.u8()?)).copied().ok_or(Invalid)
+    }
+}
+
+/// Une consigne : son genre ([`Consigne::genre`]), puis ses champs ; celle d'un ordre, et
+/// celle d'une formation dans un instantané du serveur. `Charger` a deux genres : en navette
+/// ou non.
+impl Codec for Consigne {
+    fn ecrire(&self, w: &mut Writer) {
+        w.u8(self.genre());
+        match self {
+            Consigne::Tenir | Consigne::Debarquer | Consigne::Detacher => {}
+            Consigne::Rejoindre { but: p }
+            | Consigne::Approvisionner { zone: p }
+            | Consigne::Batir { zone: p }
+            | Consigne::Decontaminer { zone: p } => w.pos(*p),
+            Consigne::Embarquer { vehicule: n }
+            | Consigne::Incinerer { site: n }
+            | Consigne::Rattacher { formation: n } => w.varint(u64::from(*n)),
+            Consigne::Entrer { tile, batiment } => {
+                w.tile(*tile);
+                w.varint(*batiment);
+            }
+            Consigne::Patrouiller(p) => p.ecrire(w),
+            Consigne::Frapper { de, a } | Consigne::Larguer { de, a } => {
+                w.pos(*de);
+                w.pos(*a);
+            }
+            Consigne::Construire { elements, jeton } => {
+                w.u16(*jeton);
+                Liste::<Lui, MAX_ELEMENTS_POSE>::ecrire(w, elements);
+            }
+            Consigne::Ravitailler { unite, depot } => {
+                w.varint(u64::from(*unite));
+                w.varint(u64::from(*depot));
+            }
+            Consigne::MissionDeFeu { centre, rayon, coups } => {
+                w.pos(*centre);
+                w.u16(*rayon);
+                w.u16(*coups);
+            }
+            Consigne::Charger { depot, ressource, quantite, vers, navette: _ } => {
+                w.varint(u64::from(*depot));
+                w.u16(*ressource);
+                w.f32(*quantite);
+                vers.ecrire(w);
+            }
+            Consigne::Transborder { navire, plage } => {
+                w.varint(u64::from(*navire));
+                w.pos(*plage);
+            }
+            Consigne::NavetteLargage { depot, ressources, de, a } => {
+                w.varint(u64::from(*depot));
+                Liste::<U16, MAX_LOTS>::ecrire(w, ressources);
+                w.pos(*de);
+                w.pos(*a);
+            }
+            Consigne::Armer { chargement } => w.u8(*chargement),
+        }
+    }
+
+    /// Strict : ce qu'écrit [`Codec::ecrire`], rien d'autre.
+    fn lire(r: &mut Reader<'_>) -> Result<Consigne> {
+        Ok(match r.u8()? {
+            CONSIGNE_TENIR => Consigne::Tenir,
+            CONSIGNE_REJOINDRE => Consigne::Rejoindre { but: r.pos()? },
+            CONSIGNE_EMBARQUER => Consigne::Embarquer { vehicule: Varint::lire(r)? },
+            CONSIGNE_DEBARQUER => Consigne::Debarquer,
+            CONSIGNE_ENTRER => Consigne::Entrer { tile: r.tile()?, batiment: r.varint()? },
+            CONSIGNE_PATROUILLER => Consigne::Patrouiller(Patrouille::lire(r)?),
+            CONSIGNE_FRAPPER => Consigne::Frapper { de: r.pos()?, a: r.pos()? },
+            CONSIGNE_CONSTRUIRE => {
+                let jeton = r.u16()?;
+                let elements = Liste::<Lui, MAX_ELEMENTS_POSE>::lire(r)?;
+                if elements.is_empty() {
+                    return Err(Invalid);
+                }
+                Consigne::Construire { elements, jeton }
+            }
+            CONSIGNE_APPROVISIONNER => Consigne::Approvisionner { zone: r.pos()? },
+            CONSIGNE_BATIR => Consigne::Batir { zone: r.pos()? },
+            CONSIGNE_DECONTAMINER => Consigne::Decontaminer { zone: r.pos()? },
+            CONSIGNE_INCINERER => Consigne::Incinerer { site: Varint::lire(r)? },
+            CONSIGNE_MISSION_DE_FEU => {
+                let (centre, rayon, coups) = (r.pos()?, r.u16()?, r.u16()?);
+                if rayon > RAYON_MISSION_MAX || coups == 0 {
+                    return Err(Invalid);
+                }
+                Consigne::MissionDeFeu { centre, rayon, coups }
+            }
+            CONSIGNE_LARGUER => Consigne::Larguer { de: r.pos()?, a: r.pos()? },
+            CONSIGNE_RAVITAILLER => Consigne::Ravitailler { unite: Varint::lire(r)?, depot: Varint::lire(r)? },
+            c @ (CONSIGNE_CHARGER | CONSIGNE_NAVETTE) => {
+                let (depot, ressource, quantite) = (Varint::lire(r)?, r.u16()?, Quantite::lire(r)?);
+                Consigne::Charger {
+                    depot,
+                    ressource,
+                    quantite,
+                    vers: Destination::lire(r)?,
+                    navette: c == CONSIGNE_NAVETTE,
+                }
+            }
+            CONSIGNE_DETACHER => Consigne::Detacher,
+            CONSIGNE_RATTACHER => Consigne::Rattacher { formation: Varint::lire(r)? },
+            CONSIGNE_TRANSBORDER => Consigne::Transborder { navire: Varint::lire(r)?, plage: r.pos()? },
+            CONSIGNE_NAVETTE_LARGAGE => {
+                let depot = Varint::lire(r)?;
+                let ressources = Liste::<U16, MAX_LOTS>::lire(r)?;
+                if ressources.windows(2).any(|p| p[0] >= p[1]) {
+                    return Err(Invalid);
+                }
+                Consigne::NavetteLargage { depot, ressources, de: r.pos()?, a: r.pos()? }
+            }
+            CONSIGNE_ARMER => {
+                let chargement = r.u8()?;
+                if usize::from(chargement) >= crate::catalogue::MAX_CHARGEMENTS {
+                    return Err(Invalid);
+                }
+                Consigne::Armer { chargement }
+            }
+            _ => return Err(Invalid),
+        })
+    }
+}
+
+/// Écrit une consigne ([`Codec::ecrire`]) : celle d'une formation dans un instantané du serveur.
+pub fn ecrire_consigne(w: &mut Writer, consigne: &Consigne) {
+    consigne.ecrire(w);
+}
+
+/// Lit une consigne ([`Codec::lire`], strict).
+pub fn lire_consigne(r: &mut Reader) -> Result<Consigne> {
+    Consigne::lire(r)
+}
+
+impl FormationVue {
+    /// Écrit la formation, sans son numéro ([`Formations`] les écrit tous d'abord).
+    fn ecrire_reste(&self, w: &mut Writer) {
+        w.u8(self.echelon as u8 | u8::from(self.propre) << 4 | u8::from(self.dissoute) << 5);
+        Peut::<U16>::ecrire(w, &self.modele);
+        w.varint(self.parent.map_or(0, |p| u64::from(p) + 1));
+        w.u8(self.ordinal);
+        Peut::<U16>::ecrire(w, &self.regiment);
+        PlagesNumeros::ecrire(w, &self.membres);
+        w.u8(self.consigne);
+        Peut::<Position>::ecrire(w, &self.but);
+        w.varint(self.navire.map_or(0, |n| u64::from(n) + 1));
+    }
+
+    /// Lit la formation `numero` (strict : une dissoute n'a ni membres, ni consigne, ni but,
+    /// ni navire ; jamais sa propre supérieure).
+    fn lire_reste(r: &mut Reader<'_>, numero: u32) -> Result<FormationVue> {
+        let o = r.u8()?;
+        if o & 0xC0 != 0 || o & 0x08 != 0 {
+            return Err(Invalid);
+        }
+        let echelon = Echelon::depuis(o & 0x07).ok_or(Invalid)?;
+        let (propre, dissoute) = (o & 0x10 != 0, o & 0x20 != 0);
+        // Un numéro plus un, 0 pour aucun.
+        let peut_numero = |r: &mut Reader<'_>| match r.varint()? {
+            0 => Ok(None),
+            n => u32::try_from(n - 1).map(Some).map_err(|_| Invalid),
+        };
+        let modele = Peut::<U16>::lire(r)?;
+        let parent = peut_numero(r)?;
+        let ordinal = r.u8()?;
+        let regiment = Peut::<U16>::lire(r)?;
+        let membres = PlagesNumeros::lire(r)?;
+        let consigne = r.u8()?;
+        let but = Peut::<Position>::lire(r)?;
+        let navire = peut_numero(r)?;
+        if parent == Some(numero)
+            || consigne > CONSIGNE_ARMER
+            || (dissoute
+                && (!membres.is_empty() || consigne != CONSIGNE_TENIR || but.is_some() || propre || navire.is_some()))
+        {
+            return Err(Invalid);
+        }
+        Ok(FormationVue {
+            numero,
+            modele,
+            echelon,
+            parent,
+            ordinal,
+            regiment,
+            membres,
+            consigne,
+            but,
+            propre,
+            dissoute,
+            navire,
+        })
+    }
+}
+
+/// Formations d'un [`ServerMessage::Organigramme`], [`MAX_FORMATIONS_VUES`] au plus : leurs
+/// numéros d'abord ([`Suite`]), puis chacune.
+pub(super) struct Formations;
+
+impl Format<Vec<FormationVue>> for Formations {
+    fn ecrire(w: &mut Writer, v: &Vec<FormationVue>) {
+        Suite::<MAX_FORMATIONS_VUES>::ecrire(w, &v.iter().map(|f| f.numero).collect());
+        for f in v {
+            f.ecrire_reste(w);
+        }
+    }
+    fn lire(r: &mut Reader<'_>) -> Result<Vec<FormationVue>> {
+        let numeros = Suite::<MAX_FORMATIONS_VUES>::lire(r)?;
+        numeros.into_iter().map(|n| FormationVue::lire_reste(r, n)).collect()
+    }
+}

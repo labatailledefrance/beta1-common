@@ -1,0 +1,308 @@
+//! Aéronefs : voilure fixe et gabarits (B-07), chargements, largage de fret, armes de bord.
+
+#[allow(unused_imports)]
+use super::*;
+
+/// Indice d'un type d'aéronef dans le catalogue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct IdAeronef(pub u16);
+
+/// Une arme de bord d'un aéronef (mitrailleuse de sabord) : elle tire seule, en vol comme
+/// posé, sur ce qui est dans son secteur.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ArmeDeBord {
+    /// Arme et coups au départ.
+    pub dotation: Dotation,
+    /// Milieu de son secteur de tir (rad depuis le nez, sens trigonométrique : +π/2 à gauche),
+    /// dans [-π, π].
+    pub axe: f32,
+    /// Demi-ouverture de son secteur (rad), dans ]0, π].
+    pub ouverture: f32,
+}
+
+/// Type d'aéronef compilé (UNITS.md, aérien) : vol, emport, carburant.
+/// Mètres, secondes, litres.
+#[derive(Debug, Clone, PartialEq)]
+pub struct TypeAeronef {
+    /// Identifiant.
+    pub id: String,
+    /// Vitesse de croisière (m/s).
+    pub vitesse: f32,
+    /// Vitesse de montée et de descente (m/s).
+    pub vitesse_verticale: f32,
+    /// Hauteur de croisière au-dessus du sol (m).
+    pub hauteur_croisiere: f32,
+    /// Passagers au plus.
+    pub places: u16,
+    /// Carburant.
+    pub carburant: IdRessource,
+    /// Contenance du réservoir (L).
+    pub reservoir: f32,
+    /// Consommation en vol (L/s).
+    pub consommation: f32,
+    /// Débit du plein au sol, depuis un dépôt (L/s).
+    pub debit_plein: f32,
+    /// Portée du bruit du rotor ou des réacteurs en vol (m) : les zombies qui l'entendent y vont.
+    pub portee_bruit: f32,
+    /// Avion : il décolle et atterrit sur une piste ; `None` : hélicoptère ou drone à voilure tournante.
+    pub voilure_fixe: Option<VoilureFixe>,
+    /// Chargements possibles, de 0 à [`MAX_CHARGEMENTS`] : le premier au départ ; le joueur
+    /// en choisit un autre posé (ordre `Armer`), servi par un dépôt à portée.
+    pub chargements: Vec<Chargement>,
+    /// Largage de fret en plateformes sous voile (ordre Larguer), s'il en est capable.
+    pub largage: Option<LargageFret>,
+    /// Fret : des lots de ressources, comme un véhicule logistique (un avion de transport) ;
+    /// chargés et déchargés posé, à un dépôt à portée.
+    pub fret: Option<Fret>,
+    /// Rayon (m) de sa reconnaissance en vol (drone : Spy'Ranger) : les tiles à cette
+    /// distance de son point d'observation s'activent ; 0 : aucune.
+    pub reconnaissance: f32,
+    /// Armes de bord ([`MAX_ARMES_UNITE`] au plus) : la même peut y être deux fois, une par bord.
+    pub armes: Vec<ArmeDeBord>,
+}
+
+/// Chargements au plus d'un aéronef.
+pub const MAX_CHARGEMENTS: usize = 8;
+
+/// Un chargement d'armement d'un aéronef (preset) : `nombre` bombes de `bombe`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Chargement {
+    /// Identifiant, unique dans l'aéronef (clé de traduction `chargement-<id>`).
+    pub id: String,
+    /// Bombe ou missile.
+    pub bombe: IdBombe,
+    /// Nombre, plein fait.
+    pub nombre: u16,
+}
+
+impl TypeAeronef {
+    /// Bombe et nombre du chargement `k`, s'il existe.
+    pub fn emport(&self, k: u8) -> Option<(IdBombe, u16)> {
+        self.chargements.get(usize::from(k)).map(|c| (c.bombe, c.nombre))
+    }
+}
+
+/// Ce qu'un avion a de plus qu'un hélicoptère : il roule sur une piste et ne tient pas en l'air sur place.
+#[derive(Debug, Clone, PartialEq)]
+pub struct VoilureFixe {
+    /// Vitesse de décollage et d'approche (m/s), sous la vitesse de croisière.
+    pub vitesse_min: f32,
+    /// Longueur de roulage au décollage comme à l'atterrissage (m).
+    pub roulage: f32,
+    /// Taux de virage (rad/s).
+    pub virage: f32,
+    /// Vitesse de roulage au sol, entre son emplacement et la piste (m/s), au plus `vitesse_min`.
+    pub vitesse_roulage: f32,
+    /// Gabarit : les emplacements où il peut stationner ([`Gabarit::accueille`]).
+    pub gabarit: Gabarit,
+    /// Embarqué : il se pose aussi sur le pont d'un porte-avions ([`PontEnvol::avions`]),
+    /// d'où il est catapulté.
+    pub embarque: bool,
+}
+
+/// Gabarit d'un avion et d'un emplacement d'avion (B-07), du plus petit au plus grand : un
+/// petit avion prend un grand emplacement, pas l'inverse.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Gabarit {
+    /// Chasseur (Rafale).
+    Chasseur = 0,
+    /// Gros porteur (A400M).
+    GrosPorteur = 1,
+}
+
+impl Gabarit {
+    /// Tous, du plus petit au plus grand.
+    pub const TOUS: [Gabarit; 2] = [Gabarit::Chasseur, Gabarit::GrosPorteur];
+
+    /// Un emplacement de ce gabarit accueille un avion du gabarit `avion` : le même ou un plus petit.
+    pub fn accueille(self, avion: Gabarit) -> bool {
+        avion <= self
+    }
+
+    pub(super) fn lire(r: &mut Reader<'_>) -> Result<Gabarit> {
+        Gabarit::TOUS.get(usize::from(r.u8()?)).copied().ok_or(Invalid)
+    }
+}
+
+/// Largage de fret d'un aéronef (D-05) : sa cargaison part en plateformes de largage
+/// lourd, qui descendent sous voile et deviennent au sol des dépôts. Mètres, secondes, kg.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LargageFret {
+    /// Construction posée à l'arrivée au sol (la plateforme, bâtie).
+    pub plateforme: IdConstruction,
+    /// Masse au plus sur une plateforme (kg).
+    pub charge: f32,
+    /// Hauteur de largage au-dessus du sol (m).
+    pub hauteur: f32,
+    /// Vitesse de descente sous voile (m/s).
+    pub descente: f32,
+    /// Écart entre deux plateformes le long de l'axe (m).
+    pub intervalle: f32,
+}
+
+impl TypeAeronef {
+    /// Écrit l'objet, après son identifiant.
+    pub(super) fn ecrire(&self, w: &mut Writer, c: &Contenu) {
+        for v in [self.vitesse, self.vitesse_verticale, self.hauteur_croisiere] {
+            w.f32(v);
+        }
+        w.u16(self.places);
+        w.u16(self.carburant.0);
+        for v in [self.reservoir, self.consommation, self.debit_plein, self.portee_bruit] {
+            w.f32(v);
+        }
+        match &self.voilure_fixe {
+            None => w.u8(0),
+            Some(f) => {
+                w.u8(1);
+                for v in [f.vitesse_min, f.roulage, f.virage, f.vitesse_roulage] {
+                    w.f32(v);
+                }
+                w.u8(f.gabarit as u8);
+                w.u8(u8::from(f.embarque));
+            }
+        }
+        w.u8(self.chargements.len() as u8);
+        for x in &self.chargements {
+            w.string(&x.id);
+            w.u16(x.bombe.0);
+            w.u16(x.nombre);
+        }
+        ecrire_fret(w, &self.fret);
+        match self.largage {
+            None => w.u8(0),
+            Some(l) => {
+                w.u8(1);
+                w.u16(l.plateforme.0);
+                for v in [l.charge, l.hauteur, l.descente, l.intervalle] {
+                    w.f32(v);
+                }
+            }
+        }
+        w.f32(self.reconnaissance);
+        w.u8(self.armes.len() as u8);
+        for x in &self.armes {
+            ecrire_dotation(w, &x.dotation, c);
+            w.f32(x.axe);
+            w.f32(x.ouverture);
+        }
+    }
+
+    /// Lit l'objet d'identifiant `id`, après son identifiant ; il désigne des objets déjà lus.
+    pub(super) fn lire(r: &mut Reader<'_>, c: &Contenu, id: String) -> Result<TypeAeronef> {
+        let (vitesse, vitesse_verticale, hauteur_croisiere) = (fini(r)?, fini(r)?, fini(r)?);
+        let places = r.u16()?;
+        let carburant = ressource(r, c)?;
+        let (reservoir, consommation) = (fini(r)?, fini(r)?);
+        let (debit_plein, portee_bruit) = (fini(r)?, fini(r)?);
+        let valide = vitesse > 0.0
+            && vitesse_verticale > 0.0
+            && hauteur_croisiere > 0.0
+            && reservoir > 0.0
+            && consommation >= 0.0
+            && debit_plein > 0.0
+            && portee_bruit >= 0.0;
+        if !valide {
+            return Err(Invalid);
+        }
+        let voilure_fixe = match r.u8()? {
+            0 => None,
+            1 => {
+                let (vitesse_min, roulage, virage) = (fini(r)?, fini(r)?, fini(r)?);
+                let vitesse_roulage = fini(r)?;
+                let valide = vitesse_min > 0.0
+                    && vitesse_min <= vitesse
+                    && roulage > 0.0
+                    && virage > 0.0
+                    && vitesse_roulage > 0.0
+                    && vitesse_roulage <= vitesse_min;
+                if !valide {
+                    return Err(Invalid);
+                }
+                let gabarit = Gabarit::lire(r)?;
+                let embarque = match r.u8()? {
+                    0 => false,
+                    1 => true,
+                    _ => return Err(Invalid),
+                };
+                Some(VoilureFixe { vitesse_min, roulage, virage, vitesse_roulage, gabarit, embarque })
+            }
+            _ => return Err(Invalid),
+        };
+        let k = usize::from(r.u8()?);
+        if k > MAX_CHARGEMENTS {
+            return Err(Invalid);
+        }
+        let mut chargements: Vec<Chargement> = Vec::with_capacity(k);
+        for _ in 0..k {
+            let id = r.string()?;
+            let (bombe, nombre) = (IdBombe(r.u16()?), r.u16()?);
+            // Un missile balistique ne part pas d'un avion.
+            let valide = identifiant_valide(&id)
+                && !chargements.iter().any(|x| x.id == id)
+                && nombre > 0
+                && c.bombes
+                    .get(bombe.0 as usize)
+                    .is_some_and(|b| b.nucleaire.as_ref().is_none_or(|n| n.balistique.is_none()));
+            if !valide {
+                return Err(Invalid);
+            }
+            chargements.push(Chargement { id, bombe, nombre });
+        }
+        let fret = lire_fret(r)?;
+        let largage = match r.u8()? {
+            0 => None,
+            1 => {
+                let plateforme = IdConstruction(r.u16()?);
+                let (charge, hauteur) = (fini(r)?, fini(r)?);
+                let (descente, intervalle) = (fini(r)?, fini(r)?);
+                // Il largue ce qu'il porte : il lui faut du fret.
+                if charge <= 0.0 || hauteur <= 0.0 || descente <= 0.0 || intervalle <= 0.0 || fret.is_none() {
+                    return Err(Invalid);
+                }
+                Some(LargageFret { plateforme, charge, hauteur, descente, intervalle })
+            }
+            _ => return Err(Invalid),
+        };
+        let reconnaissance = fini(r)?;
+        if !(0.0..=RECONNAISSANCE_MAX).contains(&reconnaissance) {
+            return Err(Invalid);
+        }
+        let n_armes = usize::from(r.u8()?);
+        if n_armes > MAX_ARMES_UNITE {
+            return Err(Invalid);
+        }
+        let mut armes: Vec<ArmeDeBord> = Vec::with_capacity(n_armes);
+        for _ in 0..n_armes {
+            let dotation = lire_dotation(r, c)?;
+            let (axe, ouverture) = (fini(r)?, fini(r)?);
+            let tour = std::f32::consts::PI;
+            if !(-tour..=tour).contains(&axe) || ouverture <= 0.0 || ouverture > tour {
+                return Err(Invalid);
+            }
+            armes.push(ArmeDeBord { dotation, axe, ouverture });
+        }
+        // Au-delà, la hauteur d'un tir ne tient pas dans un `TirVue`.
+        if !armes.is_empty() && hauteur_croisiere > HAUTEUR_TIR_MAX {
+            return Err(Invalid);
+        }
+        Ok(TypeAeronef {
+            id,
+            vitesse,
+            vitesse_verticale,
+            hauteur_croisiere,
+            places,
+            carburant,
+            reservoir,
+            consommation,
+            debit_plein,
+            portee_bruit,
+            voilure_fixe,
+            chargements,
+            fret,
+            largage,
+            reconnaissance,
+            armes,
+        })
+    }
+}
