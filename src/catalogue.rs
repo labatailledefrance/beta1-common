@@ -10,7 +10,7 @@
 //!
 //! Hors du fingerprint du protocole : il a sa propre version ([`FORMAT`]).
 //! Ordre de l'encodage : mods, ressources, zombies, itinéraires, armes, bombes, combustibles,
-//! unités, aéronefs, constructions, régiments, formations, scénarios, surcharges de marée, règles
+//! ouvrages d'art, unités, aéronefs, constructions, régiments, formations, scénarios, surcharges de marée, règles
 //! de santé, textes ; chaque liste ne renvoie qu'à celles d'avant (sauf la réaffectation d'un type
 //! d'unité, qui peut viser n'importe quel type, et les subordonnées d'une formation, n'importe
 //! quelle formation d'un échelon plus petit). Décodage strict :
@@ -20,12 +20,16 @@
 use crate::codec::{Invalid, Reader, Result, Writer};
 
 mod bombes;
+mod combustibles;
+mod ouvrages;
 use crate::geo::{Pos, TileId, ZONES};
 pub use crate::protocol::Echelon;
 pub use bombes::{ArmeNucleaire, Balistique, Charge, Eclats, IdBombe, MAX_TETES, ReglesCtm, TypeBombe};
+pub use combustibles::TypeCombustible;
+pub use ouvrages::TypeOuvrage;
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 31;
+pub const FORMAT: u8 = 32;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Identifiant d'objet ou de mod : minuscules ASCII, chiffres, tirets, commence par une lettre.
@@ -244,28 +248,6 @@ impl TypeArme {
 /// Indice d'un combustible dans le catalogue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct IdCombustible(pub u8);
-
-/// Combustible compilé (SYSTEMES, feu ; A-06) : comment brûle une classe de végétation
-/// de l'occupation du sol. Mètres, secondes.
-#[derive(Debug, Clone, PartialEq)]
-pub struct TypeCombustible {
-    /// Identifiant.
-    pub id: String,
-    /// Classe de végétation de l'occupation (1 à 10, [`VEGETATION`](crate::tile::codes::VEGETATION)),
-    /// une par combustible.
-    pub vegetation: u8,
-    /// Vitesse de propagation sans vent, végétation sèche (m/s).
-    pub vitesse: f32,
-    /// Durée de combustion d'une case (s).
-    pub duree: f32,
-    /// Effet du vent (par m/s) : la vitesse est multipliée par exp(facteur × vent dans le sens du feu).
-    pub facteur_vent: f32,
-    /// Humidité de l'air (%) à partir de laquelle le feu ne se propage plus.
-    pub humidite_extinction: f32,
-    /// Seuil médian d'allumage par l'éclair d'une explosion nucléaire (cal/cm²), à 100 et à
-    /// 300 kt, air sec (G-05) ; interpolé en log entre les deux.
-    pub seuils_allumage: [f32; 2],
-}
 
 /// Indice d'un type d'unité dans le catalogue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -1236,6 +1218,8 @@ pub struct Contenu {
     pub bombes: Vec<TypeBombe>,
     /// Combustibles, triés par identifiant ; l'indice est un [`IdCombustible`].
     pub combustibles: Vec<TypeCombustible>,
+    /// Types d'ouvrages d'art (ponts), triés par identifiant, de charges toutes différentes.
+    pub ouvrages: Vec<TypeOuvrage>,
     /// Types d'unités, triés par identifiant ; l'indice est un [`IdUnite`].
     pub unites: Vec<TypeUnite>,
     /// Types d'aéronefs, triés par identifiant ; l'indice est un [`IdAeronef`].
@@ -1361,6 +1345,14 @@ impl Catalogue {
     /// Combustible ; l'indice vient du catalogue lui-même.
     pub fn combustible(&self, id: IdCombustible) -> Option<&TypeCombustible> {
         self.contenu.combustibles.get(id.0 as usize)
+    }
+    /// Types d'ouvrages d'art.
+    pub fn ouvrages(&self) -> &[TypeOuvrage] {
+        &self.contenu.ouvrages
+    }
+    /// Type d'un pont de charge limite `charge` (t), s'il y en a un (B-05).
+    pub fn ouvrage(&self, charge: f32) -> Option<&TypeOuvrage> {
+        ouvrages::type_de(&self.contenu.ouvrages, charge)
     }
     /// Types d'unités.
     pub fn unites(&self) -> &[TypeUnite] {
@@ -1581,12 +1573,12 @@ fn encode(c: &Contenu) -> Vec<u8> {
     w.varint(c.combustibles.len() as u64);
     for x in &c.combustibles {
         w.string(&x.id);
-        w.u8(x.vegetation);
-        for v in [x.vitesse, x.duree, x.facteur_vent, x.humidite_extinction] {
-            w.f32(v);
-        }
-        w.f32(x.seuils_allumage[0]);
-        w.f32(x.seuils_allumage[1]);
+        combustibles::ecrire(&mut w, x);
+    }
+    w.varint(c.ouvrages.len() as u64);
+    for o in &c.ouvrages {
+        w.string(&o.id);
+        ouvrages::ecrire(&mut w, o);
     }
     w.varint(c.unites.len() as u64);
     for u in &c.unites {
@@ -1993,6 +1985,27 @@ fn identifiant(r: &mut Reader<'_>, precedent: Option<&str>) -> Result<String> {
     Ok(id)
 }
 
+/// Lit une liste d'au plus `max` objets, triés par identifiant (`id`) ; `lire` lit un objet
+/// d'identifiant donné, après ceux déjà lus.
+fn liste<T>(
+    r: &mut Reader<'_>,
+    max: usize,
+    id: impl Fn(&T) -> &str,
+    mut lire: impl FnMut(&mut Reader<'_>, &[T], String) -> Result<T>,
+) -> Result<Vec<T>> {
+    let n = r.count()?;
+    if n > max {
+        return Err(Invalid);
+    }
+    let mut v: Vec<T> = Vec::with_capacity(n.min(256));
+    for _ in 0..n {
+        let i = identifiant(r, v.last().map(&id))?;
+        let x = lire(r, &v, i)?;
+        v.push(x);
+    }
+    Ok(v)
+}
+
 /// Indice d'une ressource déjà décodée.
 fn ressource(r: &mut Reader<'_>, c: &Contenu) -> Result<IdRessource> {
     let x = IdRessource(r.u16()?);
@@ -2212,49 +2225,14 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             groupe_min,
         });
     }
-    let n = r.count()?;
-    if n > u16::MAX as usize {
-        return Err(Invalid);
-    }
-    for _ in 0..n {
-        let id = identifiant(&mut r, c.bombes.last().map(|b| b.id.as_str()))?;
-        let b = bombes::lire(&mut r, &c, id)?;
-        c.bombes.push(b);
-    }
+    c.bombes = liste(&mut r, u16::MAX as usize, |b: &TypeBombe| &b.id, |r, _, id| bombes::lire(r, &c, id))?;
     // Obus des armes à tir indirect : des bombes du catalogue.
     if c.armes.iter().flat_map(|a| &a.munitions).filter_map(|m| m.obus).any(|b| b.0 as usize >= c.bombes.len()) {
         return Err(Invalid);
     }
-    let n = r.count()?;
-    if n > crate::tile::codes::VEGETATION.len() {
-        return Err(Invalid);
-    }
-    for _ in 0..n {
-        let id = identifiant(&mut r, c.combustibles.last().map(|x| x.id.as_str()))?;
-        let vegetation = r.u8()?;
-        let (vitesse, duree, facteur_vent, humidite_extinction) =
-            (fini(&mut r)?, fini(&mut r)?, fini(&mut r)?, fini(&mut r)?);
-        let seuils_allumage = [fini(&mut r)?, fini(&mut r)?];
-        let valide = (1..crate::tile::codes::VEGETATION.len() as u8).contains(&vegetation)
-            && seuils_allumage.iter().all(|&x| x > 0.0)
-            && !c.combustibles.iter().any(|x| x.vegetation == vegetation)
-            && vitesse > 0.0
-            && duree > 0.0
-            && facteur_vent >= 0.0
-            && (0.0..=100.0).contains(&humidite_extinction);
-        if !valide {
-            return Err(Invalid);
-        }
-        c.combustibles.push(TypeCombustible {
-            id,
-            vegetation,
-            vitesse,
-            duree,
-            facteur_vent,
-            humidite_extinction,
-            seuils_allumage,
-        });
-    }
+    let max = crate::tile::codes::VEGETATION.len();
+    c.combustibles = liste(&mut r, max, |x: &TypeCombustible| &x.id, combustibles::lire)?;
+    c.ouvrages = liste(&mut r, u8::MAX as usize, |x: &TypeOuvrage| &x.id, ouvrages::lire)?;
     let n = r.count()?;
     if n > u16::MAX as usize {
         return Err(Invalid);
