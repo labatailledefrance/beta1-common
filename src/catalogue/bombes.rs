@@ -3,7 +3,7 @@
 //!
 //! Une explosion est une explosion : sa charge dit tout ce qu'elle fait, en parties que chaque
 //! domaine lit pour lui : le souffle toujours ([`Charge::loi`]), et s'il y a lieu ses éclats, sa
-//! part incendiaire, son éclair nucléaire.
+//! part incendiaire, son éclair nucléaire, son cratère.
 
 use super::{IdRessource, IdUnite, fini, ressource};
 use crate::codec::{Invalid, Reader, Result, Writer};
@@ -48,6 +48,8 @@ pub struct Charge {
     pub eclats: Option<Eclats>,
     /// Rayon où elle allume la végétation (m), si elle est incendiaire.
     pub incendiaire: Option<f32>,
+    /// Rayon du cratère qu'elle laisse (m), si elle explose au sol (B-05).
+    pub cratere: Option<f32>,
     /// Nucléaire : la moitié environ de son rendement dans le souffle, le tiers en chaleur
     /// (éclair, fluence) ; chimique sinon, tout dans le souffle.
     pub nucleaire: bool,
@@ -115,7 +117,7 @@ pub(super) fn ecrire(w: &mut Writer, b: &TypeBombe) {
     for v in [b.portee_largage, b.vitesse, b.precision, b.ecart_sans_guidage, c.rendement, c.hauteur, c.bruit] {
         w.f32(v);
     }
-    for v in [eclats, tete, c.incendiaire.unwrap_or(0.0)] {
+    for v in [eclats, tete, c.incendiaire.unwrap_or(0.0), c.cratere.unwrap_or(0.0)] {
         w.f32(v);
     }
     w.u8(u8::from(c.nucleaire));
@@ -147,13 +149,14 @@ pub(super) fn lire(r: &mut Reader<'_>, c: &super::Contenu, id: String) -> Result
     let munition = ressource(r, c)?;
     let (portee_largage, vitesse, precision, ecart_sans_guidage) = (fini(r)?, fini(r)?, fini(r)?, fini(r)?);
     let (rendement, hauteur, bruit) = (fini(r)?, fini(r)?, fini(r)?);
-    let (eclats, tete, incendiaire) = (fini(r)?, fini(r)?, fini(r)?);
+    let (eclats, tete, incendiaire, cratere) = (fini(r)?, fini(r)?, fini(r)?, fini(r)?);
     let charge = Charge {
         rendement,
         hauteur,
         bruit,
         eclats: (eclats > 0.0).then_some(Eclats { rayon: eclats, tete }),
         incendiaire: (incendiaire > 0.0).then_some(incendiaire),
+        cratere: (cratere > 0.0).then_some(cratere),
         nucleaire: match r.u8()? {
             0 => false,
             1 => true,
@@ -209,7 +212,7 @@ pub(super) fn lire(r: &mut Reader<'_>, c: &super::Contenu, id: String) -> Result
         && rendement > 0.0
         && rendement <= 1.0e12
         && (0.0..=5000.0).contains(&hauteur)
-        && [precision, eclats, incendiaire, bruit].iter().all(|&x| x >= 0.0)
+        && [precision, eclats, incendiaire, cratere, bruit].iter().all(|&x| x >= 0.0)
         && (0.0..=1.0).contains(&tete)
         && charge.nucleaire == nucleaire.is_some();
     if !valide {

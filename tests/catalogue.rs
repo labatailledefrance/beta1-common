@@ -7,8 +7,8 @@ use beta1_common::catalogue::{
     IdConstruction, IdFormation, IdItineraire, IdNavire, IdRegiment, IdRessource, IdUnite, IdZombie, Incinerateur,
     LargageFret, MAX_EFFECTIF_FORMATION, Motorisation, MunitionArme, NavireInitial, Plan, PontEnvol, Regiment,
     ReglesCtm, ReglesSante, Scenario, SnleInitial, StocksLieux, SurchargeMaree, Textes, TirIndirect, TypeAeronef,
-    TypeArme, TypeBombe, TypeCombustible, TypeConstruction, TypeFormation, TypeNavire, TypeRessource, TypeUnite,
-    TypeZombie, UniteCompte, VoilureFixe,
+    TypeArme, TypeBombe, TypeCombustible, TypeConstruction, TypeFormation, TypeNavire, TypeOuvrage, TypeRessource,
+    TypeUnite, TypeZombie, UniteCompte, VoilureFixe,
 };
 use beta1_common::geo::{Pos, TileId};
 
@@ -337,6 +337,7 @@ fn contenu() -> Contenu {
                     bruit: 8000.0,
                     eclats: Some(Eclats { rayon: 80.0, tete: 0.3 }),
                     incendiaire: Some(60.0),
+                    cratere: Some(3.7),
                     nucleaire: false,
                 },
                 nucleaire: None,
@@ -354,6 +355,7 @@ fn contenu() -> Contenu {
                     bruit: 60_000.0,
                     eclats: None,
                     incendiaire: None,
+                    cratere: None,
                     nucleaire: true,
                 },
                 nucleaire: Some(ArmeNucleaire { tetes: 1, balistique: None }),
@@ -371,6 +373,7 @@ fn contenu() -> Contenu {
                     bruit: 50_000.0,
                     eclats: None,
                     incendiaire: None,
+                    cratere: None,
                     nucleaire: true,
                 },
                 nucleaire: Some(ArmeNucleaire {
@@ -409,6 +412,10 @@ fn contenu() -> Contenu {
                 humidite_extinction: 90.0,
                 seuils_allumage: [6.7, 7.6],
             },
+        ],
+        ouvrages: vec![
+            TypeOuvrage { id: "passerelle".into(), charge: 0.0, seuils: [10.0, 30.0] },
+            TypeOuvrage { id: "pont".into(), charge: 12.0, seuils: [40.0, 120.0] },
         ],
         aeronefs: vec![
             TypeAeronef {
@@ -677,7 +684,7 @@ fn hash_change_avec_le_contenu() {
 
 #[test]
 fn refus() {
-    let cas: [fn(&mut Contenu); 161] = [
+    let cas: [fn(&mut Contenu); 165] = [
         // Vitesse des munitions : obligatoire au tir direct, interdite au tir indirect.
         |c| c.armes[0].munitions[0].vitesse = 0.0,
         |c| c.armes[0].munitions[0].vitesse = f32::NAN,
@@ -740,6 +747,11 @@ fn refus() {
         |c| c.bombes[1].nucleaire.as_mut().unwrap().tetes = 17,
         |c| c.bombes[2].nucleaire.as_mut().unwrap().balistique.as_mut().unwrap().ctm.unites = vec![IdUnite(99)],
         |c| c.combustibles[0].seuils_allumage = [0.0, 5.0],
+        // Cratère négatif ; ouvrages de même charge, seuils inversés, non triés.
+        |c| c.bombes[0].charge.cratere = Some(-1.0),
+        |c| c.ouvrages[1].charge = 0.0,
+        |c| c.ouvrages[1].seuils = [120.0, 40.0],
+        |c| c.ouvrages.swap(0, 1),
         // SNLE armé d'une bombe d'avion ; aéronef d'un chargement qui n'existe pas.
         |c| c.scenarios[0].snle[0].missile = IdBombe(1),
         |c| c.scenarios[0].aeronefs[0].chargement = 1,
