@@ -334,6 +334,81 @@ impl Codec for ConstructionsTile {
     }
 }
 
+/// Portée des coupures envoyées autour de la vue du client (m).
+pub const RAYON_COUPURES: f32 = 6_000.0;
+
+/// Tiles au plus dans un [`ServerMessage::Coupures`].
+pub const MAX_TILES_COUPURES: usize = 128;
+
+/// Octets visés par message [`ServerMessage::Coupures`].
+pub const BUDGET_COUPURES: usize = 16_000;
+
+/// Cratères au plus d'une tile dans un [`CoupuresTile`].
+pub const MAX_CRATERES_TILE: usize = 16_384;
+
+/// Ponts au plus d'une tile dans un [`CoupuresTile`].
+pub const MAX_PONTS_TILE: usize = 1_024;
+
+/// Pont endommagé : sa charge limite est réduite de moitié.
+pub const PONT_ENDOMMAGE: u8 = 1;
+
+/// Pont détruit : plus personne n'y passe.
+pub const PONT_DETRUIT: u8 = 2;
+
+/// Un cratère vu par le client (B-05), dans la tile de son centre.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CratereVue {
+    /// Centre, en position locale de la tile.
+    pub local: [f32; 2],
+    /// Rayon (m), dans ]0, 500].
+    pub rayon: f32,
+    /// Il coupe une route (à des véhicules à roues au moins).
+    pub coupe: bool,
+}
+
+/// Un pont (une traversée) touché par le souffle, vu par le client, dans la tile de son milieu.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PontVue {
+    /// Milieu, en position locale de la tile.
+    pub local: [f32; 2],
+    /// État : [`PONT_ENDOMMAGE`] ou [`PONT_DETRUIT`] ; un pont seulement entamé n'est pas envoyé.
+    pub etat: u8,
+}
+
+/// Cratères et ponts touchés d'une tile (B-05) ; deux listes vides : il n'y en a plus.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CoupuresTile {
+    /// Tile.
+    pub tile: TileId,
+    /// Cratères, [`MAX_CRATERES_TILE`] au plus.
+    pub crateres: Vec<CratereVue>,
+    /// Ponts touchés, [`MAX_PONTS_TILE`] au plus.
+    pub ponts: Vec<PontVue>,
+}
+
+impl CoupuresTile {
+    /// Taille encodée (octets), au plus.
+    pub fn taille(&self) -> usize {
+        8 + 6 + self.crateres.len() * 13 + self.ponts.len() * 9
+    }
+}
+
+/// Position locale dans une tile, marge comprise (m).
+fn dans_la_tile(p: &[f32; 2]) -> bool {
+    p.iter().all(|v| v.abs() <= 501.0)
+}
+
+codec_struct!(CratereVue { local: Paire<F32>, rayon: F32, coupe: Booleen }
+    si dans_la_tile(&local) && rayon > 0.0 && rayon <= 500.0);
+
+codec_struct!(PontVue { local: Paire<F32>, etat: OctetDans<PONT_ENDOMMAGE, PONT_DETRUIT> } si dans_la_tile(&local));
+
+codec_struct!(CoupuresTile {
+    tile: Tuile,
+    crateres: Liste<Lui, MAX_CRATERES_TILE>,
+    ponts: Liste<Lui, MAX_PONTS_TILE>,
+});
+
 macro_rules! cle_tile {
     ($($t:ident),*) => {$(
         impl Cle for $t {
@@ -344,4 +419,4 @@ macro_rules! cle_tile {
         }
     )*};
 }
-cle_tile!(DegatsTile, FeuTile, CorpsTile, ConstructionsTile);
+cle_tile!(DegatsTile, FeuTile, CorpsTile, ConstructionsTile, CoupuresTile);

@@ -178,17 +178,20 @@ pub enum RefusChantier {
     Piste = 4,
     /// Incinérateur dans une commune qui en a déjà un.
     Incinerateur = 5,
+    /// Remise en état sans rien à remettre en état sous son emprise : ni cratère, ni pont touché.
+    Rien = 6,
 }
 
 impl RefusChantier {
     /// Tous les refus, dans l'ordre de leur code.
-    pub const TOUS: [RefusChantier; 6] = [
+    pub const TOUS: [RefusChantier; 7] = [
         RefusChantier::Inconnu,
         RefusChantier::Terrain,
         RefusChantier::Occupee,
         RefusChantier::Dessous,
         RefusChantier::Piste,
         RefusChantier::Incinerateur,
+        RefusChantier::Rien,
     ];
 }
 

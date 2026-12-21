@@ -6,9 +6,9 @@ use beta1_common::catalogue::{
     FormationInitiale, Fret, Gabarit, GroupeInitial, Hopital, IdAeronef, IdArme, IdBombe, IdCombustible,
     IdConstruction, IdFormation, IdItineraire, IdNavire, IdRegiment, IdRessource, IdUnite, IdZombie, Incinerateur,
     LargageFret, MAX_EFFECTIF_FORMATION, Motorisation, MunitionArme, NavireInitial, Plan, PontEnvol, Regiment,
-    ReglesCtm, ReglesSante, Scenario, SnleInitial, StocksLieux, SurchargeMaree, Textes, TirIndirect, TypeAeronef,
-    TypeArme, TypeBombe, TypeCombustible, TypeConstruction, TypeFormation, TypeNavire, TypeOuvrage, TypeRessource,
-    TypeUnite, TypeZombie, UniteCompte, VoilureFixe,
+    ReglesCtm, ReglesSante, Remise, Scenario, SnleInitial, StocksLieux, SurchargeMaree, Textes, TirIndirect,
+    TypeAeronef, TypeArme, TypeBombe, TypeCombustible, TypeConstruction, TypeFormation, TypeNavire, TypeOuvrage,
+    TypeRessource, TypeUnite, TypeZombie, UniteCompte, VoilureFixe,
 };
 use beta1_common::geo::{Pos, TileId};
 
@@ -528,6 +528,7 @@ fn contenu() -> Contenu {
                 emplacement: None,
                 hopital: None,
                 incinerateur: None,
+                remise: None,
             },
             TypeConstruction {
                 id: "emplacement-avion".into(),
@@ -549,6 +550,7 @@ fn contenu() -> Contenu {
                     portee: 4000.0,
                     combustible: Some((IdRessource(1), 0.5)),
                 }),
+                remise: Some(Remise::Pont),
             },
             TypeConstruction {
                 id: "hesco".into(),
@@ -566,6 +568,7 @@ fn contenu() -> Contenu {
                 emplacement: None,
                 hopital: None,
                 incinerateur: Some(Incinerateur { debit: 12.0, portee: 2500.0, combustible: None }),
+                remise: None,
             },
         ],
         plans: vec![Plan {
@@ -684,7 +687,7 @@ fn hash_change_avec_le_contenu() {
 
 #[test]
 fn refus() {
-    let cas: [fn(&mut Contenu); 165] = [
+    let cas: [fn(&mut Contenu); 166] = [
         // Vitesse des munitions : obligatoire au tir direct, interdite au tir indirect.
         |c| c.armes[0].munitions[0].vitesse = 0.0,
         |c| c.armes[0].munitions[0].vitesse = f32::NAN,
@@ -716,6 +719,8 @@ fn refus() {
         |c| c.constructions[0].hauteur = f32::NAN,
         |c| c.constructions[0].niveaux = 0,
         |c| c.constructions[0].niveaux = 5,
+        // Une remise en état empilable.
+        |c| c.constructions[2].remise = Some(Remise::Cratere),
         |c| c.constructions[0].cout[0].1 = 0.0,
         |c| c.constructions[0].cout = vec![(IdRessource(1), 1.0), (IdRessource(0), 1.0)],
         |c| c.constructions[0].batisseurs = vec![IdUnite(1), IdUnite(0)],
