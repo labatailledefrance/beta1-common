@@ -65,6 +65,19 @@ pub struct TypeConstruction {
     pub hopital: Option<Hopital>,
     /// Incinérateur : on y brûle les corps (A-16) ; un par commune au plus.
     pub incinerateur: Option<Incinerateur>,
+    /// Remise en état (B-05) : bâtie, elle remet en état ce que couvre son emprise, puis
+    /// disparaît.
+    pub remise: Option<Remise>,
+}
+
+/// Ce que remet en état une construction (B-05), une fois bâtie : elle disparaît ensuite.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Remise {
+    /// Comblement : les cratères dont le centre est sous son emprise sont comblés.
+    Cratere = 1,
+    /// Réparation : les ponts (traversées) que touche son emprise retrouvent toute leur barre
+    /// de vie.
+    Pont = 2,
 }
 
 /// Ce qu'un incinérateur a de plus qu'une autre construction (A-16) : bâti, il est aussi un
@@ -173,7 +186,8 @@ impl TypeConstruction {
         w.u8(u8::from(self.franchissable)
             | if self.emplacement.is_some() { 2 } else { 0 }
             | if self.hopital.is_some() { 4 } else { 0 }
-            | if self.incinerateur.is_some() { 8 } else { 0 });
+            | if self.incinerateur.is_some() { 8 } else { 0 }
+            | if self.remise.is_some() { 16 } else { 0 });
         if let Some(e) = self.emplacement {
             w.f32(e.portee);
             w.u8(e.gabarit as u8);
@@ -193,6 +207,9 @@ impl TypeConstruction {
                 }
                 None => w.u8(0),
             }
+        }
+        if let Some(m) = self.remise {
+            w.u8(m as u8);
         }
     }
 
@@ -229,7 +246,7 @@ impl TypeConstruction {
         let duree = fini(r)?;
         let portee_materiaux = fini(r)?;
         let drapeaux = r.u8()?;
-        if drapeaux & !15 != 0 {
+        if drapeaux & !31 != 0 {
             return Err(Invalid);
         }
         let emplacement = if drapeaux & 2 != 0 {
@@ -271,7 +288,17 @@ impl TypeConstruction {
         } else {
             None
         };
-        let valide = [longueur, largeur, hauteur].iter().all(|v| *v > 0.0)
+        let remise = match drapeaux & 16 {
+            0 => None,
+            _ => Some(match r.u8()? {
+                1 => Remise::Cratere,
+                2 => Remise::Pont,
+                _ => return Err(Invalid),
+            }),
+        };
+        // Une remise en état ne s'empile pas.
+        let valide = (remise.is_none() || niveaux == 1)
+            && [longueur, largeur, hauteur].iter().all(|v| *v > 0.0)
             && (1..=MAX_NIVEAUX).contains(&niveaux)
             && !batisseurs.is_empty()
             && batisseurs_min >= 1
@@ -296,6 +323,7 @@ impl TypeConstruction {
             emplacement,
             hopital,
             incinerateur,
+            remise,
         })
     }
 }

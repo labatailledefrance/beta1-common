@@ -376,6 +376,14 @@ pub enum ServerMessage {
     /// Dissuasion (G-05) : le CTM, les missiles des SNLE, les tirs en cours ; envoyé quand il
     /// change.
     Dissuasion(EtatDissuasion),
+    /// B-05 : cratères et ponts touchés des tiles proches de la vue qui ont changé ; une tile
+    /// sans rien (deux listes vides) n'en a plus.
+    Coupures {
+        /// Tick.
+        tick: u64,
+        /// Tiles, de 1 à [`MAX_TILES_COUPURES`].
+        tiles: Vec<CoupuresTile>,
+    },
     /// Météo au centre de la vue, envoyée quand elle change (et après chaque
     /// nouvelle vue lointaine) ; à défaut, le client garde [`MeteoLocale::CALME`].
     Meteo {
@@ -531,6 +539,7 @@ const S_DEGATS: u8 = 23;
 const S_VOTES: u8 = 24;
 const S_ACCUSE_DEMANDE: u8 = 25;
 const S_DISSUASION: u8 = 26;
+const S_COUPURES: u8 = 27;
 /// Zones de projection valides (bits de [`Depart::zones`]).
 const ZONES_VALIDES: u8 = (1 << crate::geo::ZONES.len()) - 1;
 
@@ -644,6 +653,8 @@ codec_enum!(ServerMessage {
         si votes.windows(2).all(|p: &[VoteVue]| p[0].numero < p[1].numero),
     S_ACCUSE_DEMANDE => AccuseDemande { reponse: Reponse },
     S_DISSUASION => Dissuasion(etat: Lui),
+    // Au moins une tile.
+    S_COUPURES => Coupures { tick: U64, tiles: Croissants<Lui, MAX_TILES_COUPURES> } si !tiles.is_empty(),
 });
 
 /// Réponse du serveur au premier message d'un client ; `heure` : heure UTC du
