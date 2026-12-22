@@ -31,7 +31,8 @@ pub struct TypeUnite {
     /// type d'unité, non combattant ; sans poste, l'amputé devient blessé de guerre.
     pub reaffectation: Option<IdUnite>,
     /// Infirmier de combat (A-18), un fantassin : il soigne les blessés légers à portée avec
-    /// sa trousse et stabilise les blessés graves ([`ReglesSante`]).
+    /// sa trousse (le matériel médical de son inventaire) et stabilise les blessés graves
+    /// ([`ReglesSante`]).
     pub infirmier: bool,
     /// JTAC : distance (m) sous laquelle il guide une frappe (bombe, obus, roquette) sur son
     /// point visé, qui a alors la précision de sa bombe ; 0 : il ne guide pas.
@@ -41,6 +42,8 @@ pub struct TypeUnite {
     pub reconnaissance: f32,
     /// Expérience au départ, dans [0, 1] (A-18) : celle des forces spéciales.
     pub experience: f32,
+    /// Inventaire d'un fantassin (D-05) ; `None` : il ne porte que ses munitions.
+    pub inventaire: Option<Inventaire>,
 }
 
 /// Armes d'une unité au plus.
@@ -176,6 +179,7 @@ impl TypeUnite {
         for v in [self.guidage, self.reconnaissance, self.experience] {
             w.f32(v);
         }
+        inventaire::ecrire(w, &self.inventaire);
     }
 
     /// Lit l'objet d'identifiant `id`, après son identifiant ; il désigne des objets déjà lus.
@@ -256,8 +260,9 @@ impl TypeUnite {
         let reaffectation = if drapeaux & 2 != 0 { Some(IdUnite(r.u16()?)) } else { None };
         let infirmier = drapeaux & 4 != 0;
         let (guidage, reconnaissance, experience) = (fini(r)?, fini(r)?, fini(r)?);
-        // Un infirmier est un fantassin ; drones et guidage à portée bornée.
-        let valide = !(infirmier && vehicule.is_some())
+        let inventaire = inventaire::lire(r)?;
+        // Un infirmier est un fantassin, un inventaire est celui d'un fantassin ; drones et guidage à portée bornée.
+        let valide = !((infirmier || inventaire.is_some()) && vehicule.is_some())
             && (0.0..=GUIDAGE_MAX).contains(&guidage)
             && (0.0..=RECONNAISSANCE_MAX).contains(&reconnaissance)
             && (0.0..=1.0).contains(&experience);
@@ -278,6 +283,7 @@ impl TypeUnite {
             guidage,
             reconnaissance,
             experience,
+            inventaire,
         })
     }
 }

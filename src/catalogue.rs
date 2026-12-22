@@ -28,6 +28,7 @@ mod combustibles;
 mod constructions;
 mod emballages;
 mod formations;
+mod inventaire;
 mod navires;
 mod ouvrages;
 mod sante;
@@ -42,6 +43,7 @@ pub use combustibles::TypeCombustible;
 pub use constructions::*;
 pub use emballages::{Colis, Emballages, TypeEmballage};
 pub use formations::*;
+pub use inventaire::{Contenance, Inventaire, Provisions};
 pub use navires::*;
 pub use ouvrages::TypeOuvrage;
 pub use sante::*;
@@ -49,7 +51,7 @@ pub use scenarios::*;
 pub use unites::*;
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 34;
+pub const FORMAT: u8 = 35;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Identifiant d'objet ou de mod : minuscules ASCII, chiffres, tirets, commence par une lettre.
@@ -795,6 +797,10 @@ fn decode(b: &[u8]) -> Result<Contenu> {
     };
     // Un facteur de vitesse du délai : au plus 1.
     if c.sante.is_some_and(|s| s.stabilisation > 1.0) {
+        return Err(Invalid);
+    }
+    // Inventaires des soldats : leur plein y tient.
+    if !inventaire::pleins_valides(&c) {
         return Err(Invalid);
     }
     for _ in 0..r.count()? {

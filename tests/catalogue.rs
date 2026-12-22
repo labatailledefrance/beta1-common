@@ -2,13 +2,14 @@
 
 use beta1_common::catalogue::{
     AeronefInitial, ArmeDeBord, ArmeNucleaire, Balistique, Catalogue, Categorie, Charge, Chargement, ClasseItineraire,
-    ConstructionInitiale, Contenu, DepotInitial, Dotation, Echelon, Eclats, ElementFormation, ElementPlan, Emballages,
-    Emplacement, FormationInitiale, Fret, Gabarit, GroupeInitial, Hopital, IdAeronef, IdArme, IdBombe, IdCombustible,
-    IdConstruction, IdFormation, IdItineraire, IdNavire, IdRegiment, IdRessource, IdUnite, IdZombie, Incinerateur,
-    LargageFret, MAX_EFFECTIF_FORMATION, Motorisation, MunitionArme, NavireInitial, Plan, PontEnvol, Regiment,
-    ReglesCtm, ReglesSante, Remise, Scenario, SnleInitial, StocksLieux, SurchargeMaree, Textes, TirIndirect,
-    TypeAeronef, TypeArme, TypeBombe, TypeCombustible, TypeConstruction, TypeEmballage, TypeFormation, TypeNavire,
-    TypeOuvrage, TypeRessource, TypeUnite, TypeZombie, UniteCompte, VoilureFixe,
+    ConstructionInitiale, Contenance, Contenu, DepotInitial, Dotation, Echelon, Eclats, ElementFormation, ElementPlan,
+    Emballages, Emplacement, FormationInitiale, Fret, Gabarit, GroupeInitial, Hopital, IdAeronef, IdArme, IdBombe,
+    IdCombustible, IdConstruction, IdFormation, IdItineraire, IdNavire, IdRegiment, IdRessource, IdUnite, IdZombie,
+    Incinerateur, Inventaire, LargageFret, MAX_EFFECTIF_FORMATION, Motorisation, MunitionArme, NavireInitial, Plan,
+    PontEnvol, Provisions, Regiment, ReglesCtm, ReglesSante, Remise, Scenario, SnleInitial, StocksLieux,
+    SurchargeMaree, Textes, TirIndirect, TypeAeronef, TypeArme, TypeBombe, TypeCombustible, TypeConstruction,
+    TypeEmballage, TypeFormation, TypeNavire, TypeOuvrage, TypeRessource, TypeUnite, TypeZombie, UniteCompte,
+    VoilureFixe,
 };
 use beta1_common::geo::{Pos, TileId};
 
@@ -284,6 +285,11 @@ fn contenu() -> Contenu {
                 guidage: 3000.0,
                 reconnaissance: 0.0,
                 experience: 0.3,
+                inventaire: Some(Inventaire {
+                    porte: Contenance { masse: 10.0, volume: 12.0 },
+                    sac: Some(Contenance { masse: 30.0, volume: 60.0 }),
+                    provisions: Provisions { rations: 2.0, eau: 4.0, medicaments: 0.0, materiel: 0.2 },
+                }),
             },
             TypeUnite {
                 id: "fusilier".into(),
@@ -299,6 +305,11 @@ fn contenu() -> Contenu {
                 guidage: 0.0,
                 reconnaissance: 2000.0,
                 experience: 0.0,
+                inventaire: Some(Inventaire {
+                    porte: Contenance { masse: 10.0, volume: 12.0 },
+                    sac: None,
+                    provisions: Provisions { rations: 1.0, ..Provisions::default() },
+                }),
             },
             TypeUnite {
                 id: "vbci".into(),
@@ -331,6 +342,7 @@ fn contenu() -> Contenu {
                 guidage: 0.0,
                 reconnaissance: 0.0,
                 experience: 0.0,
+                inventaire: None,
             },
         ],
         bombes: vec![
@@ -685,6 +697,14 @@ fn aller_retour() {
     assert!(d.formation(IdFormation(3)).is_none());
     assert_eq!([0, 1, 2, 3].map(|k| d.effectif(IdFormation(k))), [28, 3, 9, 0]);
     assert_eq!(s.formations[1].navire, Some(0));
+    // Le plein du chef de groupe : 300 cartouches, deux rations, de l'eau et un pansement.
+    let u = d.unite(IdUnite(0)).unwrap();
+    let i = u.inventaire.unwrap();
+    assert_eq!(i.place(), Contenance { masse: 40.0, volume: 72.0 });
+    let plein = u.charge(d.ressources(), d.armes(), d.sante(), &i.provisions);
+    assert!((plein.masse - (3.6 + 2.2 * 1.5 + 4.0 * 0.8)).abs() < 1e-3, "{plein:?}");
+    let munitions = u.charge(d.ressources(), d.armes(), None, &i.provisions);
+    assert!((munitions.masse - 3.6).abs() < 1e-3 && munitions.tient_dans(i.porte), "{munitions:?}");
 }
 
 #[test]
@@ -697,7 +717,7 @@ fn hash_change_avec_le_contenu() {
 
 #[test]
 fn refus() {
-    let cas: [fn(&mut Contenu); 170] = [
+    let cas: [fn(&mut Contenu); 176] = [
         // Vitesse des munitions : obligatoire au tir direct, interdite au tir indirect.
         |c| c.armes[0].munitions[0].vitesse = 0.0,
         |c| c.armes[0].munitions[0].vitesse = f32::NAN,
@@ -867,6 +887,14 @@ fn refus() {
         |c| c.unites[1].reconnaissance = 9_000.0,
         |c| c.unites[0].experience = 1.5,
         |c| c.sante.as_mut().unwrap().stabilisation = 1.5,
+        // Inventaire : celui d'un véhicule, sans place, négatif, non fini, trop petit pour le plein
+        // (son sac à dos en moins, trop d'eau).
+        |c| c.unites[2].inventaire = c.unites[0].inventaire,
+        |c| c.unites[0].inventaire.as_mut().unwrap().porte.volume = 0.0,
+        |c| c.unites[0].inventaire.as_mut().unwrap().provisions.materiel = -1.0,
+        |c| c.unites[0].inventaire.as_mut().unwrap().sac.as_mut().unwrap().masse = f32::NAN,
+        |c| c.unites[0].inventaire.as_mut().unwrap().sac = None,
+        |c| c.unites[0].inventaire.as_mut().unwrap().provisions.eau = 80.0,
         // Reconnaissance d'un aéronef hors bornes.
         |c| c.aeronefs[1].reconnaissance = -1.0,
         |c| c.aeronefs[1].reconnaissance = 9_000.0,

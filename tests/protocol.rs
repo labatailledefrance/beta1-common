@@ -629,8 +629,8 @@ fn ordres() {
 #[test]
 fn unites_et_tirs() {
     use beta1_common::protocol::{
-        EtatVehicule, ExplosionVue, MAX_UNITES_VUES, S_GRAVE, S_INAPTE, SanteVue, TirVue, U_EN_MARCHE, U_MORDUE,
-        U_TIRE, UniteVue,
+        EtatVehicule, ExplosionVue, MAX_UNITES_VUES, PROVISIONS_PLEINES, S_GRAVE, S_INAPTE, SanteVue, TirVue,
+        U_EN_MARCHE, U_MORDUE, U_TIRE, UniteVue,
     };
     let u = |numero, but| UniteVue {
         numero,
@@ -676,9 +676,12 @@ fn unites_et_tirs() {
                     usure: 77,
                     experience: 3,
                     etat: S_GRAVE | S_INAPTE,
+                    provisions: PROVISIONS_PLEINES,
                 }),
                 ..u(13, Some(BREST))
             },
+            // Une autre, qui a bu toute son eau et entamé son matériel médical.
+            UniteVue { sante: Some(SanteVue { provisions: [255, 0, 255, 254], ..SanteVue::default() }), ..u(14, None) },
         ],
         aeronefs: vec![],
         navires: vec![],

@@ -322,7 +322,8 @@ pub const S_BLESSE_GUERRE: u8 = 64;
 /// État d'une [`SanteVue`] : à l'hôpital, en cours d'opération.
 pub const S_OPERE: u8 = 128;
 
-/// État de santé d'une personne vu par le client (A-17, A-18) : jauges en 1/255.
+/// État de santé d'une personne vu par le client (A-17, A-18) et ce qui reste de ses provisions
+/// (D-05) : en 1/255.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct SanteVue {
     /// Fatigue.
@@ -339,6 +340,46 @@ pub struct SanteVue {
     pub experience: u8,
     /// États `S_*`.
     pub etat: u8,
+    /// Rations, eau, médicaments et matériel médical qui restent dans son inventaire, en 1/255
+    /// de ce qu'il emporte au plein ([`crate::catalogue::Provisions`]) ; 255 : au complet, ou
+    /// il n'en emporte pas.
+    pub provisions: [u8; PROVISIONS_VUES],
+}
+
+/// Provisions d'une [`SanteVue`].
+pub const PROVISIONS_VUES: usize = 4;
+
+/// Provisions d'une [`SanteVue`] au complet : elles ne coûtent alors qu'un octet.
+pub const PROVISIONS_PLEINES: [u8; PROVISIONS_VUES] = [u8::MAX; PROVISIONS_VUES];
+
+impl SanteVue {
+    fn ecrire(&self, w: &mut Writer) {
+        w.bytes(&[self.fatigue, self.moral, self.faim, self.soif, self.usure, self.experience, self.etat]);
+        // Un bit par provision entamée, puis ce qui en reste.
+        let entamees = self.provisions.iter().enumerate().filter(|(_, p)| **p < u8::MAX);
+        w.u8(entamees.clone().fold(0, |m, (k, _)| m | 1 << k));
+        for (_, p) in entamees {
+            w.u8(*p);
+        }
+    }
+
+    fn lire(r: &mut Reader<'_>) -> Result<SanteVue> {
+        let [fatigue, moral, faim, soif, usure, experience, etat] = r.bytes::<7>()?;
+        let entamees = r.u8()?;
+        if entamees >> PROVISIONS_VUES != 0 {
+            return Err(Invalid);
+        }
+        let mut provisions = PROVISIONS_PLEINES;
+        for (k, p) in provisions.iter_mut().enumerate() {
+            if entamees & 1 << k != 0 {
+                *p = r.u8()?;
+                if *p == u8::MAX {
+                    return Err(Invalid);
+                }
+            }
+        }
+        Ok(SanteVue { fatigue, moral, faim, soif, usure, experience, etat, provisions })
+    }
 }
 
 /// Un tir vu par le client : du tireur au point visé, au 1/10 m.
@@ -417,7 +458,7 @@ impl Numerote for UniteVue {
             w.u8(t);
         }
         if let Some(x) = self.sante {
-            w.bytes(&[x.fatigue, x.moral, x.faim, x.soif, x.usure, x.experience, x.etat]);
+            x.ecrire(w);
         }
     }
     fn lire_reste(r: &mut Reader<'_>, numero: u32) -> Result<UniteVue> {
@@ -442,12 +483,7 @@ impl Numerote for UniteVue {
             }
         }
         let tourelle = if d & U_TOURELLE != 0 { Some(r.u8()?) } else { None };
-        let sante = if d & U_SANTE != 0 {
-            let [fatigue, moral, faim, soif, usure, experience, etat] = r.bytes::<7>()?;
-            Some(SanteVue { fatigue, moral, faim, soif, usure, experience, etat })
-        } else {
-            None
-        };
+        let sante = if d & U_SANTE != 0 { Some(SanteVue::lire(r)?) } else { None };
         Ok(UniteVue { numero, genre, pos, cap, drapeaux: d & U_TOUS, but, vehicule, munitions, tourelle, sante })
     }
 }
