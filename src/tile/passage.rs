@@ -49,27 +49,38 @@ pub fn calculer(
     (0..CELLS)
         .map(|k| {
             let o = occupation.get(k).copied().unwrap_or(OCC_SEA);
-            if o == OCC_FOREIGN {
-                return 0;
-            }
-            if franchissable.is_some_and(|f| !bit(f, k)) && (o & OCC_SEA == 0 || sous_tablier[k]) {
-                return P_BATI;
-            }
-            if sous_tablier[k] {
-                let dans_la_zone = exclues.is_none_or(|e| !bit(e, k));
-                return P_ZOMBIE | P_TABLIER | if dans_la_zone { P_PIETON } else { 0 };
-            }
-            if o & OCC_SEA != 0 {
-                return P_EAU;
-            }
-            // Eau salée dans les terres (lagune, marais salant) : de l'eau, pas un chemin à pied.
-            let salee = o & OCC_SALT != 0;
-            let eau = if salee || o & OCC_WATER != 0 { P_EAU } else { 0 };
-            let dans_la_zone = exclues.is_none_or(|e| !bit(e, k));
-            let pieton = if !salee && dans_la_zone { P_PIETON } else { 0 };
-            P_ZOMBIE | eau | pieton
+            let franchissable = franchissable.is_none_or(|f| bit(f, k));
+            case(o, franchissable, exclues.is_none_or(|e| !bit(e, k)), sous_tablier[k])
         })
         .collect()
+}
+
+/// Passage d'une case d'occupation `o` ([`calculer`]).
+fn case(o: u8, franchissable: bool, dans_la_zone: bool, sous_tablier: bool) -> u8 {
+    if o == OCC_FOREIGN {
+        return 0;
+    }
+    if !franchissable && (o & OCC_SEA == 0 || sous_tablier) {
+        return P_BATI;
+    }
+    if sous_tablier {
+        return P_ZOMBIE | P_TABLIER | if dans_la_zone { P_PIETON } else { 0 };
+    }
+    if o & OCC_SEA != 0 {
+        return P_EAU;
+    }
+    // Eau salée dans les terres (lagune, marais salant) : de l'eau, pas un chemin à pied.
+    let salee = o & OCC_SALT != 0;
+    let eau = if salee || o & OCC_WATER != 0 { P_EAU } else { 0 };
+    let pieton = if !salee && dans_la_zone { P_PIETON } else { 0 };
+    P_ZOMBIE | eau | pieton
+}
+
+/// Passage d'une case sous le tablier d'un pont détruit (B-05) : l'eau de son occupation `o`,
+/// comme si le pont n'avait jamais été là ; le serveur la remet à son passage d'avant quand le
+/// pont est réparé.
+pub fn sans_tablier(o: u8) -> u8 {
+    case(o, true, true, false)
 }
 
 /// Altitude d'une case de 2 m (cm) : la moyenne des quatre nœuds de ses coins dans la
@@ -231,6 +242,7 @@ mod tests {
         assert!(constructible(debout[1]), "on bâtit sur un pont, comme avant");
         let detruit = calculer(&occ, None, Some(&exclues), &[]);
         assert_eq!(detruit[..5], [P_ZOMBIE | P_PIETON, P_EAU, P_ZOMBIE | P_EAU | P_PIETON, P_ZOMBIE | P_EAU, P_EAU]);
+        assert_eq!((1..5).map(|k| sans_tablier(occ[k])).collect::<Vec<_>>(), detruit[1..5]);
     }
 
     #[test]
