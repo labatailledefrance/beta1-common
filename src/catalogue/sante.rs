@@ -204,8 +204,6 @@ regles_sante! {
         debit_decontamination,
         /// Portée des soins d'un infirmier (m).
         rayon_soins,
-        /// Matériel médical de la trousse d'un infirmier.
-        trousse,
         /// Vitesse du délai avant la mort d'un blessé grave stabilisé par un infirmier, dans [0, 1].
         stabilisation,
         /// Matériel médical par heure pour stabiliser un blessé grave.
