@@ -2,6 +2,7 @@
 
 #[allow(unused_imports)]
 use super::*;
+use crate::catalogue::Colis;
 
 /// Où décharger, dans un [`Consigne::Charger`].
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -380,6 +381,36 @@ pub enum Consigne {
         /// Indice dans les chargements de son type.
         chargement: u8,
     },
+    /// Emballer (D-05) : un véhicule qui a du fret va au dépôt `depot`, y met `quantite` de la
+    /// ressource `ressource` (0 : tout) en caisses ou sur palettes, puis tient sur place. Un
+    /// contenant vide par colis est pris au dépôt, s'il en faut un. Les autres l'ignorent.
+    Emballer {
+        /// Dépôt (son numéro).
+        depot: u32,
+        /// Ressource (indice dans les ressources du catalogue).
+        ressource: u16,
+        /// Quantité dans son unité de compte ; 0 : tout.
+        quantite: f32,
+        /// En caisses ou sur palettes.
+        colis: Colis,
+    },
+    /// Déballer (D-05) : le contraire de [`Consigne::Emballer`], palettes d'abord ; les
+    /// contenants vides reviennent au dépôt.
+    Deballer {
+        /// Dépôt (son numéro).
+        depot: u32,
+        /// Ressource (indice dans les ressources du catalogue).
+        ressource: u16,
+        /// Quantité dans son unité de compte ; 0 : tout.
+        quantite: f32,
+    },
+    /// Transvaser (D-05) : un véhicule qui a du fret rejoint le véhicule `vers` et y passe sa
+    /// cargaison, colis compris, tant qu'il y a de la place, puis tient sur place. Les autres
+    /// l'ignorent.
+    Transvaser {
+        /// Numéro du véhicule qui reçoit, qui a du fret lui aussi.
+        vers: u32,
+    },
 }
 
 impl Consigne {
@@ -408,6 +439,9 @@ impl Consigne {
             Consigne::Transborder { .. } => CONSIGNE_TRANSBORDER,
             Consigne::NavetteLargage { .. } => CONSIGNE_NAVETTE_LARGAGE,
             Consigne::Armer { .. } => CONSIGNE_ARMER,
+            Consigne::Emballer { .. } => CONSIGNE_EMBALLER,
+            Consigne::Deballer { .. } => CONSIGNE_DEBALLER,
+            Consigne::Transvaser { .. } => CONSIGNE_TRANSVASER,
         }
     }
 
@@ -489,8 +523,17 @@ pub const CONSIGNE_TRANSBORDER: u8 = 19;
 /// Genre de [`Consigne::NavetteLargage`].
 pub const CONSIGNE_NAVETTE_LARGAGE: u8 = 20;
 
-/// Genre de [`Consigne::Armer`] (le plus grand).
+/// Genre de [`Consigne::Armer`].
 pub const CONSIGNE_ARMER: u8 = 21;
+
+/// Genre de [`Consigne::Emballer`].
+pub const CONSIGNE_EMBALLER: u8 = 22;
+
+/// Genre de [`Consigne::Deballer`].
+pub const CONSIGNE_DEBALLER: u8 = 23;
+
+/// Genre de [`Consigne::Transvaser`] (le plus grand).
+pub const CONSIGNE_TRANSVASER: u8 = 24;
 
 pub(super) const VERS_DEPOT: u8 = 0;
 
@@ -532,6 +575,15 @@ codec_enum!(Destination {
 codec_struct!(ElementPose { construction: U16, pos: Position, cap: U8, niveau: U8 }
     si niveau < crate::catalogue::MAX_NIVEAUX);
 
+impl Codec for Colis {
+    fn ecrire(&self, w: &mut Writer) {
+        w.u8(*self as u8);
+    }
+    fn lire(r: &mut Reader<'_>) -> Result<Colis> {
+        Colis::TOUTES.get(usize::from(r.u8()?)).copied().ok_or(Invalid)
+    }
+}
+
 impl Codec for RefusChantier {
     fn ecrire(&self, w: &mut Writer) {
         w.u8(*self as u8);
@@ -555,7 +607,8 @@ impl Codec for Consigne {
             | Consigne::Decontaminer { zone: p } => w.pos(*p),
             Consigne::Embarquer { vehicule: n }
             | Consigne::Incinerer { site: n }
-            | Consigne::Rattacher { formation: n } => w.varint(u64::from(*n)),
+            | Consigne::Rattacher { formation: n }
+            | Consigne::Transvaser { vers: n } => w.varint(u64::from(*n)),
             Consigne::Entrer { tile, batiment } => {
                 w.tile(*tile);
                 w.varint(*batiment);
@@ -595,6 +648,17 @@ impl Codec for Consigne {
                 w.pos(*a);
             }
             Consigne::Armer { chargement } => w.u8(*chargement),
+            Consigne::Emballer { depot, ressource, quantite, colis } => {
+                w.varint(u64::from(*depot));
+                w.u16(*ressource);
+                w.f32(*quantite);
+                colis.ecrire(w);
+            }
+            Consigne::Deballer { depot, ressource, quantite } => {
+                w.varint(u64::from(*depot));
+                w.u16(*ressource);
+                w.f32(*quantite);
+            }
         }
     }
 
@@ -657,6 +721,16 @@ impl Codec for Consigne {
                 }
                 Consigne::Armer { chargement }
             }
+            CONSIGNE_EMBALLER => Consigne::Emballer {
+                depot: Varint::lire(r)?,
+                ressource: r.u16()?,
+                quantite: Quantite::lire(r)?,
+                colis: Colis::lire(r)?,
+            },
+            CONSIGNE_DEBALLER => {
+                Consigne::Deballer { depot: Varint::lire(r)?, ressource: r.u16()?, quantite: Quantite::lire(r)? }
+            }
+            CONSIGNE_TRANSVASER => Consigne::Transvaser { vers: Varint::lire(r)? },
             _ => return Err(Invalid),
         })
     }
@@ -709,7 +783,7 @@ impl FormationVue {
         let but = Peut::<Position>::lire(r)?;
         let navire = peut_numero(r)?;
         if parent == Some(numero)
-            || consigne > CONSIGNE_ARMER
+            || consigne > CONSIGNE_TRANSVASER
             || (dissoute
                 && (!membres.is_empty() || consigne != CONSIGNE_TENIR || but.is_some() || propre || navire.is_some()))
         {

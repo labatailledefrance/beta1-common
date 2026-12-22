@@ -9,6 +9,18 @@ pub const MAX_DEPOTS_VUS: usize = 64;
 /// Ressources au plus d'un dépôt vu.
 pub const MAX_STOCKS_DEPOT: usize = 64;
 
+/// Part emballée d'un stock ou d'une cargaison (D-05), comprise dans sa quantité totale ; le
+/// reste est en vrac.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EmballeVue {
+    /// Ressource (indice dans celles du catalogue).
+    pub ressource: u16,
+    /// Quantité en caisses.
+    pub caisses: f32,
+    /// Quantité sur palettes : à déballer avant de la distribuer.
+    pub palettes: f32,
+}
+
 /// Un dépôt vu par le client (SYSTEMES, logistique) : ce qu'on y prend dans son rayon.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DepotVue {
@@ -21,6 +33,8 @@ pub struct DepotVue {
     /// (ressource, quantité), ressources strictement croissantes (indices dans les ressources
     /// du catalogue).
     pub stocks: Vec<(u16, f32)>,
+    /// Part emballée de ces stocks, ressources strictement croissantes.
+    pub emballes: Vec<EmballeVue>,
     /// Dépôt d'une mairie (LOCATIONS.md) : utilisable une fois la mairie reprise.
     pub mairie: bool,
     /// Soute d'aviation de ce navire (son numéro) : elle ne sert que ce qui est sur son pont.
@@ -53,11 +67,15 @@ pub enum GenreAction {
     Incineration = 8,
     /// L'avion largue sa cargaison.
     Largage = 9,
+    /// Elle emballe des stocks en caisses ou sur palettes.
+    Emballage = 10,
+    /// Elle les déballe.
+    Deballage = 11,
 }
 
 impl GenreAction {
     /// Toutes, dans l'ordre de leur code.
-    pub const TOUTES: [GenreAction; 10] = [
+    pub const TOUTES: [GenreAction; 12] = [
         GenreAction::Chargement,
         GenreAction::Dechargement,
         GenreAction::Carburant,
@@ -68,6 +86,8 @@ impl GenreAction {
         GenreAction::Decontamination,
         GenreAction::Incineration,
         GenreAction::Largage,
+        GenreAction::Emballage,
+        GenreAction::Deballage,
     ];
 }
 
@@ -99,7 +119,7 @@ pub const MAX_LOTS: usize = 64;
 /// Alertes au plus dans un [`ServerMessage::Alertes`].
 pub const MAX_ALERTES: usize = 256;
 
-/// Cargaison d'un véhicule suivi : ses lots, en vrac sur son plateau ou dans sa citerne.
+/// Cargaison d'un véhicule suivi : ses lots, sur son plateau ou dans sa citerne.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CargaisonVue {
     /// Numéro du véhicule.
@@ -107,6 +127,8 @@ pub struct CargaisonVue {
     /// (ressource, quantité dans son unité de compte), ressources strictement croissantes
     /// (indices dans les ressources du catalogue) ; vide : il ne porte rien.
     pub lots: Vec<(u16, f32)>,
+    /// Part emballée de ces lots, ressources strictement croissantes.
+    pub emballes: Vec<EmballeVue>,
 }
 
 /// Passagers au plus d'un [`PassagersVue`] (un aéronef en compte 255 au plus).
@@ -203,6 +225,16 @@ impl Cle for (u16, f32) {
     }
 }
 
+codec_struct!(EmballeVue { ressource: U16, caisses: Quantite, palettes: Quantite }
+    si caisses + palettes > 0.0);
+
+impl Cle for EmballeVue {
+    type Cle = u16;
+    fn cle(&self) -> u16 {
+        self.ressource
+    }
+}
+
 impl Numerote for DepotVue {
     fn numero(&self) -> u32 {
         self.numero
@@ -219,6 +251,7 @@ impl Numerote for DepotVue {
             }
         }
         Lots::<MAX_STOCKS_DEPOT>::ecrire(w, &self.stocks);
+        Croissants::<Lui, MAX_STOCKS_DEPOT>::ecrire(w, &self.emballes);
     }
     fn lire_reste(r: &mut Reader<'_>, numero: u32) -> Result<DepotVue> {
         let (pos, rayon) = (r.pos()?, Quantite::lire(r)?);
@@ -228,7 +261,15 @@ impl Numerote for DepotVue {
             2 => (false, Some(Varint::lire(r)?)),
             _ => return Err(Invalid),
         };
-        Ok(DepotVue { numero, pos, rayon, stocks: Lots::<MAX_STOCKS_DEPOT>::lire(r)?, mairie, navire })
+        Ok(DepotVue {
+            numero,
+            pos,
+            rayon,
+            stocks: Lots::<MAX_STOCKS_DEPOT>::lire(r)?,
+            emballes: Croissants::<Lui, MAX_STOCKS_DEPOT>::lire(r)?,
+            mairie,
+            navire,
+        })
     }
 }
 
@@ -265,9 +306,10 @@ impl Numerote for CargaisonVue {
     }
     fn ecrire_reste(&self, w: &mut Writer) {
         Lots::<MAX_LOTS>::ecrire(w, &self.lots);
+        Croissants::<Lui, MAX_LOTS>::ecrire(w, &self.emballes);
     }
     fn lire_reste(r: &mut Reader<'_>, numero: u32) -> Result<CargaisonVue> {
-        Ok(CargaisonVue { numero, lots: Lots::<MAX_LOTS>::lire(r)? })
+        Ok(CargaisonVue { numero, lots: Lots::<MAX_LOTS>::lire(r)?, emballes: Croissants::<Lui, MAX_LOTS>::lire(r)? })
     }
 }
 
