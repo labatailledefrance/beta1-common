@@ -21,6 +21,20 @@ pub struct EmballeVue {
     pub palettes: f32,
 }
 
+/// Ressources au plus dans un conteneur.
+pub const MAX_LOTS_CONTENEUR: usize = 32;
+
+/// Conteneurs au plus d'un dépôt ou d'une cargaison vus.
+pub const MAX_CONTENEURS_VUS: usize = 64;
+
+/// Un conteneur plein (D-05) : ses palettes. Il se charge et se pose entier.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConteneurVue {
+    /// (ressource, quantité), ressources strictement croissantes (indices dans les ressources du
+    /// catalogue) ; jamais vide.
+    pub contenu: Vec<(u16, f32)>,
+}
+
 /// Un dépôt vu par le client (SYSTEMES, logistique) : ce qu'on y prend dans son rayon.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DepotVue {
@@ -35,6 +49,8 @@ pub struct DepotVue {
     pub stocks: Vec<(u16, f32)>,
     /// Part emballée de ces stocks, ressources strictement croissantes.
     pub emballes: Vec<EmballeVue>,
+    /// Conteneurs pleins, en plus de ces stocks.
+    pub conteneurs: Vec<ConteneurVue>,
     /// Dépôt d'une mairie (LOCATIONS.md) : utilisable une fois la mairie reprise.
     pub mairie: bool,
     /// Soute d'aviation de ce navire (son numéro) : elle ne sert que ce qui est sur son pont.
@@ -67,7 +83,7 @@ pub enum GenreAction {
     Incineration = 8,
     /// L'avion largue sa cargaison.
     Largage = 9,
-    /// Elle emballe des stocks en caisses ou sur palettes.
+    /// Elle emballe des stocks en caisses, sur palettes ou en conteneurs.
     Emballage = 10,
     /// Elle les déballe.
     Deballage = 11,
@@ -129,6 +145,8 @@ pub struct CargaisonVue {
     pub lots: Vec<(u16, f32)>,
     /// Part emballée de ces lots, ressources strictement croissantes.
     pub emballes: Vec<EmballeVue>,
+    /// Conteneurs pleins, en plus de ces lots.
+    pub conteneurs: Vec<ConteneurVue>,
 }
 
 /// Passagers au plus d'un [`PassagersVue`] (un aéronef en compte 255 au plus).
@@ -235,6 +253,11 @@ impl Cle for EmballeVue {
     }
 }
 
+codec_struct!(ConteneurVue { contenu: Lots<MAX_LOTS_CONTENEUR> } si !contenu.is_empty());
+
+/// Conteneurs d'un dépôt ou d'une cargaison.
+type Conteneurs = Liste<Lui, MAX_CONTENEURS_VUS>;
+
 impl Numerote for DepotVue {
     fn numero(&self) -> u32 {
         self.numero
@@ -252,6 +275,7 @@ impl Numerote for DepotVue {
         }
         Lots::<MAX_STOCKS_DEPOT>::ecrire(w, &self.stocks);
         Croissants::<Lui, MAX_STOCKS_DEPOT>::ecrire(w, &self.emballes);
+        Conteneurs::ecrire(w, &self.conteneurs);
     }
     fn lire_reste(r: &mut Reader<'_>, numero: u32) -> Result<DepotVue> {
         let (pos, rayon) = (r.pos()?, Quantite::lire(r)?);
@@ -267,6 +291,7 @@ impl Numerote for DepotVue {
             rayon,
             stocks: Lots::<MAX_STOCKS_DEPOT>::lire(r)?,
             emballes: Croissants::<Lui, MAX_STOCKS_DEPOT>::lire(r)?,
+            conteneurs: Conteneurs::lire(r)?,
             mairie,
             navire,
         })
@@ -307,9 +332,15 @@ impl Numerote for CargaisonVue {
     fn ecrire_reste(&self, w: &mut Writer) {
         Lots::<MAX_LOTS>::ecrire(w, &self.lots);
         Croissants::<Lui, MAX_LOTS>::ecrire(w, &self.emballes);
+        Conteneurs::ecrire(w, &self.conteneurs);
     }
     fn lire_reste(r: &mut Reader<'_>, numero: u32) -> Result<CargaisonVue> {
-        Ok(CargaisonVue { numero, lots: Lots::<MAX_LOTS>::lire(r)?, emballes: Croissants::<Lui, MAX_LOTS>::lire(r)? })
+        Ok(CargaisonVue {
+            numero,
+            lots: Lots::<MAX_LOTS>::lire(r)?,
+            emballes: Croissants::<Lui, MAX_LOTS>::lire(r)?,
+            conteneurs: Conteneurs::lire(r)?,
+        })
     }
 }
 
