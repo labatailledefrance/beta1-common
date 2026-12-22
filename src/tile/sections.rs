@@ -167,7 +167,7 @@ pub fn buildings(b: &[u8]) -> Result<Vec<Building>> {
 // -------------------------------------------------------------------- Réseau
 
 /// Morceau d'un tronçon de route dans la tile.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Road {
     /// Identifiant du tronçon.
     pub id: u64,
@@ -251,7 +251,7 @@ pub struct LineZone {
 }
 
 /// Morceau d'un tronçon de voie ferrée.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Railway {
     /// Identifiant du tronçon.
     pub id: u64,
@@ -389,9 +389,10 @@ fn road(r: &mut Reader, id: u64) -> Result<Road> {
 // ---------------------------------------------------------------- Géométries
 
 /// Géométrie d'un pont ou d'un lieu.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub enum Geometry {
     /// Aucune.
+    #[default]
     Empty,
     /// Point (m).
     Point([f32; 2]),
@@ -420,7 +421,7 @@ fn geometry(r: &mut Reader) -> Result<Geometry> {
 // --------------------------------------------------------------------- Ponts
 
 /// Un pont : un tablier de la BD TOPO (B-03).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Bridge {
     /// Identifiant de l'ouvrage.
     pub id: u64,
@@ -457,7 +458,7 @@ pub struct Bridge {
 }
 
 /// Tablier d'un pont, tiré d'un tronçon de route porté.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Deck {
     /// Identifiant du tronçon.
     pub road: u64,
