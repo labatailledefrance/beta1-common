@@ -9,7 +9,7 @@
 //! qu'on distribue, adressé par son hash comme une image par son digest.
 //!
 //! Hors du fingerprint du protocole : il a sa propre version ([`FORMAT`]).
-//! Ordre de l'encodage : mods, ressources, zombies, itinéraires, armes, bombes, combustibles,
+//! Ordre de l'encodage : mods, ressources, emballages, zombies, itinéraires, armes, bombes, combustibles,
 //! ouvrages d'art, unités, aéronefs, constructions, régiments, formations, scénarios, surcharges de marée, règles
 //! de santé, textes ; chaque liste ne renvoie qu'à celles d'avant (sauf la réaffectation d'un type
 //! d'unité, qui peut viser n'importe quel type, et les subordonnées d'une formation, n'importe
@@ -26,6 +26,7 @@ mod armes;
 mod bombes;
 mod combustibles;
 mod constructions;
+mod emballages;
 mod formations;
 mod navires;
 mod ouvrages;
@@ -39,6 +40,7 @@ pub use armes::*;
 pub use bombes::{ArmeNucleaire, Balistique, Charge, Eclats, IdBombe, MAX_TETES, ReglesCtm, TypeBombe};
 pub use combustibles::TypeCombustible;
 pub use constructions::*;
+pub use emballages::{Colis, Emballages, TypeEmballage};
 pub use formations::*;
 pub use navires::*;
 pub use ouvrages::TypeOuvrage;
@@ -47,7 +49,7 @@ pub use scenarios::*;
 pub use unites::*;
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 33;
+pub const FORMAT: u8 = 34;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Identifiant d'objet ou de mod : minuscules ASCII, chiffres, tirets, commence par une lettre.
@@ -201,6 +203,8 @@ pub struct Contenu {
     pub mods: Vec<(String, String)>,
     /// Ressources, triées par identifiant ; l'indice est un [`IdRessource`].
     pub ressources: Vec<TypeRessource>,
+    /// Emballages ; `None` : ce contenu n'emballe rien.
+    pub emballages: Option<Emballages>,
     /// Types de zombies, triés par identifiant ; l'indice est un [`IdZombie`].
     pub zombies: Vec<TypeZombie>,
     /// Scénarios, triés par identifiant.
@@ -296,6 +300,10 @@ impl Catalogue {
     /// Ressource ; l'indice vient du catalogue lui-même.
     pub fn ressource(&self, id: IdRessource) -> Option<&TypeRessource> {
         self.contenu.ressources.get(id.0 as usize)
+    }
+    /// Emballages, si un mod les donne.
+    pub fn emballages(&self) -> Option<&Emballages> {
+        self.contenu.emballages.as_ref()
     }
     /// Types de zombies.
     pub fn zombies(&self) -> &[TypeZombie] {
@@ -609,6 +617,13 @@ fn encode(c: &Contenu) -> Vec<u8> {
         w.string(version);
     }
     ecrire_objets(&mut w, &c.ressources, |x: &TypeRessource| &x.id, |w, x| x.ecrire(w, c));
+    match &c.emballages {
+        None => w.u8(0),
+        Some(x) => {
+            w.u8(1);
+            x.ecrire(&mut w);
+        }
+    }
     ecrire_objets(&mut w, &c.zombies, |x: &TypeZombie| &x.id, |w, x| x.ecrire(w, c));
     ecrire_objets(&mut w, &c.itineraires, |x: &ClasseItineraire| &x.id, |w, x| x.ecrire(w, c));
     ecrire_objets(&mut w, &c.armes, |x: &TypeArme| &x.id, |w, x| x.ecrire(w, c));
@@ -719,6 +734,11 @@ fn decode(b: &[u8]) -> Result<Contenu> {
     }
     c.ressources =
         liste(&mut r, u16::MAX as usize, |x: &TypeRessource| &x.id, |r, _, id| TypeRessource::lire(r, &c, id))?;
+    c.emballages = match r.u8()? {
+        0 => None,
+        1 => Some(Emballages::lire(&mut r, &c)?),
+        _ => return Err(Invalid),
+    };
     c.zombies = liste(&mut r, u16::MAX as usize, |x: &TypeZombie| &x.id, |r, _, id| TypeZombie::lire(r, &c, id))?;
     c.itineraires =
         liste(&mut r, u8::MAX as usize, |x: &ClasseItineraire| &x.id, |r, _, id| ClasseItineraire::lire(r, &c, id))?;

@@ -53,7 +53,8 @@
 //! La logistique (G-03, D-03, D-05) : un véhicule qui a du fret reçoit l'ordre
 //! [`Consigne::Charger`] (charger à un dépôt, décharger à un dépôt, en un point
 //! ou auprès d'une unité). Le client reçoit la cargaison des unités qu'il suit
-//! quand elle change ([`ServerMessage::Cargaisons`]) et, comme tous les autres,
+//! quand elle change ([`ServerMessage::Cargaisons`]), sa part emballée comprise
+//! ([`Consigne::Emballer`], [`Consigne::Deballer`]), et, comme tous les autres,
 //! les alertes communes ([`ServerMessage::Alertes`], D-04).
 //!
 //! Les actions en cours (C-03) : ce que font les unités proches de la vue, avec leur

@@ -641,7 +641,10 @@ macro_rules! codec_struct {
             }
             fn lire(r: &mut $crate::codec::Reader<'_>) -> $crate::codec::Result<Self> {
                 $( let $c = <$f as $crate::codec::Format<_>>::lire(r)?; )*
-                $( if !($cond) { return Err($crate::codec::Invalid); } )?
+                $(
+                    let accepte: bool = $cond;
+                    if !accepte { return Err($crate::codec::Invalid); }
+                )?
                 Ok($t { $($c),* })
             }
         }

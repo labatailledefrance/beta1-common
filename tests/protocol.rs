@@ -522,6 +522,29 @@ fn ordres() {
         },
         ClientMessage::Ordre { unites: vec![7], consigne: Consigne::Ravitailler { unite: 30, depot: 1 } },
         ClientMessage::Ordre { unites: vec![8, 9], consigne: Consigne::Decontaminer { zone: BREST } },
+        ClientMessage::Ordre {
+            unites: vec![7],
+            consigne: Consigne::Emballer {
+                depot: 1,
+                ressource: 3,
+                quantite: 0.0,
+                colis: beta1_common::catalogue::Colis::Palette,
+            },
+        },
+        ClientMessage::Ordre {
+            unites: vec![7],
+            consigne: Consigne::Emballer {
+                depot: 1,
+                ressource: 3,
+                quantite: 200.0,
+                colis: beta1_common::catalogue::Colis::Caisse,
+            },
+        },
+        ClientMessage::Ordre {
+            unites: vec![7],
+            consigne: Consigne::Deballer { depot: 70_000, ressource: 3, quantite: 12.5 },
+        },
+        ClientMessage::Ordre { unites: vec![7], consigne: Consigne::Transvaser { vers: 30 } },
         ClientMessage::Ordre { unites: vec![8, 9, 31], consigne: Consigne::Incinerer { site: 70_000 } },
         ClientMessage::Ordre {
             unites: vec![3, 4],
@@ -1059,8 +1082,8 @@ fn corps() {
 #[test]
 fn constructions_et_depots() {
     use beta1_common::protocol::{
-        BATIE, C_BATISSEURS, C_BLOQUE, C_MATERIAUX, ConstructionVue, ConstructionsTile, DepotVue, MAX_DEPOTS_VUS,
-        MAX_TILES_CONSTRUCTIONS, ManqueChantier,
+        BATIE, C_BATISSEURS, C_BLOQUE, C_MATERIAUX, ConstructionVue, ConstructionsTile, DepotVue, EmballeVue,
+        MAX_DEPOTS_VUS, MAX_TILES_CONSTRUCTIONS, ManqueChantier,
     };
     let c = |numero, avancement, drapeaux| ConstructionVue {
         numero,
@@ -1131,6 +1154,7 @@ fn constructions_et_depots() {
         pos: BREST,
         rayon: 600.0,
         stocks: vec![(3, 30_000.0), (12, 0.0)],
+        emballes: vec![EmballeVue { ressource: 3, caisses: 500.0, palettes: 20_000.0 }],
         mairie: false,
         navire: None,
     };
@@ -1139,7 +1163,7 @@ fn constructions_et_depots() {
         depots: vec![
             d(0),
             d(7),
-            DepotVue { stocks: vec![], mairie: true, ..d(8) },
+            DepotVue { stocks: vec![], emballes: vec![], mairie: true, ..d(8) },
             DepotVue { navire: Some(70_000), ..d(9) },
         ],
     };
@@ -1154,6 +1178,11 @@ fn constructions_et_depots() {
     refuse(ServerMessage::Depots { tick: 1, depots: vec![DepotVue { stocks: vec![(2, 1.0), (1, 1.0)], ..d(1) }] });
     refuse(ServerMessage::Depots { tick: 1, depots: vec![DepotVue { stocks: vec![(1, -1.0)], ..d(1) }] });
     refuse(ServerMessage::Depots { tick: 1, depots: vec![DepotVue { stocks: vec![(1, 1.0), (1, 1.0)], ..d(1) }] });
+    // Part emballée : ressources croissantes, jamais nulle ni négative.
+    let e = |ressource, caisses, palettes| EmballeVue { ressource, caisses, palettes };
+    for emballes in [vec![e(1, 0.0, 0.0)], vec![e(1, -1.0, 2.0)], vec![e(2, 1.0, 0.0), e(1, 1.0, 0.0)]] {
+        refuse(ServerMessage::Depots { tick: 1, depots: vec![DepotVue { emballes, ..d(1) }] });
+    }
 }
 
 #[test]
@@ -1212,10 +1241,14 @@ fn passagers_des_vehicules_suivis() {
 
 #[test]
 fn cargaisons_et_alertes() {
-    use beta1_common::protocol::{AlerteVue, CargaisonVue, GenreAlerte, MAX_ALERTES, MAX_LOTS, MAX_SUIVIES};
+    use beta1_common::protocol::{
+        AlerteVue, CargaisonVue, EmballeVue, GenreAlerte, MAX_ALERTES, MAX_LOTS, MAX_SUIVIES,
+    };
     let refuse = |m: ServerMessage| assert!(ServerMessage::decode(&m.encode()).is_err(), "{m:?}");
-    let c = |numero, lots: Vec<(u16, f32)>| CargaisonVue { numero, lots };
-    let m = ServerMessage::Cargaisons { tick: 9, cargaisons: vec![c(3, vec![(1, 40.0), (7, 2000.0)]), c(12, vec![])] };
+    let c = |numero, lots: Vec<(u16, f32)>| CargaisonVue { numero, lots, emballes: vec![] };
+    let emballes = vec![EmballeVue { ressource: 7, caisses: 0.0, palettes: 1500.0 }];
+    let charge = CargaisonVue { emballes, ..c(3, vec![(1, 40.0), (7, 2000.0)]) };
+    let m = ServerMessage::Cargaisons { tick: 9, cargaisons: vec![charge, c(12, vec![])] };
     let b = m.encode();
     assert_eq!(ServerMessage::decode(&b), Ok(m.clone()));
     for n in 0..b.len() {

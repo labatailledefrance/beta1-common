@@ -2,13 +2,13 @@
 
 use beta1_common::catalogue::{
     AeronefInitial, ArmeDeBord, ArmeNucleaire, Balistique, Catalogue, Categorie, Charge, Chargement, ClasseItineraire,
-    ConstructionInitiale, Contenu, DepotInitial, Dotation, Echelon, Eclats, ElementFormation, ElementPlan, Emplacement,
-    FormationInitiale, Fret, Gabarit, GroupeInitial, Hopital, IdAeronef, IdArme, IdBombe, IdCombustible,
+    ConstructionInitiale, Contenu, DepotInitial, Dotation, Echelon, Eclats, ElementFormation, ElementPlan, Emballages,
+    Emplacement, FormationInitiale, Fret, Gabarit, GroupeInitial, Hopital, IdAeronef, IdArme, IdBombe, IdCombustible,
     IdConstruction, IdFormation, IdItineraire, IdNavire, IdRegiment, IdRessource, IdUnite, IdZombie, Incinerateur,
     LargageFret, MAX_EFFECTIF_FORMATION, Motorisation, MunitionArme, NavireInitial, Plan, PontEnvol, Regiment,
     ReglesCtm, ReglesSante, Remise, Scenario, SnleInitial, StocksLieux, SurchargeMaree, Textes, TirIndirect,
-    TypeAeronef, TypeArme, TypeBombe, TypeCombustible, TypeConstruction, TypeFormation, TypeNavire, TypeOuvrage,
-    TypeRessource, TypeUnite, TypeZombie, UniteCompte, VoilureFixe,
+    TypeAeronef, TypeArme, TypeBombe, TypeCombustible, TypeConstruction, TypeEmballage, TypeFormation, TypeNavire,
+    TypeOuvrage, TypeRessource, TypeUnite, TypeZombie, UniteCompte, VoilureFixe,
 };
 use beta1_common::geo::{Pos, TileId};
 
@@ -52,6 +52,16 @@ fn contenu() -> Contenu {
         ]
         .map(|(id, unite, masse, volume)| TypeRessource { id: id.into(), unite, masse, volume })
         .to_vec(),
+        emballages: Some(Emballages {
+            caisse: TypeEmballage { masse: 30.0, volume: 60.0, contenant: None, rapidite: 2.0, debit: 5.0 },
+            palette: TypeEmballage {
+                masse: 1000.0,
+                volume: 1500.0,
+                contenant: Some(IdRessource(1)),
+                rapidite: 5.0,
+                debit: 10.0,
+            },
+        }),
         zombies: vec![zombie("coureur"), zombie("ordinaire")],
         scenarios: vec![Scenario {
             id: "officiel".into(),
@@ -687,7 +697,7 @@ fn hash_change_avec_le_contenu() {
 
 #[test]
 fn refus() {
-    let cas: [fn(&mut Contenu); 166] = [
+    let cas: [fn(&mut Contenu); 170] = [
         // Vitesse des munitions : obligatoire au tir direct, interdite au tir indirect.
         |c| c.armes[0].munitions[0].vitesse = 0.0,
         |c| c.armes[0].munitions[0].vitesse = f32::NAN,
@@ -735,6 +745,10 @@ fn refus() {
         |c| c.bombes[0].charge.eclats = Some(Eclats { rayon: 50.0, tete: 1.5 }),
         |c| c.bombes[0].charge.bruit = -1.0,
         |c| c.bombes[0].vitesse = f32::NAN,
+        |c| c.emballages.as_mut().unwrap().caisse.masse = 0.0,
+        |c| c.emballages.as_mut().unwrap().caisse.rapidite = 0.5,
+        |c| c.emballages.as_mut().unwrap().palette.debit = f32::NAN,
+        |c| c.emballages.as_mut().unwrap().palette.contenant = Some(IdRessource(99)),
         |c| c.combustibles[1].vegetation = 1,
         |c| c.combustibles[1].vegetation = 0,
         |c| c.combustibles[1].vegetation = 11,
