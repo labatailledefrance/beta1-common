@@ -9,17 +9,18 @@
 //! son thème ; ils ne se déploient pas au même rythme.
 //!
 //! Pour l'instant : les **styles régionaux** des bâtiments, par département
-//! (teintes des murs et des toits selon le matériau de la BD TOPO, façades), et
-//! le **modèle 3D** de chaque type d'unité ou d'aéronef (`modeles/vehicules.p24v`
-//! de beta1-assets) et de chaque construction (`modeles/constructions.p24v`). Hors du
+//! (teintes des murs et des toits selon le matériau de la BD TOPO, façades), le
+//! **modèle 3D** de chaque type d'unité ou d'aéronef (`modeles/vehicules.p24v`
+//! de beta1-assets) et de chaque construction (`modeles/constructions.p24v`), et le
+//! **marquage** des routes (nombres de l'IISR, C-09). Hors du
 //! fingerprint du protocole : format propre ([`FORMAT`]). Décodage strict,
 //! une seule écriture possible, fuzzé.
 
 use crate::catalogue::identifiant_valide;
 use crate::codec::{Invalid, Reader, Result, Writer};
 
-/// Version de l'encodage binaire de l'affichage.
-pub const FORMAT: u8 = 4;
+/// Version de l'encodage binaire de l'affichage (5 : marquage des routes).
+pub const FORMAT: u8 = 5;
 const MAGIC: &[u8; 4] = b"AFFI";
 
 /// Matériaux des murs, dans l'ordre des codes (premier chiffre du code des
@@ -137,13 +138,101 @@ pub struct Modele {
     pub modele: String,
 }
 
+/// Modulations des lignes (trait, vide), IISR 7e partie, art. 113-1 B, dans l'ordre de
+/// [`Marquage::modulations`] : T1, T'1, T2, T3, T'3, T4, T'2.
+pub const MODULATIONS: [&str; 7] = ["t1", "t1p", "t2", "t3", "t3p", "t4", "t2p"];
+/// Catégories de l'unité u, dans l'ordre de [`Marquage::unites`].
+pub const UNITES: [&str; 4] = ["autoroute", "importante", "autre", "cyclable"];
+/// Plus grande longueur d'un nombre du marquage (mm) : 100 m.
+pub const MARQUAGE_MAX: u32 = 100_000;
+
+/// Marquage des routes (C-09) : les nombres de l'Instruction interministérielle sur la
+/// signalisation routière, 7e partie (« Marques sur chaussées »), en **millimètres** ; les
+/// règles sont dans le client, comme celles des façades. Un seul par affichage.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Marquage {
+    /// Unité u des lignes (art. 113-1 C), dans l'ordre de [`UNITES`] : autoroutes et
+    /// chaussées séparées, routes importantes, autres routes, pistes cyclables.
+    pub unites: [u32; 4],
+    /// Modulations (trait, vide), dans l'ordre de [`MODULATIONS`].
+    pub modulations: [[u32; 2]; 7],
+    /// Largeur de chaussée par nature de route ([`ROAD_NATURES`](crate::tile::codes::ROAD_NATURES))
+    /// quand la BD TOPO ne la donne pas.
+    pub largeurs: [u32; 12],
+    /// Largeur de chaussée minimale, quand la BD TOPO la donne.
+    pub largeur_min: u32,
+    /// Accotement de part et d'autre de la chaussée.
+    pub accotement: u32,
+    /// Pas de ligne axiale sous cette largeur de chaussée (art. 114).
+    pub axe_min: u32,
+    /// Largeur d'une voie, pour compter celles d'une chaussée séparée.
+    pub voie: u32,
+    /// Retrait d'une ligne de rive depuis le bord de la chaussée (le texte ne le fixe pas).
+    pub retrait_rive: u32,
+    /// Largeur des lignes de STOP, de cédez-le-passage et d'effet des feux (art. 117).
+    pub transversales: [u32; 3],
+    /// Passage piéton (art. 118) : longueur le long de la route, largeur d'une bande, vide.
+    pub passage: [u32; 3],
+    /// Ligne axiale continue en amont d'un STOP ou d'un cédez-le-passage (art. 117-4).
+    pub amont: u32,
+}
+
+impl Default for Marquage {
+    /// Valeurs de P-28 (IISR 7e partie, VC20250404).
+    fn default() -> Marquage {
+        Marquage {
+            unites: [75, 60, 50, 30],
+            modulations: [
+                [3_000, 10_000],
+                [1_500, 5_000],
+                [3_000, 3_500],
+                [3_000, 1_330],
+                [20_000, 6_000],
+                [39_000, 13_000],
+                [500, 500],
+            ],
+            largeurs: [7_000, 7_000, 5_000, 4_000, 5_000, 3_000, 3_000, 1_500, 2_000, 5_000, 2_500, 5_000],
+            largeur_min: 2_500,
+            accotement: 800,
+            axe_min: 5_200,
+            voie: 3_500,
+            retrait_rive: 200,
+            transversales: [500, 500, 150],
+            passage: [2_500, 500, 600],
+            amont: 15_000,
+        }
+    }
+}
+
+impl Marquage {
+    fn nombres(&self) -> impl Iterator<Item = u32> + '_ {
+        self.unites
+            .iter()
+            .chain(self.modulations.iter().flatten())
+            .chain(&self.largeurs)
+            .chain([&self.largeur_min, &self.accotement, &self.axe_min, &self.voie, &self.retrait_rive])
+            .chain(&self.transversales)
+            .chain(&self.passage)
+            .chain([&self.amont])
+            .copied()
+    }
+
+    /// Bornes : chaque nombre de 1 mm à [`MARQUAGE_MAX`] ; le retrait des rives peut être nul.
+    pub fn valide(&self) -> bool {
+        let sans_retrait = Marquage { retrait_rive: 1, ..self.clone() };
+        sans_retrait.nombres().all(|v| (1..=MARQUAGE_MAX).contains(&v)) && self.retrait_rive <= MARQUAGE_MAX
+    }
+}
+
 /// Contenu de l'affichage, avant son hash.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Contenu {
     /// Styles, triés par identifiant ; `defaut` obligatoire.
     pub styles: Vec<Style>,
     /// Modèles, triés par (genre, identifiant), sans doublon.
     pub modeles: Vec<Modele>,
+    /// Marquage des routes.
+    pub marquage: Marquage,
 }
 
 /// Affichage compilé, en lecture seule ; son hash est celui de son encodage.
@@ -190,6 +279,10 @@ impl Affichage {
         let m = &self.contenu.modeles;
         m.binary_search_by(|x| (x.genre, x.id.as_str()).cmp(&(genre, id))).ok().map(|k| m[k].modele.as_str())
     }
+    /// Marquage des routes.
+    pub fn marquage(&self) -> &Marquage {
+        &self.contenu.marquage
+    }
     /// Style d'un département : celui qui le cite, sinon `defaut`.
     pub fn style(&self, departement: &str) -> &Style {
         let s = &self.contenu.styles;
@@ -235,7 +328,35 @@ fn encode(c: &Contenu) -> Vec<u8> {
         w.string(&m.id);
         w.string(&m.modele);
     }
+    for v in c.marquage.nombres() {
+        w.varint(u64::from(v));
+    }
     w.buf
+}
+
+fn marquage(r: &mut Reader<'_>) -> Result<Marquage> {
+    let mut v = || r.varint().and_then(|x| u32::try_from(x).map_err(|_| Invalid));
+    let mut m = Marquage::default();
+    for x in &mut m.unites {
+        *x = v()?;
+    }
+    for x in m.modulations.iter_mut().flatten() {
+        *x = v()?;
+    }
+    for x in &mut m.largeurs {
+        *x = v()?;
+    }
+    for x in [&mut m.largeur_min, &mut m.accotement, &mut m.axe_min, &mut m.voie, &mut m.retrait_rive] {
+        *x = v()?;
+    }
+    for x in m.transversales.iter_mut().chain(&mut m.passage) {
+        *x = v()?;
+    }
+    m.amont = v()?;
+    if !m.valide() {
+        return Err(Invalid);
+    }
+    Ok(m)
 }
 
 fn teintes(r: &mut Reader<'_>) -> Result<Vec<Teinte>> {
@@ -251,7 +372,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
     if &r.bytes::<4>()? != MAGIC || r.u8()? != FORMAT {
         return Err(Invalid);
     }
-    let mut c = Contenu::default();
+    let mut c = Contenu { styles: Vec::new(), modeles: Vec::new(), marquage: Marquage::default() };
     let mut tous: Vec<String> = Vec::new();
     for _ in 0..r.count()? {
         let id = r.string()?;
@@ -316,6 +437,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
         }
         c.modeles.push(Modele { genre, id, modele });
     }
+    c.marquage = marquage(&mut r)?;
     r.finish()?;
     // Un département dans un seul style.
     tous.sort();
@@ -339,6 +461,31 @@ mod tests {
         }
     }
 
+    fn contenu(styles: Vec<Style>) -> Contenu {
+        Contenu { styles, modeles: Vec::new(), marquage: Marquage::default() }
+    }
+
+    #[test]
+    fn marquage() {
+        let mut m = Marquage { retrait_rive: 0, ..Marquage::default() };
+        m.modulations[3] = [3_000, 1_333];
+        let a = Affichage::new(Contenu { marquage: m.clone(), ..contenu(vec![style(DEFAUT, &[], 1)]) })
+            .unwrap_or_else(|_| panic!());
+        assert_eq!(a.marquage(), &m);
+        assert_eq!(Affichage::decode(a.octets()).map(|x| x.marquage().clone()), Ok(m));
+        // Nul, trop grand.
+        for faux in [
+            Marquage { axe_min: 0, ..Marquage::default() },
+            Marquage { amont: MARQUAGE_MAX + 1, ..Marquage::default() },
+            Marquage { retrait_rive: MARQUAGE_MAX + 1, ..Marquage::default() },
+        ] {
+            assert_eq!(
+                Affichage::new(Contenu { marquage: faux, ..contenu(vec![style(DEFAUT, &[], 1)]) }),
+                Err(Invalid)
+            );
+        }
+    }
+
     #[test]
     fn aller_retour_et_recherche() {
         let m = |genre, id: &str, modele: &str| Modele { genre, id: id.into(), modele: modele.into() };
@@ -350,6 +497,7 @@ mod tests {
                 m(GenreModele::Aeronef, "nh90-caiman-tth", "nh90-caiman"),
                 m(GenreModele::Construction, "hesco", "hesco"),
             ],
+            marquage: Marquage::default(),
         };
         let a = Affichage::new(c.clone()).unwrap_or_else(|_| panic!());
         assert_eq!(a.contenu(), &c);
@@ -369,7 +517,10 @@ mod tests {
             vec![m(GenreModele::Unite, "a", "a"), m(GenreModele::Unite, "a", "b")],
             vec![m(GenreModele::Unite, "a", "")],
         ] {
-            assert_eq!(Affichage::new(Contenu { styles: vec![style(DEFAUT, &[], 1)], modeles }), Err(Invalid));
+            assert_eq!(
+                Affichage::new(Contenu { styles: vec![style(DEFAUT, &[], 1)], modeles, marquage: Marquage::default() }),
+                Err(Invalid)
+            );
         }
     }
 
@@ -382,7 +533,7 @@ mod tests {
             vec![style(DEFAUT, &[], 1), style("bretagne", &["D029"], 9)],
             vec![style(DEFAUT, &["D029"], 1)],
         ] {
-            assert_eq!(Affichage::new(Contenu { styles: c, modeles: Vec::new() }), Err(Invalid));
+            assert_eq!(Affichage::new(contenu(c)), Err(Invalid));
         }
         // Façade hors bornes ; trop de volets.
         for f in [
@@ -392,15 +543,14 @@ mod tests {
         ] {
             let mut s = style(DEFAUT, &[], 1);
             s.facade = f;
-            assert_eq!(Affichage::new(Contenu { styles: vec![s], modeles: Vec::new() }), Err(Invalid));
+            assert_eq!(Affichage::new(contenu(vec![s])), Err(Invalid));
         }
         // Liste de teintes vide.
         let mut s = style(DEFAUT, &[], 1);
         s.murs[3].clear();
-        assert_eq!(Affichage::new(Contenu { styles: vec![s], modeles: Vec::new() }), Err(Invalid));
+        assert_eq!(Affichage::new(contenu(vec![s])), Err(Invalid));
         // Octet de trop.
-        let a = Affichage::new(Contenu { styles: vec![style(DEFAUT, &[], 1)], modeles: Vec::new() })
-            .unwrap_or_else(|_| panic!());
+        let a = Affichage::new(contenu(vec![style(DEFAUT, &[], 1)])).unwrap_or_else(|_| panic!());
         let mut b = a.octets().to_vec();
         b.push(0);
         assert_eq!(Affichage::decode(&b), Err(Invalid));
