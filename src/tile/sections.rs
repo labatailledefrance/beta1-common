@@ -199,8 +199,55 @@ pub struct Road {
     pub height_dm: u32,
     /// Restriction de largeur (dm, 0 : aucune).
     pub width_limit_dm: u32,
+    /// Classement administratif ([`codes::ROAD_CLASSES`](super::codes::ROAD_CLASSES)).
+    pub class: u8,
+    /// Numéro (« D789 », « N165 ») ; vide pour une voie communale.
+    pub number: String,
+    /// Aménagements cyclables, à gauche puis à droite de la numérisation.
+    pub cycle: [Cycle; 2],
+    /// Voie réservée aux bus : sens ([`codes::DIRECTIONS`](super::codes::DIRECTIONS)),
+    /// [`codes::EMPTY`](super::codes::EMPTY) sans voie.
+    pub bus: u8,
+    /// Abscisse du début du morceau sur le tronçon entier (dm) : les marquages se suivent
+    /// d'une tile à l'autre.
+    pub offset_dm: u32,
+    /// Longueur du tronçon entier (dm).
+    pub length_dm: u32,
+    /// Bouts du tronçon entier (début, fin), tels que la chaîne les a vus sur le graphe.
+    pub ends: [RoadEnd; 2],
+    /// Zones de la ligne axiale qui touchent le morceau, en abscisse du tronçon, triées.
+    pub zones: Vec<LineZone>,
     /// Points (m) ; z en m hors du sol.
     pub points: Vec<[f32; 3]>,
+}
+
+/// Aménagement cyclable d'un côté de la route.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Cycle {
+    /// Type ([`codes::CYCLE_LANES`](super::codes::CYCLE_LANES)), [`codes::EMPTY`](super::codes::EMPTY) sans.
+    pub kind: u8,
+    /// Sens ([`codes::DIRECTIONS`](super::codes::DIRECTIONS)).
+    pub direction: u8,
+}
+
+/// Bout d'un tronçon qui arrive à un carrefour (C-09).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RoadEnd {
+    /// Longueur sans marquage longitudinal depuis le bout (dm) : la surface du carrefour.
+    pub margin_dm: u32,
+    /// Marques transversales posées à cette distance (bits [`codes::MARK_GIVE_WAY`](super::codes::MARK_GIVE_WAY)…).
+    pub marks: u8,
+}
+
+/// Zone de la ligne axiale, en abscisse du tronçon (dm).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LineZone {
+    /// Début.
+    pub from_dm: u32,
+    /// Fin (au-delà du début).
+    pub to_dm: u32,
+    /// [`codes::ZONE_SOLID`](super::codes::ZONE_SOLID) ou [`codes::ZONE_WARNING`](super::codes::ZONE_WARNING).
+    pub kind: u8,
 }
 
 /// Morceau d'un tronçon de voie ferrée.
@@ -218,6 +265,8 @@ pub struct Railway {
     pub electrified: bool,
     /// Nombre de voies.
     pub tracks: u8,
+    /// Abscisse du début du morceau sur le tronçon entier (dm).
+    pub offset_dm: u32,
     /// Points (m).
     pub points: Vec<[f32; 3]>,
 }
@@ -231,6 +280,34 @@ pub struct Network {
     pub railways: Vec<Railway>,
 }
 
+fn road_end(r: &mut Reader) -> Result<RoadEnd> {
+    let margin_dm = small(r.varint()?)?;
+    let marks = r.u8()?;
+    if marks & !super::codes::MARKS != 0 {
+        return Err(Invalid);
+    }
+    Ok(RoadEnd { margin_dm, marks })
+}
+
+/// Zones : nombre, puis (écart au bout de la précédente, longueur, genre), dans le tronçon.
+fn line_zones(r: &mut Reader, length_dm: u32) -> Result<Vec<LineZone>> {
+    use super::codes::{ZONE_SOLID, ZONE_WARNING};
+    let n = r.count()?;
+    let mut end = 0u32;
+    (0..n)
+        .map(|_| {
+            let from_dm = end.checked_add(small(r.varint()?)?).ok_or(Invalid)?;
+            let to_dm = from_dm.checked_add(small(r.varint()?)?).ok_or(Invalid)?;
+            let kind = r.u8()?;
+            if to_dm <= from_dm || to_dm > length_dm || !matches!(kind, ZONE_SOLID | ZONE_WARNING) {
+                return Err(Invalid);
+            }
+            end = to_dm;
+            Ok(LineZone { from_dm, to_dm, kind })
+        })
+        .collect()
+}
+
 /// Section [`SectionId::Network`](super::SectionId::Network).
 pub fn network(b: &[u8]) -> Result<Network> {
     let mut r = Reader::new(b);
@@ -239,37 +316,7 @@ pub fn network(b: &[u8]) -> Result<Network> {
     let mut id = 0i64;
     for _ in 0..n {
         id = id.wrapping_add(r.svarint()?);
-        let rank = small(r.varint()?)?;
-        let nature = r.u8()?;
-        let importance = r.u8()?;
-        let level = r.u8()? as i8;
-        let width_dm = small(r.varint()?)?;
-        let lanes = r.u8()?;
-        let direction = r.u8()?;
-        let a = r.u8()?;
-        let speed = r.u8()?;
-        let weight_dt = small(r.varint()?)?;
-        let height_dm = small(r.varint()?)?;
-        let width_limit_dm = small(r.varint()?)?;
-        let points = line(&mut r, level != 0)?;
-        net.roads.push(Road {
-            id: id as u64,
-            rank,
-            nature,
-            importance,
-            level,
-            width_dm,
-            lanes,
-            direction,
-            access: a & 0x3F,
-            fictive: a & 0x40 != 0,
-            urban: a & 0x80 != 0,
-            speed,
-            weight_dt,
-            height_dm,
-            width_limit_dm,
-            points,
-        });
+        net.roads.push(road(&mut r, id as u64)?);
     }
     let n = r.count()?;
     let mut id = 0i64;
@@ -280,11 +327,63 @@ pub fn network(b: &[u8]) -> Result<Network> {
         let level = r.u8()? as i8;
         let electrified = r.u8()? != 0;
         let tracks = r.u8()?;
+        let offset_dm = small(r.varint()?)?;
         let points = line(&mut r, level != 0)?;
-        net.railways.push(Railway { id: id as u64, rank, nature, level, electrified, tracks, points });
+        net.railways.push(Railway { id: id as u64, rank, nature, level, electrified, tracks, offset_dm, points });
     }
     r.finish()?;
     Ok(net)
+}
+
+/// Un morceau de route, après son identifiant.
+fn road(r: &mut Reader, id: u64) -> Result<Road> {
+    let rank = small(r.varint()?)?;
+    let nature = r.u8()?;
+    let importance = r.u8()?;
+    let level = r.u8()? as i8;
+    let width_dm = small(r.varint()?)?;
+    let lanes = r.u8()?;
+    let direction = r.u8()?;
+    let a = r.u8()?;
+    let speed = r.u8()?;
+    let weight_dt = small(r.varint()?)?;
+    let height_dm = small(r.varint()?)?;
+    let width_limit_dm = small(r.varint()?)?;
+    let class = r.u8()?;
+    let number = r.string()?;
+    let cycle = [Cycle { kind: r.u8()?, direction: r.u8()? }, Cycle { kind: r.u8()?, direction: r.u8()? }];
+    let bus = r.u8()?;
+    let offset_dm = small(r.varint()?)?;
+    let length_dm = small(r.varint()?)?;
+    let ends = [road_end(r)?, road_end(r)?];
+    let zones = line_zones(r, length_dm)?;
+    let points = line(r, level != 0)?;
+    Ok(Road {
+        id,
+        rank,
+        nature,
+        importance,
+        level,
+        width_dm,
+        lanes,
+        direction,
+        access: a & 0x3F,
+        fictive: a & 0x40 != 0,
+        urban: a & 0x80 != 0,
+        speed,
+        weight_dt,
+        height_dm,
+        width_limit_dm,
+        class,
+        number,
+        cycle,
+        bus,
+        offset_dm,
+        length_dm,
+        ends,
+        zones,
+        points,
+    })
 }
 
 // ---------------------------------------------------------------- Géométries
@@ -347,50 +446,79 @@ pub struct Bridge {
     pub carried: Vec<u64>,
     /// Emprise.
     pub geometry: Geometry,
+    /// Tabliers : l'axe entier de chaque tronçon de route porté, même hors de la tile ; le
+    /// client dessine le pont entier une fois (C-09). Vide : le tablier vient de l'emprise
+    /// (passerelle, voie ferrée).
+    pub decks: Vec<Deck>,
+    /// Cases de 2 m de la tile sous les tabliers que la chaîne a mises dans l'eau (indices
+    /// `j * 500 + i` croissants) : de l'eau à l'affichage, de la terre sous un pont debout
+    /// ([`passage`](super::passage::P_TABLIER), B-05).
+    pub water: Vec<u32>,
+}
+
+/// Tablier d'un pont, tiré d'un tronçon de route porté.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Deck {
+    /// Identifiant du tronçon.
+    pub road: u64,
+    /// Nature du tronçon ([`codes::ROAD_NATURES`](super::codes::ROAD_NATURES)).
+    pub nature: u8,
+    /// Largeur de chaussée (dm, 0 : inconnue).
+    pub width_dm: u32,
+    /// Axe (m, local à la tile), z du tablier (m), altitude inconnue déjà comblée.
+    pub points: Vec<[f32; 3]>,
 }
 
 /// Section [`SectionId::Bridges`](super::SectionId::Bridges).
 pub fn bridges(b: &[u8]) -> Result<Vec<Bridge>> {
     let mut r = Reader::new(b);
     let n = r.count()?;
-    let mut out = Vec::with_capacity(n);
-    for _ in 0..n {
-        let id = r.varint()?;
-        let length_dm = small(r.varint()?)?;
-        let width_dm = small(r.varint()?)?;
-        let importance = r.u8()?;
-        let road_nature = r.u8()?;
-        let weight_dt = small(r.varint()?)?;
-        let crosses = r.u8()?;
-        let roads = small(r.varint()?)?;
-        let railways = small(r.varint()?)?;
-        let name = r.string()?;
-        let nc = r.count()?;
-        let mut prev = 0u64;
-        let carried = (0..nc)
-            .map(|_| {
-                prev = prev.wrapping_add(r.varint()?);
-                Ok(prev)
-            })
-            .collect::<Result<_>>()?;
-        let geometry = geometry(&mut r)?;
-        out.push(Bridge {
-            id,
-            length_dm,
-            width_dm,
-            importance,
-            road_nature,
-            weight_dt,
-            crosses,
-            roads,
-            railways,
-            name,
-            carried,
-            geometry,
-        });
-    }
+    let out = (0..n).map(|_| bridge(&mut r)).collect::<Result<_>>()?;
     r.finish()?;
     Ok(out)
+}
+
+fn bridge(r: &mut Reader) -> Result<Bridge> {
+    let id = r.varint()?;
+    let length_dm = small(r.varint()?)?;
+    let width_dm = small(r.varint()?)?;
+    let importance = r.u8()?;
+    let road_nature = r.u8()?;
+    let weight_dt = small(r.varint()?)?;
+    let crosses = r.u8()?;
+    let roads = small(r.varint()?)?;
+    let railways = small(r.varint()?)?;
+    let name = r.string()?;
+    let nc = r.count()?;
+    let mut prev = 0u64;
+    let carried = (0..nc)
+        .map(|_| {
+            prev = prev.wrapping_add(r.varint()?);
+            Ok(prev)
+        })
+        .collect::<Result<_>>()?;
+    let geometry = geometry(r)?;
+    let nd = r.count()?;
+    let decks = (0..nd)
+        .map(|_| Ok(Deck { road: r.varint()?, nature: r.u8()?, width_dm: small(r.varint()?)?, points: line(r, true)? }))
+        .collect::<Result<_>>()?;
+    let water = cells(r)?;
+    Ok(Bridge {
+        id,
+        length_dm,
+        width_dm,
+        importance,
+        road_nature,
+        weight_dt,
+        crosses,
+        roads,
+        railways,
+        name,
+        carried,
+        geometry,
+        decks,
+        water,
+    })
 }
 
 // ---------------------------------------------------------------------- Zone
@@ -412,16 +540,21 @@ pub fn zone(b: &[u8]) -> Result<Zone> {
         1 => Some(Bitmap::decode(r.slice(BITMAP_LEN)?)?),
         _ => return Err(Invalid),
     };
+    let passages = cells(&mut r)?;
+    r.finish()?;
+    Ok(Zone { excluded, passages })
+}
+
+/// Cases de 2 m croissantes : nombre, puis écarts (la première depuis 0).
+fn cells(r: &mut Reader) -> Result<Vec<u32>> {
     let n = r.count()?;
     let mut k = 0u64;
-    let passages = (0..n)
+    (0..n)
         .map(|_| {
             k = k.checked_add(r.varint()?).ok_or(Invalid)?;
             if k >= CELLS as u64 { Err(Invalid) } else { Ok(k as u32) }
         })
-        .collect::<Result<_>>()?;
-    r.finish()?;
-    Ok(Zone { excluded, passages })
+        .collect()
 }
 
 /// Section [`SectionId::Passable`](super::SectionId::Passable).
@@ -536,6 +669,50 @@ pub fn places(b: &[u8]) -> Result<Vec<Place>> {
                 detail: r.string()?,
                 geometry: geometry(&mut r)?,
             })
+        })
+        .collect::<Result<_>>()?;
+    r.finish()?;
+    Ok(out)
+}
+
+// ---------------------------------------------------------------- Carrefours
+
+/// Carrefour (C-09) : nœuds du graphe proches regroupés, surface de chaussée sans marquage.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Junction {
+    /// Identifiant, le même dans toutes les tiles qu'il touche : le client le dessine une fois.
+    pub id: u64,
+    /// Bits [`codes::JUNCTION_ROUNDABOUT`](super::codes::JUNCTION_ROUNDABOUT)…
+    pub flags: u8,
+    /// Position par rapport au sol (0 : au sol ; positif : sur un ouvrage).
+    pub level: i8,
+    /// Contour de la surface (m, local à la tile), même hors de la tile.
+    pub outline: Ring,
+}
+
+/// Section [`SectionId::Junctions`](super::SectionId::Junctions) : carrefours triés par identifiant.
+pub fn junctions(b: &[u8]) -> Result<Vec<Junction>> {
+    use super::codes::{JUNCTION_ROUNDABOUT, JUNCTION_SIGNALS};
+    let mut r = Reader::new(b);
+    let n = r.count()?;
+    let mut id = 0u64;
+    let out = (0..n)
+        .map(|i| {
+            let d = r.varint()?;
+            if i > 0 && d == 0 {
+                return Err(Invalid);
+            }
+            id = id.checked_add(d).ok_or(Invalid)?;
+            let flags = r.u8()?;
+            if flags & !(JUNCTION_ROUNDABOUT | JUNCTION_SIGNALS) != 0 {
+                return Err(Invalid);
+            }
+            let level = r.u8()? as i8;
+            let outline = ring(&mut r)?;
+            if outline.len() < 3 {
+                return Err(Invalid);
+            }
+            Ok(Junction { id, flags, level, outline })
         })
         .collect::<Result<_>>()?;
     r.finish()?;

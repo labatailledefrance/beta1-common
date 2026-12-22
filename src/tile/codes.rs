@@ -71,6 +71,35 @@ pub const DIRECTIONS: &[&str] = &["Double sens", "Sens direct", "Sens inverse", 
 pub const LIGHT_VEHICLE_ACCESS: &[&str] =
     &["Libre", "A péage", "Restreint aux ayants droit", "Physiquement impossible", "Saisonnier"];
 
+/// Classement administratif d'une route (`cpx_classement_administratif`, sa première partie :
+/// « Départementale/Route nommée » est une départementale).
+pub const ROAD_CLASSES: &[&str] = &["Autoroute", "Nationale", "Départementale", "Route nommée", "Voie communale"];
+
+/// Aménagements cyclables d'un côté de la route.
+pub const CYCLE_LANES: &[&str] = &["Bande cyclable", "Piste cyclable", "Aménagement mixte hors voie verte"];
+
+/// Marque transversale au bout d'une route qui arrive à un carrefour (bits, C-09) : ligne
+/// de cédez-le-passage.
+pub const MARK_GIVE_WAY: u8 = 1;
+/// Ligne de STOP.
+pub const MARK_STOP: u8 = 2;
+/// Passage pour piétons.
+pub const MARK_CROSSING: u8 = 4;
+/// Ligne d'effet des feux.
+pub const MARK_SIGNALS: u8 = 8;
+/// Toutes les marques connues.
+pub const MARKS: u8 = MARK_GIVE_WAY | MARK_STOP | MARK_CROSSING | MARK_SIGNALS;
+
+/// Zone de la ligne axiale : continue, la visibilité ne permet pas de dépasser (C-09).
+pub const ZONE_SOLID: u8 = 1;
+/// Zone de la ligne axiale : ligne d'annonce, avant ou après une zone continue.
+pub const ZONE_WARNING: u8 = 2;
+
+/// Carrefour : un anneau de giratoire y passe.
+pub const JUNCTION_ROUNDABOUT: u8 = 1;
+/// Carrefour : réglé par des feux.
+pub const JUNCTION_SIGNALS: u8 = 2;
+
 /// Classes de végétation (quartet bas de l'occupation, 1 à 10) ; 5 = haie.
 pub const VEGETATION: &[&str] = &[
     "",
