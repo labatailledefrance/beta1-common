@@ -27,8 +27,11 @@ use crate::geo::TileId;
 
 /// Signature d'une tile.
 pub const MAGIC: &[u8; 4] = b"P07T";
-/// Version du format (2 : zone, complément de relief, toit, matériaux, porte, routes des ponts).
-pub const VERSION: u8 = 2;
+/// Version du format (2 : zone, complément de relief, toit, matériaux, porte, routes des ponts ;
+/// 3 : classement, numéro, aménagements cyclables, voies de bus, marques et zones de la ligne
+/// axiale des routes, ponts dans toutes leurs tiles avec leurs tabliers et l'eau dessous,
+/// carrefours, C-09).
+pub const VERSION: u8 = 3;
 /// Signature d'un paquet.
 pub const PACK_MAGIC: &[u8; 4] = b"P07P";
 /// Côté d'un paquet, en tiles.
@@ -66,11 +69,13 @@ pub enum SectionId {
     Places = 9,
     /// Complément de 1 m du relief ([`relief::decode_two`]).
     Relief1m = 10,
+    /// Carrefours ([`sections::junctions`]).
+    Junctions = 11,
 }
 
 impl SectionId {
     /// Toutes les sections, dans l'ordre de la tile.
-    pub const ALL: [SectionId; 10] = [
+    pub const ALL: [SectionId; 11] = [
         SectionId::Relief,
         SectionId::Buildings,
         SectionId::Passable,
@@ -81,6 +86,7 @@ impl SectionId {
         SectionId::Communes,
         SectionId::Places,
         SectionId::Relief1m,
+        SectionId::Junctions,
     ];
     /// Section de numéro `v`.
     pub fn from_u8(v: u8) -> Option<SectionId> {
@@ -99,6 +105,7 @@ impl SectionId {
             SectionId::Communes => "communes",
             SectionId::Places => "lieux",
             SectionId::Relief1m => "relief1m",
+            SectionId::Junctions => "carrefours",
         }
     }
 }

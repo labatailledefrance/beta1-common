@@ -1,8 +1,11 @@
 //! Format des tiles : allers-retours, entrées tronquées ou falsifiées refusées.
 
 use beta1_common::codec::Writer;
+use beta1_common::tile::codes::{
+    EMPTY, JUNCTION_ROUNDABOUT, JUNCTION_SIGNALS, MARK_CROSSING, MARK_GIVE_WAY, ZONE_SOLID, ZONE_WARNING,
+};
 use beta1_common::tile::relief::{self, NONE, Nodes};
-use beta1_common::tile::sections::{self, BITMAP_LEN, CELLS, Geometry};
+use beta1_common::tile::sections::{self, BITMAP_LEN, CELLS, Cycle, Deck, Geometry, LineZone, RoadEnd};
 use beta1_common::tile::{self, Header, Section, SectionId};
 
 /// Compression de test : un bloc zstd « brut » (non compressé), écrit à la
@@ -166,6 +169,25 @@ fn sections_diverses() {
     w.varint(0);
     w.varint(0);
     w.varint(0);
+    // Départementale D789, piste cyclable à droite dans les deux sens, sans voie de bus.
+    w.u8(2);
+    w.string("D789");
+    w.bytes(&[EMPTY, EMPTY, 1, 0, EMPTY]);
+    // Morceau à 120 m du début d'un tronçon de 300 m ; cédez-le-passage et passage piéton à
+    // 6 m de la fin ; ligne continue de 150 à 200 m, annonce de 200 à 240 m.
+    w.varint(1200);
+    w.varint(3000);
+    w.varint(0);
+    w.u8(0);
+    w.varint(60);
+    w.u8(MARK_GIVE_WAY | MARK_CROSSING);
+    w.varint(2);
+    for (ecart, longueur, genre) in [(1500, 500, ZONE_SOLID), (0, 400, ZONE_WARNING)] {
+        w.varint(ecart);
+        w.varint(longueur);
+        w.u8(genre);
+    }
+    let zones_route = w.buf.len();
     w.varint(2);
     for v in [0, 0, 160, 0] {
         w.svarint(v);
@@ -174,13 +196,85 @@ fn sections_diverses() {
     w.svarint(9);
     w.varint(1);
     w.bytes(&[0, 1, 1, 2]);
+    w.varint(40);
     w.varint(1);
     for v in [16, 16, 55] {
         w.svarint(v);
     }
     let n = sections::network(&w.buf).unwrap();
-    assert_eq!((n.roads[0].id, n.roads[0].fictive, n.roads[0].points[1]), (77, true, [10.0, 0.0, 0.0]));
-    assert_eq!((n.railways[0].level, n.railways[0].points[0]), (1, [1.0, 1.0, 5.5]));
+    let r = &n.roads[0];
+    assert_eq!((r.id, r.fictive, r.points[1]), (77, true, [10.0, 0.0, 0.0]));
+    assert_eq!((r.class, r.number.as_str(), r.cycle[1], r.bus), (2, "D789", Cycle { kind: 1, direction: 0 }, EMPTY));
+    assert_eq!((r.offset_dm, r.length_dm, r.ends[0], r.ends[1].marks), (1200, 3000, RoadEnd::default(), 5));
+    assert_eq!(
+        r.zones,
+        [
+            LineZone { from_dm: 1500, to_dm: 2000, kind: ZONE_SOLID },
+            LineZone { from_dm: 2000, to_dm: 2400, kind: ZONE_WARNING }
+        ]
+    );
+    assert_eq!((n.railways[0].level, n.railways[0].offset_dm, n.railways[0].points[0]), (1, 40, [1.0, 1.0, 5.5]));
+    // Une zone qui dépasse le tronçon, ou d'un genre inconnu, est refusée.
+    let mut faux = w.buf.clone();
+    faux[zones_route - 2] = 0x7F;
+    assert!(sections::network(&faux).is_err());
+    let mut faux = w.buf.clone();
+    faux[zones_route - 1] = 3;
+    assert!(sections::network(&faux).is_err());
+
+    // Ponts : un tablier tiré d'un tronçon porté, deux cases d'eau dessous.
+    let mut w = Writer::default();
+    w.varint(1);
+    w.varint(5);
+    w.varint(1200);
+    w.varint(90);
+    w.bytes(&[2, 2]);
+    w.varint(0);
+    w.u8(1);
+    w.varint(1);
+    w.varint(0);
+    w.string("Pont de l'Iroise");
+    w.varint(1);
+    w.varint(77);
+    w.u8(0);
+    w.varint(1);
+    w.varint(77);
+    w.u8(1);
+    w.varint(90);
+    w.varint(2);
+    for v in [-9600, 0, 520, 19200, 0, 0] {
+        w.svarint(v);
+    }
+    w.varint(2);
+    w.varint(1000);
+    w.varint(500);
+    let p = sections::bridges(&w.buf).unwrap();
+    assert_eq!((p[0].carried.as_slice(), p[0].geometry.clone()), (&[77][..], Geometry::Empty));
+    assert_eq!(
+        p[0].decks,
+        [Deck { road: 77, nature: 1, width_dm: 90, points: vec![[-600.0, 0.0, 52.0], [600.0, 0.0, 52.0]] }]
+    );
+    assert_eq!(p[0].water, [1000, 1500]);
+    assert!(sections::bridges(&w.buf[..w.buf.len() - 1]).is_err());
+
+    // Carrefours : un giratoire au sol, un carrefour à feux ; contours hors de la tile permis.
+    let mut w = Writer::default();
+    w.varint(2);
+    for (ecart, drapeaux) in [(41, JUNCTION_ROUNDABOUT), (3, JUNCTION_SIGNALS)] {
+        w.varint(ecart);
+        w.u8(drapeaux);
+        w.u8(0);
+        w.varint(3);
+        for v in [8000, 0, 160, 0, -80, 160] {
+            w.svarint(v);
+        }
+    }
+    let c = sections::junctions(&w.buf).unwrap();
+    assert_eq!((c[0].id, c[1].id, c[1].flags), (41, 44, JUNCTION_SIGNALS));
+    assert_eq!(c[0].outline, [[500.0, 0.0], [510.0, 0.0], [505.0, 10.0]]);
+    let mut faux = w.buf.clone();
+    faux[2] = 4;
+    assert!(sections::junctions(&faux).is_err(), "drapeau inconnu");
 
     // Communes : un fragment, cases hors commune.
     let mut w = Writer::default();

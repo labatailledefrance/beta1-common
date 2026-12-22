@@ -18,28 +18,49 @@ pub const P_ZOMBIE: u8 = 2;
 pub const P_BATI: u8 = 4;
 /// Eau (mer, cours d'eau, plan d'eau) : déplacement ralenti.
 pub const P_EAU: u8 = 8;
+/// Sous le tablier d'un pont debout, au-dessus de l'eau : de la terre, hors de la marée
+/// (C-09, B-05). L'eau de l'occupation n'y sert qu'à l'affichage ; détruit, le pont rend
+/// la case à l'eau.
+pub const P_TABLIER: u8 = 16;
 
 /// Passage de chaque case (bits `P_*`), indice `j * 500 + i`, j = 0 au sud, depuis
-/// l'occupation du sol, les cases franchissables (section `Passable` ; toutes sans elle)
-/// et les cases exclues de la zone accessible (section `Zone`).
+/// l'occupation du sol, les cases franchissables (section `Passable` ; toutes sans elle),
+/// les cases exclues de la zone accessible (section `Zone`) et les cases sous les tabliers
+/// des ponts debout (`water` des ponts de la tile, dans n'importe quel ordre).
 ///
 /// L'étranger ne laisse passer personne (G-01). La mer (hors des communes) n'est que de
 /// l'eau : ni piéton ni zombie (G-02) ; son estran, que la marée couvre et découvre, se
 /// calcule à part, depuis le relief ([`estran`], [`passage_estran`]). L'estran de la BD
 /// TOPO (`OCC_FORESHORE`) n'entre pas dans le passage : le relief dit seul où va la mer.
-pub fn calculer(occupation: &[u8], franchissable: Option<&Bitmap>, exclues: Option<&Bitmap>) -> Vec<u8> {
+/// Sous un tablier, l'eau ne compte pas : la case est de la terre ([`P_TABLIER`]).
+pub fn calculer(
+    occupation: &[u8],
+    franchissable: Option<&Bitmap>,
+    exclues: Option<&Bitmap>,
+    tabliers: &[u32],
+) -> Vec<u8> {
     let bit = |b: &Bitmap, k: usize| b.words.get(k >> 6).is_some_and(|w| w >> (k & 63) & 1 == 1);
+    let mut sous_tablier = vec![false; CELLS];
+    for &k in tabliers {
+        if let Some(c) = sous_tablier.get_mut(k as usize) {
+            *c = true;
+        }
+    }
     (0..CELLS)
         .map(|k| {
             let o = occupation.get(k).copied().unwrap_or(OCC_SEA);
             if o == OCC_FOREIGN {
                 return 0;
             }
+            if franchissable.is_some_and(|f| !bit(f, k)) && (o & OCC_SEA == 0 || sous_tablier[k]) {
+                return P_BATI;
+            }
+            if sous_tablier[k] {
+                let dans_la_zone = exclues.is_none_or(|e| !bit(e, k));
+                return P_ZOMBIE | P_TABLIER | if dans_la_zone { P_PIETON } else { 0 };
+            }
             if o & OCC_SEA != 0 {
                 return P_EAU;
-            }
-            if franchissable.is_some_and(|f| !bit(f, k)) {
-                return P_BATI;
             }
             // Eau salée dans les terres (lagune, marais salant) : de l'eau, pas un chemin à pied.
             let salee = o & OCC_SALT != 0;
@@ -73,17 +94,20 @@ pub fn altitude_case(relief: &Nodes, k: usize) -> Option<i32> {
 /// couvertes sont un préfixe ([`couvertes`]).
 ///
 /// `relief` : la base de 2 m de la tile (501 × 501 nœuds) ; `passage` : celui de
-/// [`calculer`], où l'étranger et le bâti arrêtent la mer. Une case de mer sans relief
+/// [`calculer`], où l'étranger, le bâti et les tabliers arrêtent la mer. Une case de mer sans relief
 /// reste de la mer ; un estran que la mer n'atteint que par une tile voisine n'est pas vu.
 pub fn estran(occupation: &[u8], passage: &[u8], relief: &Nodes, plus_haute_mer: i32) -> Vec<(u32, i32)> {
     if relief.side != GRID + 1 || occupation.len() < CELLS || passage.len() < CELLS {
         return Vec::new();
     }
     let altitude: Vec<Option<i32>> = (0..CELLS).map(|k| altitude_case(relief, k)).collect();
-    let sous =
-        |k: usize| passage[k] != 0 && passage[k] & P_BATI == 0 && altitude[k].is_some_and(|h| h < plus_haute_mer);
+    let sous = |k: usize| {
+        passage[k] != 0 && passage[k] & (P_BATI | P_TABLIER) == 0 && altitude[k].is_some_and(|h| h < plus_haute_mer)
+    };
     let mut vu = vec![false; CELLS];
-    let mut file: Vec<usize> = (0..CELLS).filter(|&k| occupation[k] & OCC_SEA != 0 && passage[k] != 0).collect();
+    let mut file: Vec<usize> = (0..CELLS)
+        .filter(|&k| occupation[k] & OCC_SEA != 0 && passage[k] != 0 && passage[k] & P_TABLIER == 0)
+        .collect();
     for &k in &file {
         vu[k] = true;
     }
@@ -164,7 +188,7 @@ mod tests {
         franchissable.words[0] &= !(1 << 4);
         let mut exclues = Bitmap { words: vec![0; BITMAP_LEN / 8] };
         exclues.words[0] |= 1 << 5;
-        let p = calculer(&occ, Some(&franchissable), Some(&exclues));
+        let p = calculer(&occ, Some(&franchissable), Some(&exclues), &[]);
         // Terre, mer (ni piéton ni zombie), eau douce, estran de la BD TOPO (de la terre), bâti,
         // hors de la zone, étranger (personne), eau salée dans les terres.
         assert_eq!(
@@ -187,7 +211,40 @@ mod tests {
         );
         assert_eq!(c.count(), CELLS - 6);
         // Sans sections : tout est franchissable et dans la zone.
-        assert!(calculer(&vec![0; CELLS], None, None).iter().all(|&x| x == P_ZOMBIE | P_PIETON));
+        assert!(calculer(&vec![0; CELLS], None, None, &[]).iter().all(|&x| x == P_ZOMBIE | P_PIETON));
+    }
+
+    #[test]
+    fn sous_un_tablier() {
+        // Mer, eau douce, eau salée et mer hors de la zone sous un pont debout : de la terre ;
+        // le pont détruit (plus de tabliers), de l'eau.
+        let mut occ = vec![0u8; CELLS];
+        occ[1] = OCC_SEA;
+        occ[2] = OCC_WATER;
+        occ[3] = OCC_SALT;
+        occ[4] = OCC_SEA;
+        let mut exclues = Bitmap { words: vec![0; BITMAP_LEN / 8] };
+        exclues.words[0] |= 1 << 4;
+        let debout = calculer(&occ, None, Some(&exclues), &[4, 1, 2, 3, CELLS as u32]);
+        let terre = P_ZOMBIE | P_PIETON | P_TABLIER;
+        assert_eq!(debout[..5], [P_ZOMBIE | P_PIETON, terre, terre, terre, P_ZOMBIE | P_TABLIER]);
+        assert!(constructible(debout[1]), "on bâtit sur un pont, comme avant");
+        let detruit = calculer(&occ, None, Some(&exclues), &[]);
+        assert_eq!(detruit[..5], [P_ZOMBIE | P_PIETON, P_EAU, P_ZOMBIE | P_EAU | P_PIETON, P_ZOMBIE | P_EAU, P_EAU]);
+    }
+
+    #[test]
+    fn un_tablier_arrete_la_mer() {
+        // La grève de `cote`, avec un pont au-dessus de la mer et de la grève (j = 10) :
+        // ses cases ne sont ni une source de la mer ni de l'estran.
+        let (occ, _, relief) = cote();
+        let tablier: Vec<u32> = (90..130).map(|i| (10 * GRID + i) as u32).collect();
+        let mut franchissable = constructibles(&vec![P_PIETON; CELLS]);
+        franchissable.words[150 >> 6] &= !(1 << (150 & 63));
+        let passage = calculer(&occ, Some(&franchissable), None, &tablier);
+        let e = estran(&occ, &passage, &relief, 400);
+        assert!(!e.iter().any(|&(k, _)| tablier.contains(&k)));
+        assert_eq!(e.len(), 70 * GRID - 1 - 30, "moins les 30 cases de grève sous le pont");
     }
 
     /// Une côte : mer à l'ouest (i < 100, sans relief), grève en pente de -3 m à +7 m
@@ -214,7 +271,7 @@ mod tests {
         let mut franchissable = constructibles(&vec![P_PIETON; CELLS]);
         // Le mur : la case (150, 0) seulement.
         franchissable.words[150 >> 6] &= !(1 << (150 & 63));
-        let passage = calculer(&occ, Some(&franchissable), None);
+        let passage = calculer(&occ, Some(&franchissable), None, &[]);
         (occ, passage, relief)
     }
 

@@ -77,6 +77,7 @@ fuzz_target!(|b: &[u8]| {
     let _ = sections::zone(b);
     let _ = sections::communes(b);
     let _ = sections::places(b);
+    let _ = sections::junctions(b);
     let _ = sections::passable(b);
     if let Ok(base) = relief::decode(b, 2) {
         let _ = relief::encode(&base, 10);
