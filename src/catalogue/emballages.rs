@@ -1,6 +1,7 @@
 //! Emballages du catalogue (A-09, D-05) : ce qui tient dans une caisse et sur une palette, et
 //! ce qu'y gagne la manutention. Une caisse ou une palette ne porte qu'une ressource : un stock
 //! emballé reste un compteur, dont le nombre de colis se déduit ici, au serveur comme au client.
+//! Un conteneur mélange des palettes : chacun garde la liste de ce qu'il contient.
 
 use super::{Contenu, IdRessource, TypeRessource, UniteCompte, fini, ressource};
 use crate::codec::{Invalid, Reader, Result, Writer};
@@ -12,11 +13,14 @@ pub enum Colis {
     Caisse = 0,
     /// Palette : maniée au hayon ; il faut la déballer pour distribuer ce qu'elle porte.
     Palette = 1,
+    /// Conteneur : il ne prend que des palettes, de plusieurs ressources s'il le faut ; plein, il
+    /// se lève entier ([`super::Fret::levage`]).
+    Conteneur = 2,
 }
 
 impl Colis {
     /// Toutes, dans l'ordre de leur code.
-    pub const TOUTES: [Colis; 2] = [Colis::Caisse, Colis::Palette];
+    pub const TOUTES: [Colis; 3] = [Colis::Caisse, Colis::Palette, Colis::Conteneur];
 }
 
 /// Un genre de colis. Kilogrammes, litres, secondes.
@@ -53,6 +57,20 @@ impl TypeEmballage {
     }
 }
 
+/// Le conteneur. Kilogrammes, litres, secondes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TypeConteneur {
+    /// Masse au plus de ce qu'il contient (kg).
+    pub masse: f32,
+    /// Volume au plus de ce qu'il contient (L).
+    pub volume: f32,
+    /// Conteneur vide, pris au dépôt et rendu une fois ouvert ; sa masse et son volume sont ceux
+    /// de sa tare et de son encombrement.
+    pub vide: IdRessource,
+    /// Débit des palettes qu'on y met ou qu'on en sort (kg/s).
+    pub debit: f32,
+}
+
 /// Emballages du jeu.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Emballages {
@@ -60,14 +78,25 @@ pub struct Emballages {
     pub caisse: TypeEmballage,
     /// Palette.
     pub palette: TypeEmballage,
+    /// Conteneur ; `None` : rien ne se met en conteneur.
+    pub conteneur: Option<TypeConteneur>,
 }
 
 impl Emballages {
-    /// Le genre de colis demandé.
-    pub fn de(&self, colis: Colis) -> &TypeEmballage {
+    /// Le genre de colis demandé, s'il ne porte qu'une ressource ; `None` : un conteneur.
+    pub fn de(&self, colis: Colis) -> Option<&TypeEmballage> {
         match colis {
-            Colis::Caisse => &self.caisse,
-            Colis::Palette => &self.palette,
+            Colis::Caisse => Some(&self.caisse),
+            Colis::Palette => Some(&self.palette),
+            Colis::Conteneur => None,
+        }
+    }
+
+    /// Contenant vide que prend un colis de ce genre, s'il en faut un.
+    pub fn vide(&self, colis: Colis) -> Option<IdRessource> {
+        match self.de(colis) {
+            Some(x) => x.contenant,
+            None => self.conteneur.map(|x| x.vide),
         }
     }
 
@@ -82,6 +111,16 @@ impl Emballages {
                     w.u8(1);
                     w.u16(r.0);
                 }
+            }
+        }
+        match self.conteneur {
+            None => w.u8(0),
+            Some(x) => {
+                w.u8(1);
+                for v in [x.masse, x.volume, x.debit] {
+                    w.f32(v);
+                }
+                w.u16(x.vide.0);
             }
         }
     }
@@ -100,7 +139,19 @@ impl Emballages {
             }
             Ok(TypeEmballage { masse, volume, contenant, rapidite, debit })
         };
-        Ok(Emballages { caisse: un()?, palette: un()? })
+        let (caisse, palette) = (un()?, un()?);
+        let conteneur = match r.u8()? {
+            0 => None,
+            1 => {
+                let (masse, volume, debit) = (fini(r)?, fini(r)?, fini(r)?);
+                if masse <= 0.0 || volume <= 0.0 || debit <= 0.0 {
+                    return Err(Invalid);
+                }
+                Some(TypeConteneur { masse, volume, debit, vide: ressource(r, c)? })
+            }
+            _ => return Err(Invalid),
+        };
+        Ok(Emballages { caisse, palette, conteneur })
     }
 }
 
@@ -110,6 +161,16 @@ mod tests {
 
     fn type_ressource(unite: UniteCompte, masse: f32, volume: f32) -> TypeRessource {
         TypeRessource { id: "x".into(), unite, masse, volume }
+    }
+
+    #[test]
+    fn contenants_vides() {
+        let x = TypeEmballage { masse: 40.0, volume: 60.0, contenant: None, rapidite: 2.0, debit: 1.0 };
+        let conteneur = TypeConteneur { masse: 20_000.0, volume: 33_000.0, vide: IdRessource(5), debit: 1.0 };
+        let palette = TypeEmballage { contenant: Some(IdRessource(4)), ..x };
+        let e = Emballages { caisse: x, palette, conteneur: Some(conteneur) };
+        assert_eq!(Colis::TOUTES.map(|k| e.vide(k)), [None, Some(IdRessource(4)), Some(IdRessource(5))]);
+        assert_eq!(Colis::TOUTES.map(|k| e.de(k).is_some()), [true, true, false]);
     }
 
     #[test]

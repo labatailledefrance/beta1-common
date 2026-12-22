@@ -8,8 +8,8 @@ use beta1_common::catalogue::{
     Incinerateur, Inventaire, LargageFret, MAX_EFFECTIF_FORMATION, Motorisation, MunitionArme, NavireInitial, Plan,
     PontEnvol, Provisions, Regiment, ReglesCtm, ReglesSante, Remise, Scenario, SnleInitial, StocksLieux,
     SurchargeMaree, Textes, TirIndirect, TypeAeronef, TypeArme, TypeBombe, TypeCombustible, TypeConstruction,
-    TypeEmballage, TypeFormation, TypeNavire, TypeOuvrage, TypeRessource, TypeUnite, TypeZombie, UniteCompte,
-    VoilureFixe,
+    TypeConteneur, TypeEmballage, TypeFormation, TypeNavire, TypeOuvrage, TypeRessource, TypeUnite, TypeZombie,
+    UniteCompte, VoilureFixe,
 };
 use beta1_common::geo::{Pos, TileId};
 
@@ -62,6 +62,7 @@ fn contenu() -> Contenu {
                 rapidite: 5.0,
                 debit: 10.0,
             },
+            conteneur: Some(TypeConteneur { masse: 20_000.0, volume: 33_000.0, vide: IdRessource(1), debit: 30.0 }),
         }),
         zombies: vec![zombie("coureur"), zombie("ordinaire")],
         scenarios: vec![Scenario {
@@ -334,7 +335,7 @@ fn contenu() -> Contenu {
                     vitesse_tourelle: 0.8,
                     seuil_alerte: 0.25,
                     souffle: [15.0, 40.0],
-                    fret: Some(Fret { masse: 2000.0, volume: 6000.0, citerne: 0.0, debit: 50.0 }),
+                    fret: Some(Fret { masse: 2000.0, volume: 6000.0, citerne: 0.0, debit: 50.0, levage: 90.0 }),
                 }),
                 sanitaire: false,
                 reaffectation: None,
@@ -453,7 +454,7 @@ fn contenu() -> Contenu {
                 portee_bruit: 2000.0,
                 voilure_fixe: None,
                 chargements: vec![],
-                fret: Some(Fret { masse: 4000.0, volume: 10_000.0, citerne: 0.0, debit: 40.0 }),
+                fret: Some(Fret { masse: 4000.0, volume: 10_000.0, citerne: 0.0, debit: 40.0, levage: 0.0 }),
                 largage: Some(LargageFret {
                     plateforme: IdConstruction(0),
                     charge: 1000.0,
@@ -769,6 +770,9 @@ fn refus() {
         |c| c.emballages.as_mut().unwrap().caisse.rapidite = 0.5,
         |c| c.emballages.as_mut().unwrap().palette.debit = f32::NAN,
         |c| c.emballages.as_mut().unwrap().palette.contenant = Some(IdRessource(99)),
+        |c| c.emballages.as_mut().unwrap().conteneur.as_mut().unwrap().volume = 0.0,
+        |c| c.emballages.as_mut().unwrap().conteneur.as_mut().unwrap().debit = -1.0,
+        |c| c.emballages.as_mut().unwrap().conteneur.as_mut().unwrap().vide = IdRessource(99),
         |c| c.combustibles[1].vegetation = 1,
         |c| c.combustibles[1].vegetation = 0,
         |c| c.combustibles[1].vegetation = 11,
@@ -814,6 +818,7 @@ fn refus() {
         |c| c.unites[2].vehicule.as_mut().unwrap().fret.as_mut().unwrap().masse = 0.0,
         |c| c.unites[2].vehicule.as_mut().unwrap().fret.as_mut().unwrap().debit = 0.0,
         |c| c.unites[2].vehicule.as_mut().unwrap().fret.as_mut().unwrap().citerne = f32::NAN,
+        |c| c.unites[2].vehicule.as_mut().unwrap().fret.as_mut().unwrap().levage = -1.0,
         |c| c.ressources[0].masse = -1.0,
         |c| c.ressources[0].volume = f32::NAN,
         |c| c.ressources[0].id = "F-34".into(),

@@ -263,7 +263,9 @@ pub enum Consigne {
     /// Ordre d'un véhicule qui a du fret (D-03) : aller au dépôt `depot`, y charger
     /// `quantite` de la ressource `ressource` (0 : autant qu'il en tient), la porter à
     /// `vers` et l'y décharger, puis tenir sur place ; en **navette** (ordre permanent),
-    /// recommencer sans fin, en attendant au dépôt qu'il y en ait. Les autres l'ignorent.
+    /// recommencer sans fin, en attendant au dépôt qu'il y en ait. S'il lève les conteneurs
+    /// (D-05), il prend d'abord ceux qui contiennent cette ressource, entiers, tant que leur part
+    /// ne dépasse pas la quantité voulue. Les autres l'ignorent.
     Charger {
         /// Dépôt où charger (son numéro).
         depot: u32,
@@ -382,7 +384,8 @@ pub enum Consigne {
         chargement: u8,
     },
     /// Emballer (D-05) : un véhicule qui a du fret va au dépôt `depot`, y met `quantite` de la
-    /// ressource `ressource` (0 : tout) en caisses ou sur palettes, puis tient sur place. Un
+    /// ressource `ressource` (0 : tout) en caisses, sur palettes, ou ses palettes en conteneurs
+    /// (d'abord celui qui n'est pas plein, quoi qu'il contienne), puis tient sur place. Un
     /// contenant vide par colis est pris au dépôt, s'il en faut un. Les autres l'ignorent.
     Emballer {
         /// Dépôt (son numéro).
@@ -391,11 +394,12 @@ pub enum Consigne {
         ressource: u16,
         /// Quantité dans son unité de compte ; 0 : tout.
         quantite: f32,
-        /// En caisses ou sur palettes.
+        /// En caisses, sur palettes ou en conteneurs.
         colis: Colis,
     },
     /// Déballer (D-05) : le contraire de [`Consigne::Emballer`], palettes d'abord ; les
-    /// contenants vides reviennent au dépôt.
+    /// contenants vides reviennent au dépôt. Si la ressource est le conteneur vide du catalogue,
+    /// il ouvre des conteneurs pleins et en sort les palettes ; la quantité les compte.
     Deballer {
         /// Dépôt (son numéro).
         depot: u32,

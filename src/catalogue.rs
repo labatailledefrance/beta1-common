@@ -41,7 +41,7 @@ pub use armes::*;
 pub use bombes::{ArmeNucleaire, Balistique, Charge, Eclats, IdBombe, MAX_TETES, ReglesCtm, TypeBombe};
 pub use combustibles::TypeCombustible;
 pub use constructions::*;
-pub use emballages::{Colis, Emballages, TypeEmballage};
+pub use emballages::{Colis, Emballages, TypeConteneur, TypeEmballage};
 pub use formations::*;
 pub use inventaire::{Contenance, Inventaire, Provisions};
 pub use navires::*;
@@ -51,7 +51,7 @@ pub use scenarios::*;
 pub use unites::*;
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 35;
+pub const FORMAT: u8 = 36;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Identifiant d'objet ou de mod : minuscules ASCII, chiffres, tirets, commence par une lettre.

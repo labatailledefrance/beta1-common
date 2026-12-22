@@ -115,6 +115,9 @@ pub struct Fret {
     pub citerne: f32,
     /// Débit du chargement et du déchargement (kg/s) : grue, hayon, équipage.
     pub debit: f32,
+    /// Temps qu'il met à prendre ou à poser un conteneur plein (s) : grue ou bras hydraulique ;
+    /// 0 : il ne peut pas en porter.
+    pub levage: f32,
 }
 
 pub(super) fn ecrire_fret(w: &mut Writer, fret: &Option<Fret>) {
@@ -122,20 +125,22 @@ pub(super) fn ecrire_fret(w: &mut Writer, fret: &Option<Fret>) {
         None => w.u8(0),
         Some(f) => {
             w.u8(1);
-            for x in [f.masse, f.volume, f.citerne, f.debit] {
+            for x in [f.masse, f.volume, f.citerne, f.debit, f.levage] {
                 w.f32(x);
             }
         }
     }
 }
 
-/// Lit ce qu'écrit [`ecrire_fret`] : charge utile et débit positifs, volume et citerne positifs ou nuls.
+/// Lit ce qu'écrit [`ecrire_fret`] : charge utile et débit positifs, volume, citerne et levage
+/// positifs ou nuls.
 pub(super) fn lire_fret(r: &mut Reader<'_>) -> Result<Option<Fret>> {
     match r.u8()? {
         0 => Ok(None),
         1 => {
-            let f = Fret { masse: fini(r)?, volume: fini(r)?, citerne: fini(r)?, debit: fini(r)? };
-            if !(f.masse > 0.0 && f.volume >= 0.0 && f.citerne >= 0.0 && f.debit > 0.0) {
+            let (masse, volume, citerne, debit, levage) = (fini(r)?, fini(r)?, fini(r)?, fini(r)?, fini(r)?);
+            let f = Fret { masse, volume, citerne, debit, levage };
+            if !(f.masse > 0.0 && f.volume >= 0.0 && f.citerne >= 0.0 && f.debit > 0.0 && f.levage >= 0.0) {
                 return Err(Invalid);
             }
             Ok(Some(f))
