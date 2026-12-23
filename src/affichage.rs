@@ -9,7 +9,8 @@
 //! son thème ; ils ne se déploient pas au même rythme.
 //!
 //! Pour l'instant : les **styles régionaux** des bâtiments, par département
-//! (teintes des murs et des toits selon le matériau de la BD TOPO, façades), le
+//! (teintes des murs et des toits selon le matériau de la BD TOPO, façades, familles
+//! d'habitat), le
 //! **modèle 3D** de chaque type d'unité ou d'aéronef (`modeles/vehicules.p24v`
 //! de beta1-assets) et de chaque construction (`modeles/constructions.p24v`), et le
 //! **marquage** des routes (nombres de l'IISR, profil en long, ponts générés, têtes de
@@ -19,8 +20,9 @@
 use crate::catalogue::identifiant_valide;
 use crate::codec::{Invalid, Reader, Result, Writer};
 
-/// Version de l'encodage binaire de l'affichage (5 : marquage des routes ; 6 : ouvrages).
-pub const FORMAT: u8 = 6;
+/// Version de l'encodage binaire de l'affichage (5 : marquage des routes ; 6 : ouvrages ;
+/// 7 : familles d'habitat des styles).
+pub const FORMAT: u8 = 7;
 const MAGIC: &[u8; 4] = b"AFFI";
 
 /// Matériaux des murs, dans l'ordre des codes (premier chiffre du code des
@@ -87,6 +89,65 @@ impl Facade {
     }
 }
 
+/// Familles d'habitat que le client sait bâtir (B-02), dans l'ordre des codes : maison de
+/// pierre, maison de rangée en brique, immeuble de rapport, pavillon en meulière, pavillon de
+/// lotissement, mas, maison à colombages, maison de ville en brique, chalet, case créole, maison
+/// de bois de l'Atlantique nord, barre de logements. Une nouvelle famille s'ajoute à la fin.
+pub const HABITATS: [&str; 12] = [
+    "pierre",
+    "rangee",
+    "rapport",
+    "meuliere",
+    "pavillon",
+    "mas",
+    "colombages",
+    "toulousaine",
+    "chalet",
+    "creole",
+    "atlantique",
+    "barre",
+];
+
+/// Rang d'une famille d'habitat dans [`HABITATS`].
+pub fn habitat(id: &str) -> Option<u8> {
+    HABITATS.iter().position(|h| *h == id).map(|k| k as u8)
+}
+
+/// Familles d'habitat d'un style (B-02), en rangs dans [`HABITATS`] : le client en choisit une
+/// par bâtiment, d'après ses murs, ses étages et ses voisins.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Habitat {
+    /// Maison ancienne : murs de pierre, de brique ou de bois, ou inconnus.
+    pub ancienne: u8,
+    /// Maison récente : murs de béton ou d'aggloméré.
+    pub recente: u8,
+    /// Maison de ville, étroite, prise entre deux voisines.
+    pub ville: u8,
+    /// Immeuble ancien.
+    pub immeuble: u8,
+    /// Immeuble récent : béton, toit-terrasse, ou beaucoup d'étages.
+    pub ensemble: u8,
+}
+
+impl Default for Habitat {
+    /// Valeurs de départ : celles du style par défaut.
+    fn default() -> Habitat {
+        Habitat { ancienne: 0, recente: 4, ville: 0, immeuble: 2, ensemble: 11 }
+    }
+}
+
+impl Habitat {
+    /// Rangs, dans l'ordre de l'encodage.
+    pub fn rangs(&self) -> [u8; 5] {
+        [self.ancienne, self.recente, self.ville, self.immeuble, self.ensemble]
+    }
+
+    /// Toutes les familles sont connues.
+    pub fn valide(&self) -> bool {
+        self.rangs().iter().all(|k| usize::from(*k) < HABITATS.len())
+    }
+}
+
 /// Style régional : départements et teintes par matériau ; une teinte est
 /// tirée par bâtiment, toujours la même.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -101,6 +162,8 @@ pub struct Style {
     pub toits: [Vec<Teinte>; TOITS.len()],
     /// Façades.
     pub facade: Facade,
+    /// Familles d'habitat.
+    pub habitat: Habitat,
 }
 
 /// Genre d'objet du catalogue qui a un modèle 3D.
@@ -389,7 +452,10 @@ fn encode(c: &Contenu) -> Vec<u8> {
             f.vitres_brisees,
             f.fenetres_murees,
             f.balcons,
-        ] {
+        ]
+        .into_iter()
+        .chain(s.habitat.rangs())
+        {
             w.u8(v);
         }
     }
@@ -493,7 +559,9 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             fenetres_murees: v[5],
             balcons: v[6],
         };
-        if !facade.valide() {
+        let [ancienne, recente, ville, immeuble, ensemble] = r.bytes::<5>()?;
+        let habitat = Habitat { ancienne, recente, ville, immeuble, ensemble };
+        if !facade.valide() || !habitat.valide() {
             return Err(Invalid);
         }
         c.styles.push(Style {
@@ -502,6 +570,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             murs: murs.try_into().map_err(|_| Invalid)?,
             toits: toits.try_into().map_err(|_| Invalid)?,
             facade,
+            habitat,
         });
     }
     for _ in 0..r.count()? {
@@ -540,6 +609,7 @@ mod tests {
             murs: [(); 7].map(|()| vec![[t, t, t]]),
             toits: [(); 5].map(|()| vec![[t, 0, 0], [0, t, 0]]),
             facade: Facade::default(),
+            habitat: Habitat { ancienne: t % 12, recente: 1, ville: 2, immeuble: 3, ensemble: 11 },
         }
     }
 
@@ -644,6 +714,11 @@ mod tests {
             s.facade = f;
             assert_eq!(Affichage::new(contenu(vec![s])), Err(Invalid));
         }
+        // Famille d'habitat inconnue.
+        assert_eq!((habitat("pierre"), habitat("barre"), habitat("igloo")), (Some(0), Some(11), None));
+        let mut s = style(DEFAUT, &[], 1);
+        s.habitat.ville = HABITATS.len() as u8;
+        assert_eq!(Affichage::new(contenu(vec![s])), Err(Invalid));
         // Liste de teintes vide.
         let mut s = style(DEFAUT, &[], 1);
         s.murs[3].clear();
