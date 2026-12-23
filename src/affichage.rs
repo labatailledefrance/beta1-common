@@ -12,17 +12,23 @@
 //! (teintes des murs et des toits selon le matériau de la BD TOPO, façades, familles
 //! d'habitat), le
 //! **modèle 3D** de chaque type d'unité ou d'aéronef (`modeles/vehicules.p24v`
-//! de beta1-assets) et de chaque construction (`modeles/constructions.p24v`), et le
-//! **marquage** des routes (nombres de l'IISR, profil en long, ponts générés, têtes de
-//! tunnel et voies ferrées, C-09). Format propre ([`FORMAT`]), dans le fingerprint du
-//! protocole (`build.rs`). Décodage strict, une seule écriture possible, fuzzé.
+//! de beta1-assets), de chaque construction (`modeles/constructions.p24v`) et de chaque
+//! ressource (`modeles/objets-projet.p24v`), le **marquage** des routes (nombres de l'IISR,
+//! profil en long, ponts générés, têtes de tunnel et voies ferrées, C-09) et les **grands
+//! ouvrages** célèbres ([`grands_ouvrages`]). Format propre ([`FORMAT`]), dans le fingerprint
+//! du protocole (`build.rs`). Décodage strict, une seule écriture possible, fuzzé.
+
+pub mod grands_ouvrages;
+
+use std::collections::BTreeSet;
 
 use crate::catalogue::identifiant_valide;
 use crate::codec::{Invalid, Reader, Result, Writer};
+use grands_ouvrages::GrandOuvrage;
 
 /// Version de l'encodage binaire de l'affichage (5 : marquage des routes ; 6 : ouvrages ;
-/// 7 : familles d'habitat des styles).
-pub const FORMAT: u8 = 7;
+/// 7 : familles d'habitat des styles ; 8 : modèles des ressources, grands ouvrages).
+pub const FORMAT: u8 = 8;
 const MAGIC: &[u8; 4] = b"AFFI";
 
 /// Matériaux des murs, dans l'ordre des codes (premier chiffre du code des
@@ -177,6 +183,8 @@ pub enum GenreModele {
     Construction = 2,
     /// Type de navire.
     Navire = 3,
+    /// Ressource : famille de ses piles dans un dépôt (`palette-<modèle>`, `tas-<modèle>`).
+    Ressource = 4,
 }
 
 impl GenreModele {
@@ -185,6 +193,7 @@ impl GenreModele {
         match self {
             GenreModele::Unite | GenreModele::Aeronef | GenreModele::Navire => "modeles/vehicules.p24v",
             GenreModele::Construction => "modeles/constructions.p24v",
+            GenreModele::Ressource => "modeles/objets-projet.p24v",
         }
     }
 }
@@ -367,6 +376,8 @@ pub struct Contenu {
     pub modeles: Vec<Modele>,
     /// Marquage des routes.
     pub marquage: Marquage,
+    /// Grands ouvrages, triés par identifiant ; un pont de la BD TOPO dans un seul.
+    pub grands_ouvrages: Vec<GrandOuvrage>,
 }
 
 /// Affichage compilé, en lecture seule ; son hash est celui de son encodage.
@@ -416,6 +427,10 @@ impl Affichage {
     /// Marquage des routes.
     pub fn marquage(&self) -> &Marquage {
         &self.contenu.marquage
+    }
+    /// Grands ouvrages célèbres.
+    pub fn grands_ouvrages(&self) -> &[GrandOuvrage] {
+        &self.contenu.grands_ouvrages
     }
     /// Style d'un département : celui qui le cite, sinon `defaut`.
     pub fn style(&self, departement: &str) -> &Style {
@@ -467,6 +482,10 @@ fn encode(c: &Contenu) -> Vec<u8> {
     }
     for v in c.marquage.nombres() {
         w.varint(u64::from(v));
+    }
+    w.varint(c.grands_ouvrages.len() as u64);
+    for o in &c.grands_ouvrages {
+        o.ecrire(&mut w);
     }
     w.buf
 }
@@ -520,7 +539,8 @@ fn decode(b: &[u8]) -> Result<Contenu> {
     if &r.bytes::<4>()? != MAGIC || r.u8()? != FORMAT {
         return Err(Invalid);
     }
-    let mut c = Contenu { styles: Vec::new(), modeles: Vec::new(), marquage: Marquage::default() };
+    let mut c =
+        Contenu { styles: Vec::new(), modeles: Vec::new(), marquage: Marquage::default(), grands_ouvrages: Vec::new() };
     let mut tous: Vec<String> = Vec::new();
     for _ in 0..r.count()? {
         let id = r.string()?;
@@ -579,6 +599,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             1 => GenreModele::Aeronef,
             2 => GenreModele::Construction,
             3 => GenreModele::Navire,
+            4 => GenreModele::Ressource,
             _ => return Err(Invalid),
         };
         let (id, modele) = (r.string()?, r.string()?);
@@ -589,6 +610,15 @@ fn decode(b: &[u8]) -> Result<Contenu> {
         c.modeles.push(Modele { genre, id, modele });
     }
     c.marquage = marquage(&mut r)?;
+    let mut ponts: BTreeSet<u64> = BTreeSet::new();
+    for _ in 0..r.count()? {
+        let o = GrandOuvrage::lire(&mut r)?;
+        let apres = c.grands_ouvrages.last().is_none_or(|p| p.id < o.id);
+        if !apres || !o.ponts.iter().all(|p| ponts.insert(*p)) {
+            return Err(Invalid);
+        }
+        c.grands_ouvrages.push(o);
+    }
     r.finish()?;
     // Un département dans un seul style.
     tous.sort();
@@ -614,7 +644,24 @@ mod tests {
     }
 
     fn contenu(styles: Vec<Style>) -> Contenu {
-        Contenu { styles, modeles: Vec::new(), marquage: Marquage::default() }
+        Contenu { styles, modeles: Vec::new(), marquage: Marquage::default(), grands_ouvrages: Vec::new() }
+    }
+
+    #[test]
+    fn grands_ouvrages_tries_et_ponts_distincts() {
+        use super::grands_ouvrages::tests::complet;
+        let avec = |grands_ouvrages| Contenu { grands_ouvrages, ..contenu(vec![style(DEFAUT, &[], 1)]) };
+        let liste = vec![complet("iroise", &[3]), complet("normandie", &[1, 2])];
+        let a = Affichage::new(avec(liste.clone())).unwrap_or_else(|_| panic!());
+        assert_eq!(a.grands_ouvrages(), liste);
+        assert_eq!(Affichage::decode(a.octets()), Ok(a));
+        for faux in [
+            vec![complet("normandie", &[1]), complet("iroise", &[3])],
+            vec![complet("iroise", &[3]), complet("iroise", &[4])],
+            vec![complet("iroise", &[3]), complet("normandie", &[2, 3])],
+        ] {
+            assert_eq!(Affichage::new(avec(faux)), Err(Invalid));
+        }
     }
 
     #[test]
@@ -665,8 +712,10 @@ mod tests {
                 m(GenreModele::Unite, "vbci", "vbci"),
                 m(GenreModele::Aeronef, "nh90-caiman-tth", "nh90-caiman"),
                 m(GenreModele::Construction, "hesco", "hesco"),
+                m(GenreModele::Ressource, "cartouche-5-56x45", "cartouches"),
             ],
             marquage: Marquage::default(),
+            grands_ouvrages: Vec::new(),
         };
         let a = Affichage::new(c.clone()).unwrap_or_else(|_| panic!());
         assert_eq!(a.contenu(), &c);
@@ -680,16 +729,15 @@ mod tests {
         assert_eq!(a.modele(GenreModele::Unite, "nh90-caiman-tth"), None);
         assert_eq!(a.modele(GenreModele::Construction, "hesco"), Some("hesco"));
         assert_eq!(GenreModele::Construction.fichier(), "modeles/constructions.p24v");
+        assert_eq!(a.modele(GenreModele::Ressource, "cartouche-5-56x45"), Some("cartouches"));
+        assert_eq!(GenreModele::Ressource.fichier(), "modeles/objets-projet.p24v");
         // Modèles non triés, en double, ou nom invalide.
         for modeles in [
             vec![m(GenreModele::Aeronef, "a", "a"), m(GenreModele::Unite, "b", "b")],
             vec![m(GenreModele::Unite, "a", "a"), m(GenreModele::Unite, "a", "b")],
             vec![m(GenreModele::Unite, "a", "")],
         ] {
-            assert_eq!(
-                Affichage::new(Contenu { styles: vec![style(DEFAUT, &[], 1)], modeles, marquage: Marquage::default() }),
-                Err(Invalid)
-            );
+            assert_eq!(Affichage::new(Contenu { modeles, ..contenu(vec![style(DEFAUT, &[], 1)]) }), Err(Invalid));
         }
     }
 

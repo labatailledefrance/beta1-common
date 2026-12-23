@@ -11,8 +11,9 @@ use std::fs;
 use std::path::Path;
 
 const SOURCES: [&str; 5] = ["src/affichage.rs", "src/catalogue.rs", "src/codec.rs", "src/geo.rs", "src/protocol.rs"];
-/// Dossiers des sous-modules du catalogue et du protocole : tous leurs fichiers comptent.
-const DOSSIERS: [&str; 2] = ["src/catalogue", "src/protocol"];
+/// Dossiers des sous-modules de l'affichage, du catalogue et du protocole : tous leurs fichiers
+/// comptent.
+const DOSSIERS: [&str; 3] = ["src/affichage", "src/catalogue", "src/protocol"];
 
 fn main() {
     let mut fichiers: Vec<String> = SOURCES.iter().map(|s| s.to_string()).collect();
