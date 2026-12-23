@@ -51,7 +51,7 @@ pub use scenarios::*;
 pub use unites::*;
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 36;
+pub const FORMAT: u8 = 37;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Identifiant d'objet ou de mod : minuscules ASCII, chiffres, tirets, commence par une lettre.
@@ -186,6 +186,16 @@ pub struct SurchargeMaree {
     pub tiles: Vec<TileId>,
 }
 
+/// Charge limite écrite à la main d'un pont de la BD TOPO (B-03) : elle remplace celle que la
+/// chaîne estime, dans le graphe routier du serveur.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ChargePont {
+    /// Identifiant du pont.
+    pub pont: u64,
+    /// Charge limite (t).
+    pub charge_t: u16,
+}
+
 /// Fichier de textes Fluent d'un mod, tel quel (le client le donne à un
 /// `FluentBundle`, dans l'ordre des mods).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -233,6 +243,8 @@ pub struct Contenu {
     pub plans: Vec<Plan>,
     /// Surcharges de marée, triées par identifiant ; une tile n'est surchargée qu'une fois.
     pub surcharges_marees: Vec<SurchargeMaree>,
+    /// Charges limites écrites à la main, par pont croissant, sans doublon.
+    pub charges_ponts: Vec<ChargePont>,
     /// Régiments, triés par identifiant ; l'indice est un [`IdRegiment`].
     pub regiments: Vec<Regiment>,
     /// Modèles de formation, triés par identifiant ; l'indice est un [`IdFormation`].
@@ -470,6 +482,15 @@ impl Catalogue {
     pub fn surcharges_marees(&self) -> &[SurchargeMaree] {
         &self.contenu.surcharges_marees
     }
+    /// Charge limite (t) écrite à la main du pont `pont` de la BD TOPO (B-03), s'il en a une.
+    pub fn charge_pont(&self, pont: u64) -> Option<u16> {
+        let c = &self.contenu.charges_ponts;
+        c.binary_search_by_key(&pont, |x| x.pont).ok().map(|k| c[k].charge_t)
+    }
+    /// Charges limites écrites à la main (B-03).
+    pub fn charges_ponts(&self) -> &[ChargePont] {
+        &self.contenu.charges_ponts
+    }
     /// Scénario par identifiant.
     pub fn scenario(&self, id: &str) -> Option<&Scenario> {
         self.contenu.scenarios.binary_search_by(|s| s.id.as_str().cmp(id)).ok().map(|i| &self.contenu.scenarios[i])
@@ -653,6 +674,11 @@ fn encode(c: &Contenu) -> Vec<u8> {
     ecrire_objets(&mut w, &c.formations, |x: &TypeFormation| &x.id, |w, x| x.ecrire(w, c));
     ecrire_objets(&mut w, &c.scenarios, |x: &Scenario| &x.id, |w, x| x.ecrire(w, c));
     ecrire_objets(&mut w, &c.surcharges_marees, |x: &SurchargeMaree| &x.id, |w, x| x.ecrire(w, c));
+    w.varint(c.charges_ponts.len() as u64);
+    for x in &c.charges_ponts {
+        w.varint(x.pont);
+        w.u16(x.charge_t);
+    }
     match &c.sante {
         None => w.u8(0),
         Some(x) => {
@@ -790,6 +816,13 @@ fn decode(b: &[u8]) -> Result<Contenu> {
         |x: &SurchargeMaree| &x.id,
         |r, _, id| SurchargeMaree::lire(r, id, &mut surchargees),
     )?;
+    for _ in 0..r.count()? {
+        let x = ChargePont { pont: r.varint()?, charge_t: r.u16()? };
+        if x.charge_t == 0 || c.charges_ponts.last().is_some_and(|p| p.pont >= x.pont) {
+            return Err(Invalid);
+        }
+        c.charges_ponts.push(x);
+    }
     c.sante = match r.u8()? {
         0 => None,
         1 => Some(ReglesSante::lire(&mut r, &c)?),

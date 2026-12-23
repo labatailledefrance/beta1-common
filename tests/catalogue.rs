@@ -1,15 +1,15 @@
 //! Catalogue compilé : aller-retour, hash, refus du décodage strict.
 
 use beta1_common::catalogue::{
-    AeronefInitial, ArmeDeBord, ArmeNucleaire, Balistique, Catalogue, Categorie, Charge, Chargement, ClasseItineraire,
-    ConstructionInitiale, Contenance, Contenu, DepotInitial, Dotation, Echelon, Eclats, ElementFormation, ElementPlan,
-    Emballages, Emplacement, FormationInitiale, Fret, Gabarit, GroupeInitial, Hopital, IdAeronef, IdArme, IdBombe,
-    IdCombustible, IdConstruction, IdFormation, IdItineraire, IdNavire, IdRegiment, IdRessource, IdUnite, IdZombie,
-    Incinerateur, Inventaire, LargageFret, MAX_EFFECTIF_FORMATION, Motorisation, MunitionArme, NavireInitial, Plan,
-    PontEnvol, Provisions, Regiment, ReglesCtm, ReglesSante, Remise, Scenario, SnleInitial, StocksLieux,
-    SurchargeMaree, Textes, TirIndirect, TypeAeronef, TypeArme, TypeBombe, TypeCombustible, TypeConstruction,
-    TypeConteneur, TypeEmballage, TypeFormation, TypeNavire, TypeOuvrage, TypeRessource, TypeUnite, TypeZombie,
-    UniteCompte, VoilureFixe,
+    AeronefInitial, ArmeDeBord, ArmeNucleaire, Balistique, Catalogue, Categorie, Charge, ChargePont, Chargement,
+    ClasseItineraire, ConstructionInitiale, Contenance, Contenu, DepotInitial, Dotation, Echelon, Eclats,
+    ElementFormation, ElementPlan, Emballages, Emplacement, FormationInitiale, Fret, Gabarit, GroupeInitial, Hopital,
+    IdAeronef, IdArme, IdBombe, IdCombustible, IdConstruction, IdFormation, IdItineraire, IdNavire, IdRegiment,
+    IdRessource, IdUnite, IdZombie, Incinerateur, Inventaire, LargageFret, MAX_EFFECTIF_FORMATION, Motorisation,
+    MunitionArme, NavireInitial, Plan, PontEnvol, Provisions, Regiment, ReglesCtm, ReglesSante, Remise, Scenario,
+    SnleInitial, StocksLieux, SurchargeMaree, Textes, TirIndirect, TypeAeronef, TypeArme, TypeBombe, TypeCombustible,
+    TypeConstruction, TypeConteneur, TypeEmballage, TypeFormation, TypeNavire, TypeOuvrage, TypeRessource, TypeUnite,
+    TypeZombie, UniteCompte, VoilureFixe,
 };
 use beta1_common::geo::{Pos, TileId};
 
@@ -607,6 +607,10 @@ fn contenu() -> Contenu {
             source: TileId { ix: 124, iy: 6830 },
             tiles: vec![TileId { ix: 143, iy: 6830 }, TileId { ix: 143, iy: 6831 }, TileId { ix: 144, iy: 6830 }],
         }],
+        charges_ponts: vec![
+            ChargePont { pont: 23_279_418, charge_t: 4 },
+            ChargePont { pont: 83_297_306, charge_t: 120 },
+        ],
         regiments: vec![Regiment { id: "legion-2e-rei".into(), moral: 0.5, debandade: 0.25 }],
         // Compagnie : un chef, trois sections de trois groupes de trois (28 unités).
         formations: vec![
@@ -693,6 +697,8 @@ fn aller_retour() {
     assert!(e.emplacement.unwrap().gabarit.accueille(avion));
     assert!(!Gabarit::Chasseur.accueille(Gabarit::GrosPorteur));
     assert_eq!(d.surcharges_marees()[0].tiles.len(), 3);
+    assert_eq!((d.charge_pont(83_297_306), d.charge_pont(1)), (Some(120), None));
+    assert_eq!(d.charges_ponts().len(), 2);
     assert_eq!(d.id_formation("section"), Some(IdFormation(2)));
     assert_eq!(d.formation(IdFormation(2)).map(|f| f.echelon), Some(Echelon::Section));
     assert!(d.formation(IdFormation(3)).is_none());
@@ -838,6 +844,10 @@ fn refus() {
         },
         |c| c.surcharges_marees.push(SurchargeMaree { id: "z".into(), ..c.surcharges_marees[0].clone() }),
         |c| c.surcharges_marees[0].tiles.reverse(),
+        // Charges des ponts : non triées, un pont deux fois, une charge nulle.
+        |c| c.charges_ponts.reverse(),
+        |c| c.charges_ponts[1].pont = c.charges_ponts[0].pont,
+        |c| c.charges_ponts[0].charge_t = 0,
         // Le Bremer n'a qu'un niveau, le HESCO deux.
         |c| c.scenarios[0].constructions[1].genre = IdConstruction(0),
         |c| c.scenarios[0].constructions[1].niveau = 2,
