@@ -447,9 +447,8 @@ pub struct Bridge {
     pub carried: Vec<u64>,
     /// Emprise.
     pub geometry: Geometry,
-    /// Tabliers : l'axe entier de chaque tronçon de route porté, même hors de la tile ; le
-    /// client dessine le pont entier une fois (C-09). Vide : le tablier vient de l'emprise
-    /// (passerelle, voie ferrée).
+    /// Tabliers : l'axe entier de chaque tronçon de route ou de voie ferrée porté, même hors de
+    /// la tile ; le client dessine le pont entier une fois (C-09). Vide : aucun tronçon porté.
     pub decks: Vec<Deck>,
     /// Cases de 2 m de la tile sous les tabliers que la chaîne a mises dans l'eau (indices
     /// `j * 500 + i` croissants) : de l'eau à l'affichage, de la terre sous un pont debout
@@ -457,14 +456,16 @@ pub struct Bridge {
     pub water: Vec<u32>,
 }
 
-/// Tablier d'un pont, tiré d'un tronçon de route porté.
+/// Tablier d'un pont, tiré d'un tronçon porté : route ou voie ferrée.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Deck {
     /// Identifiant du tronçon.
     pub road: u64,
-    /// Nature du tronçon ([`codes::ROAD_NATURES`](super::codes::ROAD_NATURES)).
+    /// Nature du tronçon ([`codes::ROAD_NATURES`](super::codes::ROAD_NATURES)), ou
+    /// [`codes::DECK_RAILWAY`](super::codes::DECK_RAILWAY).
     pub nature: u8,
-    /// Largeur de chaussée (dm, 0 : inconnue).
+    /// Largeur de chaussée (dm, 0 : inconnue) ; d'une voie ferrée, son **nombre de voies** (sa
+    /// largeur vient de l'affichage).
     pub width_dm: u32,
     /// Axe (m, local à la tile), z du tablier (m), altitude inconnue déjà comblée.
     pub points: Vec<[f32; 3]>,
