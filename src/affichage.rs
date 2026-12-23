@@ -11,7 +11,7 @@
 //! Pour l'instant : les **styles régionaux** des bâtiments, par département
 //! (teintes des murs et des toits selon le matériau de la BD TOPO, façades, familles
 //! d'habitat), le
-//! **modèle 3D** de chaque type d'unité ou d'aéronef (`modeles/vehicules.p24v`
+//! **modèle 3D** de chaque type d'unité, d'aéronef, de navire ou d'arme (`modeles/vehicules.p24v`
 //! de beta1-assets), de chaque construction (`modeles/constructions.p24v`) et de chaque
 //! ressource (`modeles/objets-projet.p24v`), le **marquage** des routes (nombres de l'IISR,
 //! profil en long, ponts générés, têtes de tunnel et voies ferrées, C-09) et les **grands
@@ -27,8 +27,9 @@ use crate::codec::{Invalid, Reader, Result, Writer};
 use grands_ouvrages::GrandOuvrage;
 
 /// Version de l'encodage binaire de l'affichage (5 : marquage des routes ; 6 : ouvrages ;
-/// 7 : familles d'habitat des styles ; 8 : modèles des ressources, grands ouvrages).
-pub const FORMAT: u8 = 8;
+/// 7 : familles d'habitat des styles ; 8 : modèles des ressources, grands ouvrages ;
+/// 9 : modèles des armes).
+pub const FORMAT: u8 = 9;
 const MAGIC: &[u8; 4] = b"AFFI";
 
 /// Matériaux des murs, dans l'ordre des codes (premier chiffre du code des
@@ -185,13 +186,17 @@ pub enum GenreModele {
     Navire = 3,
     /// Ressource : famille de ses piles dans un dépôt (`palette-<modèle>`, `tas-<modèle>`).
     Ressource = 4,
+    /// Arme portée ou de bord, vue seule (encyclopédie).
+    Arme = 5,
 }
 
 impl GenreModele {
     /// Fichier de la publication d'assets où sont les modèles de ce genre.
     pub fn fichier(self) -> &'static str {
         match self {
-            GenreModele::Unite | GenreModele::Aeronef | GenreModele::Navire => "modeles/vehicules.p24v",
+            GenreModele::Unite | GenreModele::Aeronef | GenreModele::Navire | GenreModele::Arme => {
+                "modeles/vehicules.p24v"
+            }
             GenreModele::Construction => "modeles/constructions.p24v",
             GenreModele::Ressource => "modeles/objets-projet.p24v",
         }
@@ -600,6 +605,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             2 => GenreModele::Construction,
             3 => GenreModele::Navire,
             4 => GenreModele::Ressource,
+            5 => GenreModele::Arme,
             _ => return Err(Invalid),
         };
         let (id, modele) = (r.string()?, r.string()?);
@@ -713,6 +719,7 @@ mod tests {
                 m(GenreModele::Aeronef, "nh90-caiman-tth", "nh90-caiman"),
                 m(GenreModele::Construction, "hesco", "hesco"),
                 m(GenreModele::Ressource, "cartouche-5-56x45", "cartouches"),
+                m(GenreModele::Arme, "mitrailleuse-7-62", "mag-58"),
             ],
             marquage: Marquage::default(),
             grands_ouvrages: Vec::new(),
@@ -731,6 +738,7 @@ mod tests {
         assert_eq!(GenreModele::Construction.fichier(), "modeles/constructions.p24v");
         assert_eq!(a.modele(GenreModele::Ressource, "cartouche-5-56x45"), Some("cartouches"));
         assert_eq!(GenreModele::Ressource.fichier(), "modeles/objets-projet.p24v");
+        assert_eq!(a.modele(GenreModele::Arme, "mitrailleuse-7-62"), Some("mag-58"));
         // Modèles non triés, en double, ou nom invalide.
         for modeles in [
             vec![m(GenreModele::Aeronef, "a", "a"), m(GenreModele::Unite, "b", "b")],
