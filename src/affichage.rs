@@ -12,15 +12,15 @@
 //! (teintes des murs et des toits selon le matériau de la BD TOPO, façades), le
 //! **modèle 3D** de chaque type d'unité ou d'aéronef (`modeles/vehicules.p24v`
 //! de beta1-assets) et de chaque construction (`modeles/constructions.p24v`), et le
-//! **marquage** des routes (nombres de l'IISR, C-09). Hors du
-//! fingerprint du protocole : format propre ([`FORMAT`]). Décodage strict,
-//! une seule écriture possible, fuzzé.
+//! **marquage** des routes (nombres de l'IISR, profil en long, ponts générés, têtes de
+//! tunnel et voies ferrées, C-09). Format propre ([`FORMAT`]), dans le fingerprint du
+//! protocole (`build.rs`). Décodage strict, une seule écriture possible, fuzzé.
 
 use crate::catalogue::identifiant_valide;
 use crate::codec::{Invalid, Reader, Result, Writer};
 
-/// Version de l'encodage binaire de l'affichage (5 : marquage des routes).
-pub const FORMAT: u8 = 5;
+/// Version de l'encodage binaire de l'affichage (5 : marquage des routes ; 6 : ouvrages).
+pub const FORMAT: u8 = 6;
 const MAGIC: &[u8; 4] = b"AFFI";
 
 /// Matériaux des murs, dans l'ordre des codes (premier chiffre du code des
@@ -175,6 +175,72 @@ pub struct Marquage {
     pub passage: [u32; 3],
     /// Ligne axiale continue en amont d'un STOP ou d'un cédez-le-passage (art. 117-4).
     pub amont: u32,
+    /// Profil en long, ponts, têtes de tunnel et voies ferrées.
+    pub ouvrages: Ouvrages,
+}
+
+/// Dessin des routes hors de leurs lignes (C-09) : profil en long, ponts générés, têtes de
+/// tunnel, voies ferrées ; en **millimètres**, sauf [`Ouvrages::pile_part`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ouvrages {
+    /// Demi-fenêtre du lissage du profil en long d'une route au sol.
+    pub lissage: u32,
+    /// Longueur du raccord d'une route au sol à un tablier.
+    pub rampe: u32,
+    /// Épaisseur d'un tablier.
+    pub tablier: u32,
+    /// Garde-corps : hauteur au-dessus du tablier, épaisseur.
+    pub garde_corps: [u32; 2],
+    /// Portée visée entre deux piles.
+    pub portee: u32,
+    /// Épaisseur d'une pile, le long du pont.
+    pub pile: u32,
+    /// Largeur d'une pile, en millièmes de celle du tablier.
+    pub pile_part: u32,
+    /// Bornes de la largeur d'une pile.
+    pub pile_bornes: [u32; 2],
+    /// Tête de tunnel : hauteur au-dessus de la chaussée, épaisseur le long de la route, débord
+    /// de part et d'autre de la chaussée, hauteur du linteau.
+    pub tunnel: [u32; 4],
+    /// Voies ferrées : largeur du ballast d'une voie seule, entraxe de deux voies.
+    pub rails: [u32; 2],
+}
+
+impl Default for Ouvrages {
+    /// Valeurs de P-28.
+    fn default() -> Ouvrages {
+        Ouvrages {
+            lissage: 14_000,
+            rampe: 40_000,
+            tablier: 1_400,
+            garde_corps: [1_000, 250],
+            portee: 32_000,
+            pile: 1_600,
+            pile_part: 600,
+            pile_bornes: [1_500, 12_000],
+            tunnel: [6_500, 1_200, 1_500, 1_500],
+            rails: [3_200, 4_500],
+        }
+    }
+}
+
+impl Ouvrages {
+    /// Chaque nombre, dans l'ordre de l'encodage.
+    fn nombres(&self) -> impl Iterator<Item = u32> + '_ {
+        [self.lissage, self.rampe, self.tablier]
+            .into_iter()
+            .chain(self.garde_corps)
+            .chain([self.portee, self.pile, self.pile_part])
+            .chain(self.pile_bornes)
+            .chain(self.tunnel)
+            .chain(self.rails)
+    }
+
+    /// Une pile pas plus large que son tablier, de bornes ordonnées ; un linteau pas plus haut
+    /// que sa tête de tunnel.
+    fn valide(&self) -> bool {
+        self.pile_part <= 1_000 && self.pile_bornes[0] <= self.pile_bornes[1] && self.tunnel[3] <= self.tunnel[0]
+    }
 }
 
 impl Default for Marquage {
@@ -200,6 +266,7 @@ impl Default for Marquage {
             transversales: [500, 500, 150],
             passage: [2_500, 500, 600],
             amont: 15_000,
+            ouvrages: Ouvrages::default(),
         }
     }
 }
@@ -215,12 +282,16 @@ impl Marquage {
             .chain(&self.passage)
             .chain([&self.amont])
             .copied()
+            .chain(self.ouvrages.nombres())
     }
 
-    /// Bornes : chaque nombre de 1 mm à [`MARQUAGE_MAX`] ; le retrait des rives peut être nul.
+    /// Bornes : chaque nombre de 1 mm à [`MARQUAGE_MAX`] ; le retrait des rives peut être nul ;
+    /// ouvrages cohérents.
     pub fn valide(&self) -> bool {
         let sans_retrait = Marquage { retrait_rive: 1, ..self.clone() };
-        sans_retrait.nombres().all(|v| (1..=MARQUAGE_MAX).contains(&v)) && self.retrait_rive <= MARQUAGE_MAX
+        sans_retrait.nombres().all(|v| (1..=MARQUAGE_MAX).contains(&v))
+            && self.retrait_rive <= MARQUAGE_MAX
+            && self.ouvrages.valide()
     }
 }
 
@@ -353,6 +424,17 @@ fn marquage(r: &mut Reader<'_>) -> Result<Marquage> {
         *x = v()?;
     }
     m.amont = v()?;
+    let o = &mut m.ouvrages;
+    for x in [&mut o.lissage, &mut o.rampe, &mut o.tablier]
+        .into_iter()
+        .chain(&mut o.garde_corps)
+        .chain([&mut o.portee, &mut o.pile, &mut o.pile_part])
+        .chain(&mut o.pile_bornes)
+        .chain(&mut o.tunnel)
+        .chain(&mut o.rails)
+    {
+        *x = v()?;
+    }
     if !m.valide() {
         return Err(Invalid);
     }
@@ -469,15 +551,32 @@ mod tests {
     fn marquage() {
         let mut m = Marquage { retrait_rive: 0, ..Marquage::default() };
         m.modulations[3] = [3_000, 1_333];
+        // Des nombres tous différents : l'encodage et le décodage suivent le même ordre.
+        m.ouvrages = Ouvrages {
+            lissage: 101,
+            rampe: 102,
+            tablier: 103,
+            garde_corps: [104, 105],
+            portee: 106,
+            pile: 107,
+            pile_part: 108,
+            pile_bornes: [109, 110],
+            tunnel: [114, 111, 112, 113],
+            rails: [115, 116],
+        };
         let a = Affichage::new(Contenu { marquage: m.clone(), ..contenu(vec![style(DEFAUT, &[], 1)]) })
             .unwrap_or_else(|_| panic!());
         assert_eq!(a.marquage(), &m);
         assert_eq!(Affichage::decode(a.octets()).map(|x| x.marquage().clone()), Ok(m));
-        // Nul, trop grand.
+        // Nul, trop grand, incohérent.
         for faux in [
             Marquage { axe_min: 0, ..Marquage::default() },
             Marquage { amont: MARQUAGE_MAX + 1, ..Marquage::default() },
             Marquage { retrait_rive: MARQUAGE_MAX + 1, ..Marquage::default() },
+            Marquage { ouvrages: Ouvrages { portee: 0, ..Ouvrages::default() }, ..Marquage::default() },
+            Marquage { ouvrages: Ouvrages { pile_part: 1_001, ..Ouvrages::default() }, ..Marquage::default() },
+            Marquage { ouvrages: Ouvrages { pile_bornes: [2, 1], ..Ouvrages::default() }, ..Marquage::default() },
+            Marquage { ouvrages: Ouvrages { tunnel: [1, 1, 1, 2], ..Ouvrages::default() }, ..Marquage::default() },
         ] {
             assert_eq!(
                 Affichage::new(Contenu { marquage: faux, ..contenu(vec![style(DEFAUT, &[], 1)]) }),

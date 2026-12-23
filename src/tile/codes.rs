@@ -64,6 +64,10 @@ pub const ROAD_NATURES: &[&str] = &[
     "Bac ou liaison fluviale",
 ];
 
+/// Nature d'un tablier tiré d'une voie ferrée ([`Deck`](super::sections::Deck)) : hors des
+/// natures de route.
+pub const DECK_RAILWAY: u8 = 254;
+
 /// Sens de circulation.
 pub const DIRECTIONS: &[&str] = &["Double sens", "Sens direct", "Sens inverse", "Sans objet"];
 
