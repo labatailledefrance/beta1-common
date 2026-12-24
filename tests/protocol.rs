@@ -951,6 +951,32 @@ fn aeronefs_vus() {
 }
 
 #[test]
+fn prevision_stricte() {
+    use beta1_common::protocol::{MAX_ECHEANCES, PrevisionVue};
+    let p = |pas, n| PrevisionVue {
+        run: 1_796_796_000_000,
+        debut: 1_796_817_600_000,
+        pas,
+        echeances: vec![MeteoLocale::CALME; n],
+    };
+    let m = ServerMessage::Prevision(p(3_600_000, 43));
+    let b = m.encode();
+    assert_eq!(b.len(), 1 + 8 + 8 + 4 + 1 + 43 * 8);
+    assert_eq!(ServerMessage::decode(&b), Ok(m));
+    for n in 0..b.len() {
+        assert!(ServerMessage::decode(&b[..n]).is_err());
+    }
+    for x in [PrevisionVue::AUCUNE, p(1, MAX_ECHEANCES)] {
+        let m = ServerMessage::Prevision(x);
+        assert_eq!(ServerMessage::decode(&m.encode()), Ok(m));
+    }
+    // Pas nul, trop d'échéances.
+    for x in [p(0, 2), p(1, MAX_ECHEANCES + 1)] {
+        assert!(ServerMessage::decode(&ServerMessage::Prevision(x).encode()).is_err());
+    }
+}
+
+#[test]
 fn meteo_stricte() {
     let b = ServerMessage::Meteo { tick: 1, meteo: MeteoLocale::CALME }.encode();
     assert_eq!(b.len(), 1 + 8 + 8);
@@ -1429,6 +1455,7 @@ fn cargaisons_et_alertes() {
             a(42, GenreAlerte::Vote),
             a(42, GenreAlerte::ExplosionNucleaire),
             a(42, GenreAlerte::FossePleine),
+            a(42, GenreAlerte::Maree),
         ],
     };
     let b = m.encode();

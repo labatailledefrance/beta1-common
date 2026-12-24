@@ -22,7 +22,7 @@
 use crate::codec::{Codec, Invalid, Reader, Result, Writer};
 use crate::fichier;
 use crate::geodesie::Geo;
-use crate::protocol::MeteoLocale;
+use crate::protocol::{MAX_ECHEANCES, MeteoLocale, PrevisionVue};
 
 /// Signature du fichier.
 pub const MAGIC: &[u8; 4] = b"B1ME";
@@ -212,6 +212,22 @@ impl Prevision {
         Some(Mesure::melange(&point(e0), &point(e1), ft).quantifier())
     }
 
+    /// Les échéances à venir en `g`, à partir de celle en cours à l'heure `heure` (ms UTC) ;
+    /// [`PrevisionVue::AUCUNE`] une fois la prévision passée, ou hors de toutes les grilles.
+    pub fn a_venir(&self, g: Geo, heure: i64) -> PrevisionVue {
+        let pas = i64::from(self.pas);
+        let premiere = heure.saturating_sub(self.run).div_euclid(pas).max(0);
+        let debut = self.run + premiere * pas;
+        let echeances: Vec<MeteoLocale> = (premiere..self.echeances as i64)
+            .take(MAX_ECHEANCES)
+            .map_while(|e| self.au_point(g, self.run + e * pas))
+            .collect();
+        if echeances.is_empty() {
+            return PrevisionVue::AUCUNE;
+        }
+        PrevisionVue { run: self.run, debut, pas: self.pas, echeances }
+    }
+
     /// Corps non compressé.
     pub fn encode_body(&self) -> Vec<u8> {
         let mut w = Writer::default();
@@ -324,6 +340,25 @@ mod tests {
         assert!(p.au_point(p.grilles[0].geo(42, 62), p.run).is_some());
         assert!(p.au_point(Geo { lat: 60.0, lon: 2.0 }, p.run).is_none());
         assert_eq!(p.au_point(Geo { lat: 14.6, lon: -61.0 }, p.run), Some(MeteoLocale::CALME));
+    }
+
+    #[test]
+    fn echeances_a_venir() {
+        let p = metropole();
+        let g = p.grilles[0].geo(4, 2);
+        // Avant le run et pendant sa première heure : tout ; ensuite, l'échéance en cours et la suite.
+        for h in [p.run - 5_000_000, p.run, p.run + 3_599_999] {
+            let v = p.a_venir(g, h);
+            assert_eq!((v.run, v.debut, v.pas, v.echeances.len()), (p.run, p.run, p.pas, 2));
+            assert_eq!(v.echeances.iter().map(|m| m.temperature).collect::<Vec<_>>(), [5, 9]);
+            assert_eq!(v.heure(1), p.fin());
+        }
+        let v = p.a_venir(g, p.run + 3_600_000);
+        assert_eq!((v.debut, v.echeances.len(), v.echeances[0].temperature), (p.fin(), 1, 9));
+        // La prévision passée, ou hors des grilles : rien.
+        assert_eq!(p.a_venir(g, p.fin() + 3_600_000), PrevisionVue::AUCUNE);
+        assert_eq!(p.a_venir(g, i64::MAX), PrevisionVue::AUCUNE);
+        assert_eq!(p.a_venir(Geo { lat: 60.0, lon: 2.0 }, p.run), PrevisionVue::AUCUNE);
     }
 
     #[test]

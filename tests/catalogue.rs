@@ -365,6 +365,7 @@ fn contenu() -> Contenu {
                     vitesse_tourelle: 0.8,
                     seuil_alerte: 0.25,
                     souffle: [15.0, 40.0],
+                    gue: 1.2,
                     fret: Some(Fret { masse: 2000.0, volume: 6000.0, citerne: 0.0, debit: 50.0, levage: 90.0 }),
                 }),
                 sanitaire: false,
@@ -813,7 +814,7 @@ fn allure_selon_la_meteo() {
 
 #[test]
 fn refus() {
-    let cas: [fn(&mut Contenu); 218] = [
+    let cas: [fn(&mut Contenu); 219] = [
         // Vitesse des munitions : obligatoire au tir direct, interdite au tir indirect.
         |c| c.armes[0].munitions[0].vitesse = 0.0,
         |c| c.armes[0].munitions[0].vitesse = f32::NAN,
@@ -950,6 +951,7 @@ fn refus() {
         |c| c.scenarios[0].stocks_lieux[0].stocks.reverse(),
         |c| c.unites[0].seuil_alerte = 1.5,
         |c| c.unites[2].vehicule.as_mut().unwrap().seuil_alerte = -0.1,
+        |c| c.unites[2].vehicule.as_mut().unwrap().gue = -0.1,
         |c| c.unites[2].vehicule.as_mut().unwrap().fret.as_mut().unwrap().masse = 0.0,
         |c| c.unites[2].vehicule.as_mut().unwrap().fret.as_mut().unwrap().debit = 0.0,
         |c| c.unites[2].vehicule.as_mut().unwrap().fret.as_mut().unwrap().citerne = f32::NAN,

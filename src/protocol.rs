@@ -30,7 +30,8 @@
 //! Le temps du jeu est le temps réel (A-02) : le `Welcome` donne l'heure UTC
 //! de son tick, le client en déduit celle de chaque tick (50 ms par tick) pour
 //! le soleil et la lune ([`crate::astres`]). La météo réelle (A-11) arrive au
-//! point visé par la vue ([`ServerMessage::Meteo`]), quand elle change.
+//! point visé par la vue ([`ServerMessage::Meteo`]), quand elle change, et la prévision des
+//! jours qui viennent avec elle ([`ServerMessage::Prevision`]).
 //!
 //! Le feu (A-06) : toutes les 2 s, l'état des tiles où il y a du feu, proches de
 //! la vue, si elles ont changé depuis le dernier envoi ([`ServerMessage::Feux`]) :
@@ -398,6 +399,9 @@ pub enum ServerMessage {
         /// Météo.
         meteo: MeteoLocale,
     },
+    /// Prévision au centre de la vue (A-11), envoyée à chaque nouvelle échéance, à chaque nouveau
+    /// run et après chaque nouvelle vue lointaine.
+    Prevision(PrevisionVue),
     /// État du feu des tiles proches de la vue qui ont changé depuis le dernier envoi
     /// (ou qu'il n'a jamais reçues) ; une tile absente est inchangée.
     Feux {
@@ -579,6 +583,7 @@ const S_DISSUASION: u8 = 26;
 const S_COUPURES: u8 = 27;
 const S_ORDRE_PERDU: u8 = 28;
 const S_ACTIVES: u8 = 29;
+const S_PREVISION: u8 = 30;
 /// Zones de projection valides (bits de [`Depart::zones`]).
 const ZONES_VALIDES: u8 = (1 << crate::geo::ZONES.len()) - 1;
 
@@ -695,6 +700,7 @@ codec_enum!(ServerMessage {
     S_COUPURES => Coupures { tick: U64, tiles: Croissants<Lui, MAX_TILES_COUPURES> } si !tiles.is_empty(),
     S_ORDRE_PERDU => OrdrePerdu { raison: Lui },
     S_ACTIVES => Actives(actives: Lui),
+    S_PREVISION => Prevision(prevision: Lui),
 });
 
 /// Réponse du serveur au premier message d'un client ; `heure` : heure UTC du

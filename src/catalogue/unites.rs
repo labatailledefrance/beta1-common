@@ -135,6 +135,8 @@ pub struct Motorisation {
     /// Surpressions de crête (psi) qui l'immobilisent puis le détruisent (G-05) : les seuils de sa
     /// catégorie de blindage ; sa barre de vie perdue (sur 255) en suit la part ([`IMMOBILISE`]).
     pub souffle: [f32; 2],
+    /// Profondeur d'eau qu'il passe à gué (m) : au-delà, son moteur se noie (A-11).
+    pub gue: f32,
     /// Fret : ce qu'il emporte en plus de ses passagers et des munitions de ses armes ;
     /// `None` : rien (un blindé). Un véhicule qui a du fret est un véhicule logistique.
     pub fret: Option<Fret>,
@@ -211,7 +213,7 @@ impl TypeUnite {
                 for x in [v.reservoir, v.consommation, v.debit_plein, v.portee_bruit, v.ecart, v.longueur, v.largeur] {
                     w.f32(x);
                 }
-                for x in [v.vitesse_tourelle, v.seuil_alerte, v.souffle[0], v.souffle[1]] {
+                for x in [v.vitesse_tourelle, v.seuil_alerte, v.souffle[0], v.souffle[1], v.gue] {
                     w.f32(x);
                 }
                 ecrire_fret(w, &v.fret);
@@ -266,12 +268,14 @@ impl TypeUnite {
                 let (longueur, largeur) = (fini(r)?, fini(r)?);
                 let (vitesse_tourelle, seuil_alerte) = (fini(r)?, fini(r)?);
                 let souffle = [fini(r)?, fini(r)?];
+                let gue = fini(r)?;
                 let fret = lire_fret(r)?;
                 let valide = vitesse_tourelle >= 0.0
                     && (0.0..=1.0).contains(&seuil_alerte)
                     && reservoir.min(debit_plein).min(ecart).min(largeur) > 0.0
                     && consommation >= 0.0
                     && portee_bruit >= 0.0
+                    && gue >= 0.0
                     && 0.0 < souffle[0]
                     && souffle[0] <= souffle[1]
                     && largeur <= longueur;
@@ -291,6 +295,7 @@ impl TypeUnite {
                     vitesse_tourelle,
                     seuil_alerte,
                     souffle,
+                    gue,
                     fret,
                 })
             }
