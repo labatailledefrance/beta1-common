@@ -10,7 +10,7 @@
 //!
 //! Hors du fingerprint du protocole : il a sa propre version ([`FORMAT`]).
 //! Ordre de l'encodage : mods, ressources, emballages, zombies, itinéraires, armes, bombes, combustibles,
-//! ouvrages d'art, unités, aéronefs, constructions, régiments, formations, scénarios, surcharges de marée, règles
+//! essences d'arbres, peuplements, ouvrages d'art, unités, aéronefs, constructions, régiments, formations, scénarios, surcharges de marée, règles
 //! de santé, règles du feu, textes ; chaque liste ne renvoie qu'à celles d'avant (sauf la réaffectation d'un type
 //! d'unité, qui peut viser n'importe quel type, et les subordonnées d'une formation, n'importe
 //! quelle formation d'un échelon plus petit). Décodage strict :
@@ -22,6 +22,7 @@ use std::collections::BTreeSet;
 use crate::codec::{Invalid, Reader, Result, Writer};
 
 mod aeronefs;
+mod arbres;
 mod armes;
 mod bombes;
 mod combustibles;
@@ -41,6 +42,7 @@ use crate::geo::{Pos, TileId, ZONES};
 pub use crate::protocol::Echelon;
 use crate::protocol::MeteoLocale;
 pub use aeronefs::*;
+pub use arbres::{Chute, Essence, PartEssence, SousEtage, TypeEssence, TypePeuplement};
 pub use armes::*;
 pub use bombes::{ArmeNucleaire, Balistique, Charge, Eclats, IdBombe, MAX_TETES, ReglesCtm, TypeBombe};
 pub use combustibles::TypeCombustible;
@@ -58,7 +60,7 @@ pub use unites::*;
 pub use vue::VueDeNuit;
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 42;
+pub const FORMAT: u8 = 43;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Identifiant d'objet ou de mod : minuscules ASCII, chiffres, tirets, commence par une lettre.
@@ -276,6 +278,10 @@ pub struct Contenu {
     pub bombes: Vec<TypeBombe>,
     /// Combustibles, triés par identifiant ; l'indice est un [`IdCombustible`].
     pub combustibles: Vec<TypeCombustible>,
+    /// Essences d'arbres, triées par identifiant (B-04).
+    pub essences: Vec<TypeEssence>,
+    /// Peuplements, triés par identifiant : les arbres de chaque classe de végétation.
+    pub peuplements: Vec<TypePeuplement>,
     /// Types d'ouvrages d'art (ponts), triés par identifiant, de charges toutes différentes.
     pub ouvrages: Vec<TypeOuvrage>,
     /// Types d'unités, triés par identifiant ; l'indice est un [`IdUnite`].
@@ -300,7 +306,7 @@ pub struct Contenu {
     pub sante: Option<ReglesSante>,
     /// Règles du feu (le serveur exige qu'un mod les donne).
     pub feu: Option<ReglesFeu>,
-    /// Règles des gravats (le serveur exige qu'un mod les donne).
+    /// Règles des gravats (le serveur les exige d'un mod qui les déblaie).
     pub gravats: Option<ReglesGravats>,
     /// Textes, dans l'ordre des mods.
     pub textes: Vec<Textes>,
@@ -409,6 +415,14 @@ impl Catalogue {
     /// Combustibles.
     pub fn combustibles(&self) -> &[TypeCombustible] {
         &self.contenu.combustibles
+    }
+    /// Essences d'arbres.
+    pub fn essences(&self) -> &[TypeEssence] {
+        &self.contenu.essences
+    }
+    /// Peuplements.
+    pub fn peuplements(&self) -> &[TypePeuplement] {
+        &self.contenu.peuplements
     }
     /// Combustible d'une classe de végétation (1 à 10), s'il y en a un.
     pub fn combustible_de(&self, vegetation: u8) -> Option<IdCombustible> {
@@ -756,6 +770,8 @@ fn encode(c: &Contenu) -> Vec<u8> {
         w.string(&x.id);
         combustibles::ecrire(&mut w, x);
     }
+    ecrire_objets(&mut w, &c.essences, |x: &TypeEssence| &x.id, |w, x| x.ecrire(w));
+    ecrire_objets(&mut w, &c.peuplements, |x: &TypePeuplement| &x.id, |w, x| x.ecrire(w));
     w.varint(c.ouvrages.len() as u64);
     for o in &c.ouvrages {
         w.string(&o.id);
@@ -900,6 +916,9 @@ fn decode(b: &[u8]) -> Result<Contenu> {
     }
     let max = crate::tile::codes::VEGETATION.len();
     c.combustibles = liste(&mut r, max, |x: &TypeCombustible| &x.id, combustibles::lire)?;
+    c.essences = liste(&mut r, Essence::TOUTES.len(), |x: &TypeEssence| &x.id, TypeEssence::lire)?;
+    c.peuplements =
+        liste(&mut r, max, |x: &TypePeuplement| &x.id, |r, avant, id| TypePeuplement::lire(r, avant, &c.essences, id))?;
     c.ouvrages = liste(&mut r, u8::MAX as usize, |x: &TypeOuvrage| &x.id, ouvrages::lire)?;
     c.unites = liste(&mut r, u16::MAX as usize, |x: &TypeUnite| &x.id, |r, _, id| TypeUnite::lire(r, &c, id))?;
     // Un poste à l'arrière est un fantassin, autre que soi.

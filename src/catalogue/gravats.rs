@@ -12,7 +12,7 @@ pub struct ReglesGravats {
     pub etalement: f32,
     /// Hauteur du tas (m) : ce que les zombies ont à monter pour le franchir.
     pub hauteur: f32,
-    /// Coût de son franchissement dans leur chemin, en cases de rue.
+    /// Coût d'une case de gravats dans leur chemin, en cases de rue.
     pub cout: u16,
 }
 

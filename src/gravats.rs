@@ -48,7 +48,7 @@ pub fn cases(tile: TileId, bats: &[Building], rang: usize, etalement: f32) -> Ve
 }
 
 /// La case (`i`, `j`) comptée depuis le coin sud-ouest de `tile`, dans la tile où elle tombe.
-fn case(tile: TileId, i: i32, j: i32) -> (TileId, u32) {
+pub(crate) fn case(tile: TileId, i: i32, j: i32) -> (TileId, u32) {
     let g = GRID as i32;
     let t = TileId { ix: tile.ix.wrapping_add(i.div_euclid(g)), iy: tile.iy.wrapping_add(j.div_euclid(g)) };
     (t, (j.rem_euclid(g) * g + i.rem_euclid(g)) as u32)

@@ -28,6 +28,7 @@
 
 pub mod affichage;
 pub mod allumage;
+pub mod arbres;
 pub mod astres;
 pub mod batiment;
 pub mod carte;
@@ -54,4 +55,5 @@ pub mod protocol;
 pub mod rng;
 pub mod tempete;
 pub mod tile;
+pub mod voies;
 pub mod vue;
