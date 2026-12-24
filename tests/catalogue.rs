@@ -9,10 +9,12 @@ use beta1_common::catalogue::{
     MunitionArme, NavireInitial, Obstacle, Plan, PontEnvol, Provisions, Regiment, ReglesCtm, ReglesSante, Remise,
     Scenario, SnleInitial, Solidite, StocksLieux, SurchargeMaree, Textes, TirIndirect, TypeAeronef, TypeArme,
     TypeBombe, TypeCombustible, TypeConstruction, TypeConteneur, TypeEmballage, TypeFormation, TypeNavire, TypeOuvrage,
-    TypeRessource, TypeUnite, TypeZombie, UniteCompte, VoilureFixe,
+    TypeRessource, TypeUnite, TypeZombie, UniteCompte, VoilureFixe, VueDeNuit,
 };
 use beta1_common::emprise::{Emprise, genent};
 use beta1_common::geo::{Pos, TileId};
+
+const YEUX: VueDeNuit = VueDeNuit { noire: 50.0, pleine_lune: 150.0 };
 
 fn zombie(id: &str) -> TypeZombie {
     TypeZombie {
@@ -27,6 +29,7 @@ fn zombie(id: &str) -> TypeZombie {
         portee_vue: 800.0,
         portee_vue_ville: 400.0,
         bati_ville: 0.2,
+        vue_de_nuit: YEUX,
         rayon_odorat: 10.0,
         perception_errance: 20,
         perception_chasse: 5,
@@ -186,6 +189,8 @@ fn contenu() -> Contenu {
             hauteur_dm: 35,
             chenille: false,
             vmax: [90, 80, 70, 50, 30, 30, 0],
+            pluie: 0.5,
+            neige: 0.6,
         }],
         armes: vec![
             TypeArme {
@@ -301,6 +306,7 @@ fn contenu() -> Contenu {
                     sac: Some(Contenance { masse: 30.0, volume: 60.0 }),
                     provisions: Provisions { rations: 2.0, eau: 4.0, medicaments: 0.0, materiel: 0.2 },
                 }),
+                vue_de_nuit: None,
             },
             TypeUnite {
                 id: "fusilier".into(),
@@ -321,6 +327,7 @@ fn contenu() -> Contenu {
                     sac: None,
                     provisions: Provisions { rations: 1.0, ..Provisions::default() },
                 }),
+                vue_de_nuit: Some(YEUX),
             },
             TypeUnite {
                 id: "vbci".into(),
@@ -354,6 +361,7 @@ fn contenu() -> Contenu {
                 reconnaissance: 0.0,
                 experience: 0.0,
                 inventaire: None,
+                vue_de_nuit: None,
             },
         ],
         bombes: vec![
@@ -482,6 +490,7 @@ fn contenu() -> Contenu {
                         ouverture: 1.0,
                     })
                     .to_vec(),
+                vue_de_nuit: Some(YEUX),
             },
             TypeAeronef {
                 id: "rafale-c-aasm".into(),
@@ -512,6 +521,7 @@ fn contenu() -> Contenu {
                 largage: None,
                 reconnaissance: 3000.0,
                 armes: vec![],
+                vue_de_nuit: None,
             },
         ],
         navires: vec![
@@ -759,9 +769,22 @@ fn hash_change_avec_le_contenu() {
     assert_ne!(Catalogue::new(x).unwrap().hash(), a.hash());
 }
 
+/// La pluie ralentit les roues hors route, la neige et le verglas sur la route (A-11).
+#[test]
+fn allure_selon_la_meteo() {
+    use beta1_common::protocol::MeteoLocale;
+    let c = ClasseItineraire { pluie: 0.5, neige: 0.6, ..contenu().itineraires[0].clone() };
+    let (calme, averse) = (MeteoLocale::CALME, MeteoLocale { pluie: 80, ..MeteoLocale::CALME });
+    let bruine = MeteoLocale { pluie: 20, ..calme };
+    assert_eq!([calme, bruine, averse].map(|m| c.allure(false, &m)), [1.0, 0.75, 0.5]);
+    assert_eq!(c.allure(true, &averse), 1.0, "la route draine");
+    let verglas = MeteoLocale { temperature: -1, ..bruine };
+    assert!((c.allure(true, &verglas) - 0.6).abs() < 1e-6);
+}
+
 #[test]
 fn refus() {
-    let cas: [fn(&mut Contenu); 204] = [
+    let cas: [fn(&mut Contenu); 210] = [
         // Vitesse des munitions : obligatoire au tir direct, interdite au tir indirect.
         |c| c.armes[0].munitions[0].vitesse = 0.0,
         |c| c.armes[0].munitions[0].vitesse = f32::NAN,
@@ -814,6 +837,13 @@ fn refus() {
         |c| c.zombies[0].portee_vue_ville = -1.0,
         |c| c.zombies[0].bati_ville = 0.0,
         |c| c.zombies[0].bati_ville = 1.1,
+        // Nuit et météo (A-11) : aveugle, ou plus loin par nuit noire que sous la lune ; allure nulle ou accélérée.
+        |c| c.zombies[0].vue_de_nuit.noire = 0.0,
+        |c| c.zombies[0].vue_de_nuit.pleine_lune = 40.0,
+        |c| c.unites[1].vue_de_nuit = Some(VueDeNuit { noire: f32::NAN, ..YEUX }),
+        |c| c.aeronefs[0].vue_de_nuit = Some(VueDeNuit { noire: 200.0, ..YEUX }),
+        |c| c.itineraires[0].pluie = 0.0,
+        |c| c.itineraires[0].neige = 1.1,
         |c| c.constructions[0].obstacle.traversee = Some(1.5),
         |c| c.constructions[0].obstacle.traversee = Some(-0.5),
         |c| c.constructions[0].obstacle.traversee = Some(f32::NAN),

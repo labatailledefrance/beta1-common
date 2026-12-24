@@ -167,6 +167,11 @@ pub fn au_decimetre(p: Pos) -> Pos {
     depuis_decimetres(decimetres(p)).unwrap_or(p)
 }
 
+/// Forte pluie (mm/h) : elle éteint le feu (A-06) et détrempe le sol.
+pub const PLUIE_FORTE: f32 = 4.0;
+/// Forte neige (mm/h d'eau) : environ un centimètre par heure au sol.
+pub const NEIGE_FORTE: f32 = 1.0;
+
 /// Météo en un point (A-11), quantifiée : 8 octets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MeteoLocale {
@@ -207,6 +212,14 @@ impl MeteoLocale {
     /// Neige (mm/h d'eau).
     pub fn neige_mmh(&self) -> f32 {
         f32::from(self.neige) / 10.0
+    }
+    /// Sol détrempé, de 0 (sec) à 1 (forte pluie) : ce qui ralentit les roues hors route.
+    pub fn boue(&self) -> f32 {
+        (self.pluie_mmh() / PLUIE_FORTE).min(1.0)
+    }
+    /// Chaussée glissante, de 0 à 1 (forte neige, ou verglas : de la pluie sur un sol gelé).
+    pub fn glissance(&self) -> f32 {
+        if self.pluie > 0 && self.temperature <= 0 { 1.0 } else { (self.neige_mmh() / NEIGE_FORTE).min(1.0) }
     }
     /// Visibilité estimée (m), de 200 m à 30 km : brume et brouillard par
     /// l'humidité, puis pluie et neige. Le modèle ne la donne pas : le serveur

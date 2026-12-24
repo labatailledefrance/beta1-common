@@ -951,6 +951,18 @@ fn visibilite_estimee() {
 }
 
 #[test]
+fn sol_detrempe_et_chaussee_glissante() {
+    let c = MeteoLocale::CALME;
+    assert_eq!((c.boue(), c.glissance()), (0.0, 0.0));
+    // 2 mm/h : à mi-chemin de la forte pluie ; au-delà, pas davantage.
+    assert_eq!([20, 40, 200].map(|pluie| MeteoLocale { pluie, ..c }.boue()), [0.5, 1.0, 1.0]);
+    assert_eq!([5, 10, 30].map(|neige| MeteoLocale { neige, ..c }.glissance()), [0.5, 1.0, 1.0]);
+    // Verglas : la moindre pluie sur un sol gelé.
+    assert_eq!(MeteoLocale { pluie: 1, temperature: 0, ..c }.glissance(), 1.0);
+    assert_eq!(MeteoLocale { temperature: -5, ..c }.glissance(), 0.0);
+}
+
+#[test]
 fn regression_fuzzing_numero_d_aeronef_au_bout_de_u64() {
     // Trouvé par le fuzzing (2026-12-01) : un écart de numéro qui atteint u64::MAX faisait
     // déborder le numéro suivant au lieu d'être refusé.
