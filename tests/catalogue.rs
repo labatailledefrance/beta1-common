@@ -25,6 +25,8 @@ fn zombie(id: &str) -> TypeZombie {
         periode_cap: 80,
         cos_demi_cone: 0.5,
         portee_vue: 800.0,
+        portee_vue_ville: 400.0,
+        bati_ville: 0.2,
         rayon_odorat: 10.0,
         perception_errance: 20,
         perception_chasse: 5,
@@ -721,6 +723,8 @@ fn aller_retour() {
     assert_eq!(d.zombie(IdZombie(0)).map(|z| z.coups), Some(1.0));
     // Un tas deux fois plus haut : quatre fois plus de zombies et de corps.
     assert_eq!([0.0, 1.0, 2.0, -1.0].map(|h| d.zombies()[0].tas_pour(h)), [0.0, 16.0, 64.0, 0.0]);
+    // Vue par tile (A-01) : à découvert, à mi-chemin, en ville et au-delà.
+    assert_eq!([0.0, 0.1, 0.2, 0.9].map(|b| d.zombies()[0].vue_en(b).round()), [800.0, 600.0, 400.0, 400.0]);
     let e = d.construction(IdConstruction(1)).unwrap();
     assert!(e.franchissable);
     assert_eq!(e.emplacement.map(|x| x.portee), Some(300.0));
@@ -757,7 +761,7 @@ fn hash_change_avec_le_contenu() {
 
 #[test]
 fn refus() {
-    let cas: [fn(&mut Contenu); 200] = [
+    let cas: [fn(&mut Contenu); 204] = [
         // Vitesse des munitions : obligatoire au tir direct, interdite au tir indirect.
         |c| c.armes[0].munitions[0].vitesse = 0.0,
         |c| c.armes[0].munitions[0].vitesse = f32::NAN,
@@ -805,6 +809,11 @@ fn refus() {
         |c| c.zombies[0].entassement = -1.0,
         |c| c.zombies[0].escalade = 0.0,
         |c| c.zombies[0].escalade = 1.5,
+        // Vue (A-01) : plus loin en ville qu'à découvert, part de bâti nulle ou plus que toute la tile.
+        |c| c.zombies[0].portee_vue_ville = 900.0,
+        |c| c.zombies[0].portee_vue_ville = -1.0,
+        |c| c.zombies[0].bati_ville = 0.0,
+        |c| c.zombies[0].bati_ville = 1.1,
         |c| c.constructions[0].obstacle.traversee = Some(1.5),
         |c| c.constructions[0].obstacle.traversee = Some(-0.5),
         |c| c.constructions[0].obstacle.traversee = Some(f32::NAN),

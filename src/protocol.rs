@@ -506,6 +506,35 @@ pub enum ServerMessage {
         /// Véhicules et aéronefs, numéros strictement croissants, [`MAX_SUIVIES`] au plus.
         vehicules: Vec<PassagersVue>,
     },
+    /// Un ordre de ce client, de pose comprise, est perdu (H-02) : à son seul auteur, une fois par
+    /// seconde au plus, même s'il en perd davantage.
+    OrdrePerdu {
+        /// Pourquoi.
+        raison: RaisonPerdu,
+    },
+}
+
+/// Pourquoi un ordre est perdu ([`ServerMessage::OrdrePerdu`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RaisonPerdu {
+    /// Trop d'ordres, ou trop d'unités à faire marcher, en peu de temps.
+    Debit = 0,
+    /// Le serveur en reçoit trop à la fois, de tous les joueurs.
+    Charge = 1,
+}
+
+impl RaisonPerdu {
+    /// Toutes, dans l'ordre de leur octet.
+    pub const TOUS: [RaisonPerdu; 2] = [RaisonPerdu::Debit, RaisonPerdu::Charge];
+}
+
+impl Codec for RaisonPerdu {
+    fn ecrire(&self, w: &mut Writer) {
+        w.u8(*self as u8);
+    }
+    fn lire(r: &mut Reader<'_>) -> Result<RaisonPerdu> {
+        RaisonPerdu::TOUS.get(usize::from(r.u8()?)).copied().ok_or(Invalid)
+    }
 }
 
 const C_HELLO: u8 = 1;
@@ -542,6 +571,7 @@ const S_VOTES: u8 = 24;
 const S_ACCUSE_DEMANDE: u8 = 25;
 const S_DISSUASION: u8 = 26;
 const S_COUPURES: u8 = 27;
+const S_ORDRE_PERDU: u8 = 28;
 /// Zones de projection valides (bits de [`Depart::zones`]).
 const ZONES_VALIDES: u8 = (1 << crate::geo::ZONES.len()) - 1;
 
@@ -656,6 +686,7 @@ codec_enum!(ServerMessage {
     S_DISSUASION => Dissuasion(etat: Lui),
     // Au moins une tile.
     S_COUPURES => Coupures { tick: U64, tiles: Croissants<Lui, MAX_TILES_COUPURES> } si !tiles.is_empty(),
+    S_ORDRE_PERDU => OrdrePerdu { raison: Lui },
 });
 
 /// Réponse du serveur au premier message d'un client ; `heure` : heure UTC du

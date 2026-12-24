@@ -204,11 +204,31 @@ pub enum GenreAlerte {
     ConstructionAttaquee = 11,
     /// Une construction vient d'être détruite ; `unite` est le numéro qu'elle avait.
     ConstructionDetruite = 12,
+    /// Le souffle a immobilisé le véhicule, sans le détruire (G-05).
+    VehiculeImmobilise = 13,
+    /// Un pont vient d'être détruit (B-05) ; `unite` est le numéro de la traversée.
+    PontDetruit = 14,
+    /// Un vote est ouvert (H-04) ; `unite` est son numéro, la position sa première cible.
+    Vote = 15,
+    /// Une arme nucléaire vient d'exploser (G-05) ; `unite` est son rang dans la partie, la position
+    /// le point zéro.
+    ExplosionNucleaire = 16,
+}
+
+/// Priorité d'une alerte (D-04) : la plus haute se montre d'abord, et s'envoie quand elles sont trop.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Priorite {
+    /// À traiter quand on peut.
+    Normale,
+    /// À traiter bientôt : l'unité ou l'ouvrage cessera de servir.
+    Haute,
+    /// Tout de suite : des vies, ou une décision, se jouent en quelques minutes.
+    Critique,
 }
 
 impl GenreAlerte {
     /// Tous les genres, dans l'ordre de leur code.
-    pub const TOUS: [GenreAlerte; 13] = [
+    pub const TOUS: [GenreAlerte; 17] = [
         GenreAlerte::MunitionsBasses,
         GenreAlerte::CarburantBas,
         GenreAlerte::PisteBloquee,
@@ -222,7 +242,48 @@ impl GenreAlerte {
         GenreAlerte::ChantierBloque,
         GenreAlerte::ConstructionAttaquee,
         GenreAlerte::ConstructionDetruite,
+        GenreAlerte::VehiculeImmobilise,
+        GenreAlerte::PontDetruit,
+        GenreAlerte::Vote,
+        GenreAlerte::ExplosionNucleaire,
     ];
+
+    /// Elle concerne une construction : [`AlerteVue::unite`] en est le numéro.
+    pub fn de_construction(self) -> bool {
+        matches!(
+            self,
+            GenreAlerte::ChantierBloque | GenreAlerte::ConstructionAttaquee | GenreAlerte::ConstructionDetruite
+        )
+    }
+
+    /// Elle concerne une unité : [`AlerteVue::unite`] en est le numéro, et elle a pu bouger depuis.
+    pub fn d_unite(self) -> bool {
+        let lieu = matches!(self, GenreAlerte::PontDetruit | GenreAlerte::Vote | GenreAlerte::ExplosionNucleaire);
+        !lieu && !self.de_construction()
+    }
+
+    /// Sa priorité.
+    pub fn priorite(self) -> Priorite {
+        match self {
+            GenreAlerte::Vote
+            | GenreAlerte::ExplosionNucleaire
+            | GenreAlerte::Attaquee
+            | GenreAlerte::BlesseGrave
+            | GenreAlerte::Debandade => Priorite::Critique,
+            GenreAlerte::MunitionsBasses
+            | GenreAlerte::CarburantBas
+            | GenreAlerte::PisteBloquee
+            | GenreAlerte::Vivres
+            | GenreAlerte::ConstructionAttaquee
+            | GenreAlerte::ConstructionDetruite
+            | GenreAlerte::PontDetruit => Priorite::Haute,
+            GenreAlerte::BlessePsychique
+            | GenreAlerte::Releve
+            | GenreAlerte::Malade
+            | GenreAlerte::ChantierBloque
+            | GenreAlerte::VehiculeImmobilise => Priorite::Normale,
+        }
+    }
 }
 
 /// Une alerte commune : la même pour tous les joueurs (D-04).
@@ -230,11 +291,11 @@ impl GenreAlerte {
 pub struct AlerteVue {
     /// Unité concernée, ou construction ([`GenreAlerte::ChantierBloque`],
     /// [`GenreAlerte::ConstructionAttaquee`], [`GenreAlerte::ConstructionDetruite`]) : même suite de
-    /// numéros.
+    /// numéros. Pour un pont, un vote ou une explosion nucléaire, le numéro que dit son genre.
     pub unite: u32,
     /// Genre.
     pub genre: GenreAlerte,
-    /// Position de l'unité quand l'alerte est apparue.
+    /// Position de ce qu'elle concerne quand elle est apparue.
     pub pos: Pos,
     /// Tick où elle est apparue.
     pub depuis: u64,
