@@ -277,6 +277,32 @@ fn densites_aller_retour_et_taille() {
 }
 
 #[test]
+fn tiles_actives_aller_retour() {
+    use beta1_common::protocol::{ActivesVues, COTE_ACTIVES};
+    let demi = COTE_ACTIVES / 2;
+    let t = |dx, dy| TileId { ix: BREST.tile.ix + dx, iy: BREST.tile.iy + dy };
+    // La vue, les coins du carré, et une tile de l'autre côté du bord.
+    let actives = [t(0, 0), t(3, -7), t(-demi, -demi), t(demi - 1, demi - 1), t(demi, 0)];
+    let v = ActivesVues::autour(BREST.tile, |x| actives.contains(&x));
+    assert_eq!(v.coin, t(-demi, -demi));
+    for dx in -demi - 1..=demi {
+        for dy in -demi - 1..=demi {
+            assert_eq!(v.active(t(dx, dy)), dx < demi && actives.contains(&t(dx, dy)), "{dx}, {dy}");
+        }
+    }
+    let m = ServerMessage::Actives(v);
+    let b = m.encode();
+    assert_eq!((b.len(), ServerMessage::decode(&b)), (1 + 8 + 128, Ok(m)));
+    for n in 0..b.len() {
+        assert!(ServerMessage::decode(&b[..n]).is_err());
+    }
+    // Une vue au bout du monde ne déborde pas.
+    let bout = TileId { ix: i32::MIN, iy: i32::MAX };
+    assert!(ActivesVues::autour(bout, |x| x == bout).active(bout));
+    assert!(!v.active(bout));
+}
+
+#[test]
 fn densites_non_canoniques_refusees() {
     use beta1_common::codec::Writer;
     // Une case de niveau nul, ou au-delà de la 400e : refusées.
