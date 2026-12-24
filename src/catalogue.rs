@@ -116,8 +116,12 @@ pub struct TypeZombie {
     pub periode_cap: u32,
     /// Cosinus du demi-angle du cône de vision en errance.
     pub cos_demi_cone: f32,
-    /// Portée de la vue (m) ; le bâti la coupe.
+    /// Portée de la vue à découvert (m) ; le bâti la coupe.
     pub portee_vue: f32,
+    /// Portée de la vue en ville (m), au plus celle à découvert ([`TypeZombie::vue_en`]).
+    pub portee_vue_ville: f32,
+    /// Part de bâti d'une tile, de 0 (exclu) à 1, à partir de laquelle elle compte comme ville.
+    pub bati_ville: f32,
     /// m.
     pub rayon_odorat: f32,
     /// Ticks.
@@ -161,6 +165,13 @@ impl TypeZombie {
     pub fn tas_pour(&self, hauteur: f32) -> f32 {
         let h = hauteur.max(0.0);
         self.entassement * h * h
+    }
+
+    /// Portée de la vue (m) dans une tile dont `part_bati` est bâtie, de 0 à 1 (A-01) : celle à
+    /// découvert sans bâti, qui baisse en proportion jusqu'à celle de la ville.
+    pub fn vue_en(&self, part_bati: f32) -> f32 {
+        let ville = (part_bati / self.bati_ville).clamp(0.0, 1.0);
+        self.portee_vue + (self.portee_vue_ville - self.portee_vue) * ville
     }
 }
 
@@ -548,6 +559,8 @@ impl TypeZombie {
         w.u32(self.periode_cap);
         w.f32(self.cos_demi_cone);
         w.f32(self.portee_vue);
+        w.f32(self.portee_vue_ville);
+        w.f32(self.bati_ville);
         w.f32(self.rayon_odorat);
         w.u32(self.perception_errance);
         w.u32(self.perception_chasse);
@@ -578,6 +591,8 @@ impl TypeZombie {
             periode_cap: r.u32()?,
             cos_demi_cone: fini(r)?,
             portee_vue: fini(r)?,
+            portee_vue_ville: fini(r)?,
+            bati_ville: fini(r)?,
             rayon_odorat: fini(r)?,
             perception_errance: r.u32()?,
             perception_chasse: r.u32()?,
@@ -596,7 +611,8 @@ impl TypeZombie {
             escalade: fini(r)?,
         };
         let valide = z.coups >= 0.0 && z.entassement >= 0.0 && z.escalade > 0.0 && z.escalade <= 1.0;
-        if valide { Ok(z) } else { Err(Invalid) }
+        let vue = (0.0..=z.portee_vue).contains(&z.portee_vue_ville) && z.bati_ville > 0.0 && z.bati_ville <= 1.0;
+        if valide && vue { Ok(z) } else { Err(Invalid) }
     }
 }
 

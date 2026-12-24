@@ -1329,6 +1329,12 @@ fn cargaisons_et_alertes() {
         cargaisons: (0..MAX_SUIVIES as u32 + 1).map(|n| c(n, vec![])).collect(),
     });
 
+    for (k, g) in GenreAlerte::TOUS.into_iter().enumerate() {
+        assert_eq!(g as usize, k);
+    }
+    // Trop d'alertes : les plus pressantes restent (D-04).
+    assert!(GenreAlerte::Vote.priorite() > GenreAlerte::PontDetruit.priorite());
+    assert!(GenreAlerte::PontDetruit.priorite() > GenreAlerte::Releve.priorite());
     let a = |unite, genre| AlerteVue { unite, genre, pos: BREST, depuis: 4000 };
     let m = ServerMessage::Alertes {
         tick: 9,
@@ -1344,6 +1350,11 @@ fn cargaisons_et_alertes() {
             a(42, GenreAlerte::Malade),
             a(42, GenreAlerte::Vivres),
             a(42, GenreAlerte::Attaquee),
+            a(42, GenreAlerte::ConstructionDetruite),
+            a(42, GenreAlerte::VehiculeImmobilise),
+            a(42, GenreAlerte::PontDetruit),
+            a(42, GenreAlerte::Vote),
+            a(42, GenreAlerte::ExplosionNucleaire),
         ],
     };
     let b = m.encode();
@@ -1827,7 +1838,7 @@ fn coupures_par_tile() {
 #[test]
 fn dissuasion_et_votes() {
     use beta1_common::protocol::{
-        Consigne, Demande, EtatDissuasion, EtatVote, MAX_VOTES, RefusDemande, TirBalistiqueVue, VoteVue,
+        Consigne, Demande, EtatDissuasion, EtatVote, MAX_VOTES, RaisonPerdu, RefusDemande, TirBalistiqueVue, VoteVue,
     };
     let cibles: Vec<Pos> = (0..10).map(|k| BREST.offset([k as f32 * 5000.0, 0.0])).collect();
     let demandes = [
@@ -1892,6 +1903,13 @@ fn dissuasion_et_votes() {
         let m = ServerMessage::AccuseDemande { reponse };
         assert_eq!(ServerMessage::decode(&m.encode()), Ok(m));
     }
+    for raison in RaisonPerdu::TOUS {
+        let m = ServerMessage::OrdrePerdu { raison };
+        assert_eq!(ServerMessage::decode(&m.encode()), Ok(m));
+    }
+    let mut b = ServerMessage::OrdrePerdu { raison: RaisonPerdu::Debit }.encode();
+    *b.last_mut().unwrap() = RaisonPerdu::TOUS.len() as u8;
+    assert!(ServerMessage::decode(&b).is_err());
     let mut b = ServerMessage::AccuseDemande { reponse: Err(RefusDemande::SansArme) }.encode();
     *b.last_mut().unwrap() = RefusDemande::TOUS.len() as u8;
     assert!(ServerMessage::decode(&b).is_err());
