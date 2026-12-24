@@ -5,11 +5,11 @@ use beta1_common::catalogue::{
     ClasseItineraire, ConstructionInitiale, Contenance, Contenu, DepotInitial, Dotation, Echelon, Eclats,
     ElementFormation, ElementPlan, Emballages, Emplacement, FormationInitiale, Fret, Gabarit, GroupeInitial, Hopital,
     IdAeronef, IdArme, IdBombe, IdCombustible, IdConstruction, IdFormation, IdItineraire, IdNavire, IdRegiment,
-    IdRessource, IdUnite, IdZombie, Inventaire, LargageFret, MAX_EFFECTIF_FORMATION, Motorisation, MunitionArme,
-    NavireInitial, Obstacle, Plan, PontEnvol, Provisions, Regiment, ReglesCtm, ReglesSante, Remise, Scenario,
-    SnleInitial, Solidite, StocksLieux, SurchargeMaree, Textes, TirIndirect, Traitement, TypeAeronef, TypeArme,
-    TypeBombe, TypeCombustible, TypeConstruction, TypeConteneur, TypeEmballage, TypeFormation, TypeNavire, TypeOuvrage,
-    TypeRessource, TypeUnite, TypeZombie, UniteCompte, VoilureFixe, VueDeNuit,
+    IdRessource, IdUnite, IdZombie, Inventaire, LargageFret, Logement, MAX_EFFECTIF_FORMATION, Motorisation,
+    MunitionArme, NavireInitial, Obstacle, Plan, PontEnvol, Provisions, Regiment, ReglesCtm, ReglesSante, Remise,
+    Scenario, SnleInitial, Solidite, StocksLieux, SurchargeMaree, Textes, TirIndirect, Traitement, TypeAeronef,
+    TypeArme, TypeBombe, TypeCombustible, TypeConstruction, TypeConteneur, TypeEmballage, TypeFormation, TypeNavire,
+    TypeOuvrage, TypeRessource, TypeUnite, TypeZombie, UniteCompte, VoilureFixe, VueDeNuit,
 };
 use beta1_common::emprise::{Emprise, genent};
 use beta1_common::geo::{Pos, TileId};
@@ -589,6 +589,7 @@ fn contenu() -> Contenu {
                 franchissable: false,
                 emplacement: None,
                 hopital: None,
+                logement: None,
                 traitement: None,
                 remise: None,
                 solidite: solidite(60_000.0),
@@ -610,6 +611,7 @@ fn contenu() -> Contenu {
                 franchissable: true,
                 emplacement: Some(Emplacement { portee: 300.0, gabarit: Gabarit::GrosPorteur }),
                 hopital: Some(Hopital { lits: 4, rayon: 40.0 }),
+                logement: Some(Logement { places: 12, rayon: 15.0 }),
                 traitement: Some(Traitement { combustible: Some((IdRessource(1), 0.5)), ..FOUR }),
                 remise: Some(Remise::Pont),
                 solidite: solidite(5000.0),
@@ -631,6 +633,7 @@ fn contenu() -> Contenu {
                 franchissable: false,
                 emplacement: None,
                 hopital: None,
+                logement: None,
                 traitement: Some(FOSSE),
                 remise: None,
                 solidite: solidite(20_000.0),
@@ -814,7 +817,7 @@ fn allure_selon_la_meteo() {
 
 #[test]
 fn refus() {
-    let cas: [fn(&mut Contenu); 219] = [
+    let cas: [fn(&mut Contenu); 221] = [
         // Vitesse des munitions : obligatoire au tir direct, interdite au tir indirect.
         |c| c.armes[0].munitions[0].vitesse = 0.0,
         |c| c.armes[0].munitions[0].vitesse = f32::NAN,
@@ -829,6 +832,8 @@ fn refus() {
         |c| c.scenarios[0].groupes[0].regiment = Some(IdRegiment(1)),
         |c| c.constructions[1].hopital = Some(Hopital { lits: 0, rayon: 10.0 }),
         |c| c.constructions[1].hopital = Some(Hopital { lits: 2, rayon: 0.0 }),
+        |c| c.constructions[1].logement = Some(Logement { places: 0, rayon: 15.0 }),
+        |c| c.constructions[1].logement = Some(Logement { places: 4, rayon: 0.0 }),
         |c| c.constructions[1].traitement = Some(Traitement { debit: 0.0, ..FOUR }),
         |c| c.constructions[1].traitement = Some(Traitement { portee: -1.0, ..FOUR }),
         |c| c.constructions[1].traitement = Some(Traitement { fumee: -1.0, ..FOUR }),
