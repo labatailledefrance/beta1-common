@@ -242,6 +242,36 @@ impl MeteoLocale {
     }
 }
 
+/// Échéances d'une [`PrevisionVue`], au plus : quatre jours, heure par heure (la portée d'ARPEGE).
+pub const MAX_ECHEANCES: usize = 96;
+
+/// Prévision officielle en un point (A-11), telle que le joueur la lit : la météo de chaque échéance
+/// à venir. Elle peut se tromper, comme en vrai : le run suivant la remplace.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PrevisionVue {
+    /// Heure du run du modèle (ms UTC).
+    pub run: i64,
+    /// Heure de la première échéance (ms UTC).
+    pub debut: i64,
+    /// Pas entre deux échéances (ms).
+    pub pas: u32,
+    /// Météo de chaque échéance, [`MAX_ECHEANCES`] au plus ; vide : aucune prévision ici (pas de
+    /// fichier, trop vieux, ou hors des grilles).
+    pub echeances: Vec<MeteoLocale>,
+}
+
+impl PrevisionVue {
+    /// Aucune prévision.
+    pub const AUCUNE: PrevisionVue = PrevisionVue { run: 0, debut: 0, pas: 1, echeances: Vec::new() };
+
+    /// Heure de l'échéance `k` (ms UTC).
+    pub fn heure(&self, k: usize) -> i64 {
+        self.debut.saturating_add((k as i64).saturating_mul(i64::from(self.pas)))
+    }
+}
+
+codec_struct!(PrevisionVue { run: I64, debut: I64, pas: U32, echeances: Liste<Lui, MAX_ECHEANCES> } si pas > 0);
+
 /// Météo locale : 8 octets ; humidité et nébulosité au-delà de 100 % refusées.
 impl Codec for MeteoLocale {
     fn ecrire(&self, w: &mut Writer) {

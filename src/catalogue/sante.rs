@@ -220,5 +220,11 @@ regles_sante! {
         souffle_leger,
         /// Fluence (cal/cm²) qui enflamme un zombie exposé.
         brulure_zombie,
+        /// Marée (A-11) : une unité sans ordre quitte l'estran ce temps avant que la mer n'y vienne (s).
+        avance_maree,
+        /// Profondeur d'eau où un humain à pied perd pied (m).
+        profondeur_noyade,
+        /// Temps qu'il y tient avant de se noyer (s).
+        delai_noyade,
     }
 }
