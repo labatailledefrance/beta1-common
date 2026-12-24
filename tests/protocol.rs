@@ -467,6 +467,8 @@ fn ordres() {
         ClientMessage::Ordre { unites: vec![9], consigne: Consigne::Entrer { tile: BREST.tile, batiment: 42 } },
         ClientMessage::Ordre { unites: vec![8, 9], consigne: Consigne::Patrouiller(huit()) },
         ClientMessage::Ordre { unites: vec![8], consigne: Consigne::Patrouiller(cercle()) },
+        ClientMessage::Ordre { unites: vec![3, 4], consigne: Consigne::Parcourir(parcours(2, false)) },
+        ClientMessage::OrdreFormation { formation: 3, consigne: Consigne::Parcourir(parcours(16, true)) },
         ClientMessage::Ordre {
             unites: vec![8, 9],
             consigne: Consigne::Frapper { de: BREST, a: BREST.offset([800.0, 0.0]) },
@@ -1007,6 +1009,31 @@ fn cercle() -> beta1_common::protocol::Patrouille {
     Patrouille { centre: BREST.offset([300.0, -200.0]), rayon: 200, axe: 0, forme: Forme::Cercle }
 }
 
+/// Parcours de `n` points vers l'est, tous les 200 m.
+fn parcours(n: usize, boucle: bool) -> beta1_common::protocol::Parcours {
+    let points = (0..n).map(|k| BREST.offset([200.0 * k as f32, 0.0])).collect();
+    beta1_common::protocol::Parcours { points, boucle }
+}
+
+#[test]
+fn parcours_strict() {
+    use beta1_common::protocol::{Consigne, MAX_POINTS_PARCOURS};
+    let ordre =
+        |n, boucle| ClientMessage::Ordre { unites: vec![8], consigne: Consigne::Parcourir(parcours(n, boucle)) };
+    let refuse = |b: &[u8]| assert!(ClientMessage::decode(b).is_err(), "{b:?}");
+    // Un point est un ordre de rejoindre ; au-delà du plus long, refusé.
+    for n in [0, 1, MAX_POINTS_PARCOURS + 1] {
+        refuse(&ordre(n, false).encode());
+        refuse(&ordre(n, true).encode());
+    }
+    let b = ordre(3, true).encode();
+    for n in 0..b.len() {
+        refuse(&b[..n]);
+    }
+    let Ok(ClientMessage::Ordre { consigne, .. }) = ClientMessage::decode(&b) else { panic!("ordre attendu") };
+    assert_eq!(consigne.but(), Some(BREST), "le premier point");
+}
+
 #[test]
 fn patrouille_stricte() {
     use beta1_common::protocol::{Consigne, Forme, Patrouille};
@@ -1456,7 +1483,8 @@ fn munitions_en_vol() {
 #[test]
 fn suivre_et_itineraires() {
     use beta1_common::protocol::{
-        EtatItineraire, ItineraireVue, MAX_POINTS_ITINERAIRE, MAX_SUIVIES, PointItineraire, au_decimetre,
+        EtatItineraire, ItineraireVue, MAX_POINTS_ITINERAIRE, MAX_POINTS_PARCOURS, MAX_SUIVIES, Parcours,
+        PointItineraire, au_decimetre,
     };
     // Suivre : vide permis, borné, strictement croissant.
     for unites in [vec![], vec![0, 7, 8, u32::MAX]] {
@@ -1476,7 +1504,7 @@ fn suivre_et_itineraires() {
     assert_eq!(points[2].vitesse_ms(), 25.0);
     assert!(points[1].pos.distance(BREST.offset([480.0, 260.0])) < 0.06);
     assert_eq!(au_decimetre(points[2].pos), points[2].pos);
-    let it = |numero, etat, points| ItineraireVue { numero, etat, points };
+    let it = |numero, etat, points| ItineraireVue { numero, etat, points, suite: Parcours::default() };
     let m = ServerMessage::Itineraires {
         tick: 90,
         itineraires: vec![
@@ -1484,6 +1512,9 @@ fn suivre_et_itineraires() {
             it(4, EtatItineraire::Calcul, vec![]),
             it(9, EtatItineraire::Pret, points.clone()),
             it(10, EtatItineraire::Echec, vec![]),
+            // Le reste d'un parcours : un point, ou une boucle qui y ramène.
+            ItineraireVue { suite: parcours(1, false), ..it(11, EtatItineraire::Pret, points.clone()) },
+            ItineraireVue { suite: parcours(MAX_POINTS_PARCOURS - 1, true), ..it(12, EtatItineraire::Calcul, vec![]) },
         ],
     };
     let b = m.encode();
@@ -1510,6 +1541,10 @@ fn suivre_et_itineraires() {
         tick: 1,
         itineraires: (0..MAX_SUIVIES as u32 + 1).map(|n| it(n, EtatItineraire::Aucun, vec![])).collect(),
     });
+    for suite in [parcours(MAX_POINTS_PARCOURS, false), parcours(0, true)] {
+        let it = ItineraireVue { suite, ..it(1, EtatItineraire::Aucun, vec![]) };
+        refuse(ServerMessage::Itineraires { tick: 1, itineraires: vec![it] });
+    }
     // État inconnu.
     assert!(ServerMessage::decode(&[12, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 4]).is_err());
 }

@@ -143,6 +143,9 @@ pub struct ItineraireVue {
     pub etat: EtatItineraire,
     /// Points, de 1 à [`MAX_POINTS_ITINERAIRE`] si [`EtatItineraire::Pret`], aucun sinon.
     pub points: Vec<PointItineraire>,
+    /// Suite de son parcours ([`Consigne::Parcourir`]) : les points de passage après celui où
+    /// mène l'itinéraire, moins de [`MAX_POINTS_PARCOURS`] ; en boucle, ils y ramènent.
+    pub suite: Parcours,
 }
 
 /// Coordonnées au décimètre de `p` dans le quadrillage de sa zone.
@@ -355,7 +358,7 @@ impl Numerote for ItineraireVue {
         self.numero
     }
     /// Les points d'un itinéraire prêt seulement : le premier en décimètres de sa zone, les
-    /// suivants en écart au précédent.
+    /// suivants en écart au précédent ; puis la suite du parcours.
     fn ecrire_reste(&self, w: &mut Writer) {
         w.u8(self.etat as u8);
         if self.etat == EtatItineraire::Pret {
@@ -370,6 +373,7 @@ impl Numerote for ItineraireVue {
                 prec = Some(d);
             }
         }
+        self.suite.ecrire(w);
     }
     fn lire_reste(r: &mut Reader<'_>, numero: u32) -> Result<ItineraireVue> {
         let etat = match r.u8()? {
@@ -404,6 +408,7 @@ impl Numerote for ItineraireVue {
                 prec = Some(d);
             }
         }
-        Ok(ItineraireVue { numero, etat, points })
+        let suite = Parcours::lire(r, 0..=MAX_POINTS_PARCOURS - 1)?;
+        Ok(ItineraireVue { numero, etat, points, suite })
     }
 }
