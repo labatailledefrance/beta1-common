@@ -16,6 +16,17 @@ use crate::tile::sections::GRID;
 pub const CASE: f32 = 2.0;
 /// Tolérance des recouvrements (m) : deux éléments accolés ne se recouvrent pas.
 pub const TOLERANCE: f32 = 0.05;
+/// Écart de centre sous lequel un élément est sur un autre (m).
+pub const EMPILE: f32 = 0.1;
+/// Hauteur de l'œil d'un homme debout (m) : au-dessus, une construction coupe la vue, et une
+/// construction franchissable passe par-dessus les autres ([`TypeConstruction::par_dessus`]).
+pub const HAUTEUR_OEIL: f32 = 1.8;
+
+/// Deux constructions `a` et `b` posées sur le même niveau se gênent : leurs emprises se
+/// recouvrent, et aucune n'est par-dessus ([`TypeConstruction::par_dessus`]).
+pub fn genent(a: (&TypeConstruction, &Emprise), b: (&TypeConstruction, &Emprise)) -> bool {
+    !a.0.par_dessus() && !b.0.par_dessus() && a.1.recouvre(b.1)
+}
 
 /// Emprise au sol d'un élément : un rectangle orienté.
 #[derive(Debug, Clone, Copy, PartialEq)]

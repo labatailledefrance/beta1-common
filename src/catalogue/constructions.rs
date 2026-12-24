@@ -2,6 +2,7 @@
 
 #[allow(unused_imports)]
 use super::*;
+use crate::emprise::HAUTEUR_OEIL;
 
 /// Indice d'un type de construction dans le catalogue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -70,6 +71,21 @@ pub struct TypeConstruction {
     pub remise: Option<Remise>,
     /// Barre de vie, et ce que rend son démontage.
     pub solidite: Solidite,
+    /// Ce qu'elle oppose aux zombies, si elle ferme le passage.
+    pub obstacle: Obstacle,
+    /// Rayon (m) du dépôt qu'elle ouvre, une fois bâtie (D-05) ; `None` : elle n'en est pas un.
+    pub depot: Option<f32>,
+}
+
+/// Ce qu'une construction bâtie oppose aux zombies (A-05, ZOMBIES.md).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Obstacle {
+    /// Coût de son franchissement dans leur chemin, en cases de rue (2 m) : quand le détour est plus
+    /// long, ils viennent à elle au lieu de la contourner.
+    pub cout: u16,
+    /// Allure d'un zombie qui la traverse, en part de sa vitesse, de 0 (exclu) à 1 (barbelés) ;
+    /// `None` : elle l'arrête tant que le tas à son pied est trop bas ([`TypeZombie::tas_pour`]).
+    pub traversee: Option<f32>,
 }
 
 /// Barre de vie d'une construction (CONSTRUCTIONS.md) : ce qui l'entame, et son démontage.
@@ -179,6 +195,15 @@ impl Plan {
 }
 
 impl TypeConstruction {
+    /// Elle se pose **par-dessus** les autres et les unités (filet de camouflage, CONSTRUCTIONS.md) :
+    /// franchissable, ni emplacement d'avion ni hôpital, plus haute que l'œil (elle couvre) ; elle ne
+    /// gêne aucune construction et aucune ne la gêne ([`crate::emprise::genent`]), son chantier accepte
+    /// des unités dans son emprise. Une construction franchissable au ras du sol (zone de poser,
+    /// emplacement) n'est pas « par-dessus ».
+    pub fn par_dessus(&self) -> bool {
+        self.franchissable && self.emplacement.is_none() && self.hopital.is_none() && self.hauteur >= HAUTEUR_OEIL
+    }
+
     /// Écrit l'objet, après son identifiant.
     pub(super) fn ecrire(&self, w: &mut Writer, _: &Contenu) {
         w.u8(self.categorie as u8);
@@ -202,7 +227,8 @@ impl TypeConstruction {
             | if self.emplacement.is_some() { 2 } else { 0 }
             | if self.hopital.is_some() { 4 } else { 0 }
             | if self.incinerateur.is_some() { 8 } else { 0 }
-            | if self.remise.is_some() { 16 } else { 0 });
+            | if self.remise.is_some() { 16 } else { 0 }
+            | if self.depot.is_some() { 32 } else { 0 });
         if let Some(e) = self.emplacement {
             w.f32(e.portee);
             w.u8(e.gabarit as u8);
@@ -229,6 +255,11 @@ impl TypeConstruction {
         let s = self.solidite;
         for v in [s.points, s.seuils[0], s.seuils[1], s.demontage, s.recuperation] {
             w.f32(v);
+        }
+        w.u16(self.obstacle.cout);
+        w.f32(self.obstacle.traversee.unwrap_or(0.0));
+        if let Some(rayon) = self.depot {
+            w.f32(rayon);
         }
     }
 
@@ -265,7 +296,7 @@ impl TypeConstruction {
         let duree = fini(r)?;
         let portee_materiaux = fini(r)?;
         let drapeaux = r.u8()?;
-        if drapeaux & !31 != 0 {
+        if drapeaux & !63 != 0 {
             return Err(Invalid);
         }
         let emplacement = if drapeaux & 2 != 0 {
@@ -322,6 +353,15 @@ impl TypeConstruction {
             && solidite.seuils[0] < solidite.seuils[1]
             && solidite.demontage > 0.0
             && (0.0..=1.0).contains(&solidite.recuperation);
+        let (cout_zombies, traversee) = (r.u16()?, fini(r)?);
+        if !(0.0..=1.0).contains(&traversee) {
+            return Err(Invalid);
+        }
+        let obstacle = Obstacle { cout: cout_zombies, traversee: (traversee > 0.0).then_some(traversee) };
+        let depot = if drapeaux & 32 != 0 { Some(fini(r)?) } else { None };
+        if depot.is_some_and(|rayon| rayon <= 0.0) {
+            return Err(Invalid);
+        }
         // Une remise en état ne s'empile pas.
         let valide = solide
             && (remise.is_none() || niveaux == 1)
@@ -352,6 +392,8 @@ impl TypeConstruction {
             incinerateur,
             remise,
             solidite,
+            obstacle,
+            depot,
         })
     }
 }

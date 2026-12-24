@@ -148,6 +148,20 @@ pub struct TypeZombie {
     /// Points de barre de vie qu'il enlève par seconde à une construction qui l'arrête, en chasse
     /// (CONSTRUCTIONS.md) : sans humain à chasser, il ne la touche pas.
     pub coups: f32,
+    /// Entassement (A-05) : zombies et corps qu'il faut sur 100 m² au pied d'un obstacle, par mètre
+    /// de hauteur au carré, pour qu'il monte dessus ([`TypeZombie::tas_pour`]).
+    pub entassement: f32,
+    /// Allure sur un obstacle qu'il escalade, en part de sa vitesse, de 0 (exclu) à 1.
+    pub escalade: f32,
+}
+
+impl TypeZombie {
+    /// Zombies et corps qu'il faut sur 100 m² à son pied pour monter de `hauteur` m : un tas deux fois
+    /// plus haut, à la même pente, en demande quatre fois plus.
+    pub fn tas_pour(&self, hauteur: f32) -> f32 {
+        let h = hauteur.max(0.0);
+        self.entassement * h * h
+    }
 }
 
 /// Indice d'une classe d'itinéraire dans le catalogue.
@@ -548,6 +562,8 @@ impl TypeZombie {
         w.f32(self.souffle_letal);
         w.f32(self.morsure_interieur);
         w.f32(self.coups);
+        w.f32(self.entassement);
+        w.f32(self.escalade);
     }
 
     /// Lit l'objet d'identifiant `id`, après son identifiant ; il désigne des objets déjà lus.
@@ -576,8 +592,11 @@ impl TypeZombie {
             souffle_letal: fini(r)?,
             morsure_interieur: fini(r)?,
             coups: fini(r)?,
+            entassement: fini(r)?,
+            escalade: fini(r)?,
         };
-        if z.coups < 0.0 { Err(Invalid) } else { Ok(z) }
+        let valide = z.coups >= 0.0 && z.entassement >= 0.0 && z.escalade > 0.0 && z.escalade <= 1.0;
+        if valide { Ok(z) } else { Err(Invalid) }
     }
 }
 
