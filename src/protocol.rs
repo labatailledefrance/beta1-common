@@ -577,7 +577,7 @@ codec_enum!(ClientMessage {
     C_VUE => Vue { centre: Position, rayon: F32 }
         si (0.0..=RAYON_MAX).contains(&rayon) && rayon.to_bits() != (-0.0f32).to_bits(),
     C_ORDRE => Ordre { unites: Suite<MAX_UNITES_ORDRE>, consigne: Lui }
-        si !unites.is_empty() || consigne.sans_unite(),
+        si !unites.is_empty() || Consigne::sans_unite(&consigne),
     C_ORDRE_FORMATION => OrdreFormation { formation: Varint, consigne: Lui },
     C_SUIVRE => Suivre { unites: Suite<MAX_SUIVIES> },
     C_DEMANDER => Demander(demande: Lui),
