@@ -248,6 +248,20 @@ impl GenreAlerte {
         GenreAlerte::ExplosionNucleaire,
     ];
 
+    /// Elle concerne une construction : [`AlerteVue::unite`] en est le numéro.
+    pub fn de_construction(self) -> bool {
+        matches!(
+            self,
+            GenreAlerte::ChantierBloque | GenreAlerte::ConstructionAttaquee | GenreAlerte::ConstructionDetruite
+        )
+    }
+
+    /// Elle concerne une unité : [`AlerteVue::unite`] en est le numéro, et elle a pu bouger depuis.
+    pub fn d_unite(self) -> bool {
+        let lieu = matches!(self, GenreAlerte::PontDetruit | GenreAlerte::Vote | GenreAlerte::ExplosionNucleaire);
+        !lieu && !self.de_construction()
+    }
+
     /// Sa priorité.
     pub fn priorite(self) -> Priorite {
         match self {

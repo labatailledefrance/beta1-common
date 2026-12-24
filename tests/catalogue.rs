@@ -761,7 +761,7 @@ fn hash_change_avec_le_contenu() {
 
 #[test]
 fn refus() {
-    let cas: [fn(&mut Contenu); 200] = [
+    let cas: [fn(&mut Contenu); 204] = [
         // Vitesse des munitions : obligatoire au tir direct, interdite au tir indirect.
         |c| c.armes[0].munitions[0].vitesse = 0.0,
         |c| c.armes[0].munitions[0].vitesse = f32::NAN,

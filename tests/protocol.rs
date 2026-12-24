@@ -1332,6 +1332,10 @@ fn cargaisons_et_alertes() {
     for (k, g) in GenreAlerte::TOUS.into_iter().enumerate() {
         assert_eq!(g as usize, k);
     }
+    // Ce que désigne leur numéro : une unité, une construction, ou ni l'une ni l'autre.
+    assert!(GenreAlerte::VehiculeImmobilise.d_unite() && !GenreAlerte::VehiculeImmobilise.de_construction());
+    assert!(!GenreAlerte::ChantierBloque.d_unite() && GenreAlerte::ChantierBloque.de_construction());
+    assert!(!GenreAlerte::Vote.d_unite() && !GenreAlerte::Vote.de_construction());
     // Trop d'alertes : les plus pressantes restent (D-04).
     assert!(GenreAlerte::Vote.priorite() > GenreAlerte::PontDetruit.priorite());
     assert!(GenreAlerte::PontDetruit.priorite() > GenreAlerte::Releve.priorite());
