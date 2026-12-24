@@ -1,7 +1,7 @@
 //! Catalogue compilé : aller-retour, hash, refus du décodage strict.
 
 use beta1_common::catalogue::{
-    AeronefInitial, ArmeDeBord, ArmeNucleaire, Balistique, Catalogue, Categorie, Charge, ChargePont, Chargement,
+    Abri, AeronefInitial, ArmeDeBord, ArmeNucleaire, Balistique, Catalogue, Categorie, Charge, ChargePont, Chargement,
     ClasseItineraire, ConstructionInitiale, Contenance, Contenu, DepotInitial, Dotation, Echelon, Eclats,
     ElementFormation, ElementPlan, Emballages, Emplacement, FormationInitiale, Fret, Gabarit, GroupeInitial, Hopital,
     IdAeronef, IdArme, IdBombe, IdCombustible, IdConstruction, IdFormation, IdItineraire, IdNavire, IdRegiment,
@@ -15,6 +15,9 @@ use beta1_common::emprise::{Emprise, genent};
 use beta1_common::geo::{Pos, TileId};
 
 const YEUX: VueDeNuit = VueDeNuit { noire: 50.0, pleine_lune: 150.0 };
+
+/// Réflexe d'abri (D-02) : autant de zombies que de membres, un seul quand la moitié est tombée.
+const ABRI: Abri = Abri { menace: 1.0, rayon_menace: 60.0, pertes: 0.5, portee: 150.0 };
 
 fn zombie(id: &str) -> TypeZombie {
     TypeZombie {
@@ -315,6 +318,7 @@ fn contenu() -> Contenu {
                     provisions: Provisions { rations: 2.0, eau: 4.0, medicaments: 0.0, materiel: 0.2 },
                 }),
                 vue_de_nuit: None,
+                abri: ABRI,
             },
             TypeUnite {
                 id: "fusilier".into(),
@@ -336,6 +340,7 @@ fn contenu() -> Contenu {
                     provisions: Provisions { rations: 1.0, ..Provisions::default() },
                 }),
                 vue_de_nuit: Some(YEUX),
+                abri: ABRI,
             },
             TypeUnite {
                 id: "vbci".into(),
@@ -370,6 +375,7 @@ fn contenu() -> Contenu {
                 experience: 0.0,
                 inventaire: None,
                 vue_de_nuit: None,
+                abri: ABRI,
             },
         ],
         bombes: vec![
@@ -773,6 +779,18 @@ fn hash_change_avec_le_contenu() {
     assert_ne!(Catalogue::new(x).unwrap().hash(), a.hash());
 }
 
+/// Le réflexe d'abri (D-02) : débordé, ou réduit de moitié devant un seul zombie ; jamais sans.
+#[test]
+fn abri_selon_la_menace_et_les_pertes() {
+    let decide = |n, zombies| ABRI.decide(n, 8, zombies);
+    assert_eq!([0, 7, 8].map(|z| decide(8, z)), [false, false, true]);
+    assert_eq!([0, 4, 5].map(|z| decide(5, z)), [false, false, true]);
+    assert_eq!([0, 1].map(|z| decide(4, z)), [false, true]);
+    // Sans seuil de pertes, seul le nombre compte ; sans effectif connu, aussi.
+    assert!(!Abri { pertes: 1.0, ..ABRI }.decide(2, 8, 1));
+    assert!(!ABRI.decide(4, 0, 1));
+}
+
 /// La pluie ralentit les roues hors route, la neige et le verglas sur la route (A-11).
 #[test]
 fn une_fosse_commune_ne_se_demonte_pas() {
@@ -795,7 +813,7 @@ fn allure_selon_la_meteo() {
 
 #[test]
 fn refus() {
-    let cas: [fn(&mut Contenu); 214] = [
+    let cas: [fn(&mut Contenu); 218] = [
         // Vitesse des munitions : obligatoire au tir direct, interdite au tir indirect.
         |c| c.armes[0].munitions[0].vitesse = 0.0,
         |c| c.armes[0].munitions[0].vitesse = f32::NAN,
@@ -832,6 +850,11 @@ fn refus() {
         |c| c.constructions[0].niveaux = 5,
         // Une remise en état empilable.
         |c| c.constructions[2].remise = Some(Remise::Cratere),
+        // Seuils du réflexe d'abri.
+        |c| c.unites[0].abri.menace = f32::NAN,
+        |c| c.unites[0].abri.rayon_menace = -1.0,
+        |c| c.unites[0].abri.pertes = 1.5,
+        |c| c.unites[0].abri.portee = -1.0,
         // Barre de vie : sans points, seuils nuls ou inversés, démontage sans durée, qui rend plus
         // que le coût ; zombie qui réparerait.
         |c| c.constructions[0].solidite.points = 0.0,
