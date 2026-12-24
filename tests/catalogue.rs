@@ -2,15 +2,16 @@
 
 use beta1_common::catalogue::{
     Abri, AeronefInitial, ArmeDeBord, ArmeNucleaire, Atelier, Balistique, Catalogue, Categorie, Charge, ChargePont,
-    Chargement, ClasseItineraire, ConstructionInitiale, Contenance, Contenu, Depannage, DepotInitial, Dotation,
-    Echelon, Eclats, Ecopage, ElementFormation, ElementPlan, Emballages, Emplacement, Extinction, FormationInitiale,
-    Fret, Gabarit, GroupeInitial, Hopital, IdAeronef, IdArme, IdBombe, IdCombustible, IdConstruction, IdFormation,
-    IdItineraire, IdNavire, IdRegiment, IdRessource, IdUnite, IdZombie, Inventaire, LargageEau, LargageFret, Logement,
-    MAX_EFFECTIF_FORMATION, Motorisation, MunitionArme, NavireInitial, Obstacle, Plan, PontEnvol, Provisions, Regiment,
-    ReglesCtm, ReglesFeu, ReglesGravats, ReglesSante, Remise, Reparation, Scenario, SnleInitial, Solidite, StocksLieux,
-    SurchargeMaree, Textes, TirIndirect, Traitement, TypeAeronef, TypeArme, TypeBombe, TypeCombustible,
-    TypeConstruction, TypeConteneur, TypeEmballage, TypeFormation, TypeNavire, TypeOuvrage, TypeRessource, TypeUnite,
-    TypeZombie, UniteCompte, VoilureFixe, VueDeNuit,
+    Chargement, Chute, ClasseItineraire, ConstructionInitiale, Contenance, Contenu, Depannage, DepotInitial, Dotation,
+    Echelon, Eclats, Ecopage, ElementFormation, ElementPlan, Emballages, Emplacement, Essence, Extinction,
+    FormationInitiale, Fret, Gabarit, GroupeInitial, Hopital, IdAeronef, IdArme, IdBombe, IdCombustible,
+    IdConstruction, IdFormation, IdItineraire, IdNavire, IdRegiment, IdRessource, IdUnite, IdZombie, Inventaire,
+    LargageEau, LargageFret, Logement, MAX_EFFECTIF_FORMATION, Motorisation, MunitionArme, NavireInitial, Obstacle,
+    PartEssence, Plan, PontEnvol, Provisions, Regiment, ReglesCtm, ReglesFeu, ReglesGravats, ReglesSante, Remise,
+    Reparation, Scenario, SnleInitial, Solidite, SousEtage, StocksLieux, SurchargeMaree, Textes, TirIndirect,
+    Traitement, TypeAeronef, TypeArme, TypeBombe, TypeCombustible, TypeConstruction, TypeConteneur, TypeEmballage,
+    TypeEssence, TypeFormation, TypeNavire, TypeOuvrage, TypePeuplement, TypeRessource, TypeUnite, TypeZombie,
+    UniteCompte, VoilureFixe, VueDeNuit,
 };
 use beta1_common::emprise::{Emprise, genent};
 use beta1_common::geo::{Pos, TileId};
@@ -22,6 +23,39 @@ const ABRI: Abri = Abri { menace: 1.0, rayon_menace: 60.0, pertes: 0.5, portee: 
 
 /// Règles des gravats (B-02).
 const GRAVATS: ReglesGravats = ReglesGravats { etalement: 0.3, hauteur: 1.5, cout: 40 };
+/// Ce qui abat un feuillu (B-04, G-05).
+const CHUTE: Chute = Chute { seuils: [1.6, 2.0], reponse: 0.2, encombrement: 0.7 };
+
+/// Essences et peuplements (B-04) : une forêt mixte, une lande.
+fn arbres() -> (Vec<TypeEssence>, Vec<TypePeuplement>) {
+    let essence = |id: &str, essence, chute| TypeEssence { id: id.into(), essence, chute };
+    let conifere = Chute { seuils: [2.25, 3.3], ..CHUTE };
+    let essences = vec![
+        essence("buisson", Essence::Buisson, None),
+        essence("conifere", Essence::Conifere, Some(conifere)),
+        essence("feuillu", Essence::Feuillu, Some(CHUTE)),
+    ];
+    let part = |essence, part, hauteurs| PartEssence { essence, part, hauteurs };
+    let foret = TypePeuplement {
+        id: "foret-mixte".into(),
+        vegetation: 3,
+        pas: 3,
+        densite: 0.72,
+        rangs: false,
+        sous_etage: Some(SousEtage { densite: 0.25, hauteurs: [3.0, 9.0] }),
+        essences: vec![part(Essence::Conifere, 0.45, [11.0, 22.0]), part(Essence::Feuillu, 0.55, [10.0, 20.0])],
+    };
+    let lande = TypePeuplement {
+        id: "lande".into(),
+        vegetation: 6,
+        densite: 0.12,
+        sous_etage: None,
+        essences: vec![part(Essence::Buisson, 1.0, [1.2, 3.0])],
+        ..foret.clone()
+    };
+    (essences, vec![foret, lande])
+}
+
 /// Règles du feu (A-06) : l'eau d'un bâtiment, la tempête de feu.
 const FEU: ReglesFeu =
     ReglesFeu { eau_batiment: 10.0, densite: 0.3, surface: 500_000.0, aspiration: 0.02, vent_max: 25.0 };
@@ -488,6 +522,8 @@ fn contenu() -> Contenu {
                 seuils_allumage: [6.7, 7.6],
             },
         ],
+        essences: arbres().0,
+        peuplements: arbres().1,
         ouvrages: vec![
             TypeOuvrage { id: "passerelle".into(), charge: 0.0, seuils: [10.0, 30.0] },
             TypeOuvrage { id: "pont".into(), charge: 12.0, seuils: [40.0, 120.0] },
@@ -1240,6 +1276,43 @@ fn eau_et_feu() {
     for (k, f) in cas.iter().enumerate() {
         let mut c = pompiers();
         f(&mut c);
+        assert!(Catalogue::new(c).is_err(), "cas {k}");
+    }
+}
+
+#[test]
+fn essences_et_peuplements() {
+    let c = Catalogue::new(contenu()).unwrap();
+    let (essences, peuplements) = arbres();
+    assert_eq!((c.essences(), c.peuplements()), (&essences[..], &peuplements[..]));
+    let cas: &[fn(&mut Contenu)] = &[
+        // Une essence décrite deux fois ; seuils nuls, inversés, ou si écartés qu'elle tomberait sans souffle.
+        |c| c.essences[1].essence = Essence::Feuillu,
+        |c| c.essences[2].chute = Some(Chute { seuils: [0.0, 2.0], ..CHUTE }),
+        |c| c.essences[2].chute = Some(Chute { seuils: [2.0, 1.6], ..CHUTE }),
+        |c| c.essences[2].chute = Some(Chute { seuils: [1.0, 4.0], ..CHUTE }),
+        |c| c.essences[2].chute = Some(Chute { reponse: -0.1, ..CHUTE }),
+        |c| c.essences[2].chute = Some(Chute { encombrement: 1.1, ..CHUTE }),
+        // Deux peuplements d'une même classe, une classe inconnue ; grille sans pas, densité hors bornes.
+        |c| c.peuplements[1].vegetation = 3,
+        |c| c.peuplements[1].vegetation = 0,
+        |c| c.peuplements[1].vegetation = 11,
+        |c| c.peuplements[0].pas = 0,
+        |c| c.peuplements[0].densite = 0.0,
+        |c| c.peuplements[0].densite = 1.1,
+        |c| c.peuplements[0].sous_etage = Some(SousEtage { densite: 1.5, hauteurs: [3.0, 9.0] }),
+        |c| c.peuplements[0].sous_etage = Some(SousEtage { densite: 0.5, hauteurs: [9.0, 3.0] }),
+        // Des parts qui ne font pas 1, aucune, une essence en double ou absente du catalogue ; un arbre
+        // sans hauteur.
+        |c| c.peuplements[0].essences[0].part = 0.5,
+        |c| c.peuplements[0].essences.clear(),
+        |c| c.peuplements[0].essences[0].essence = Essence::Feuillu,
+        |c| c.peuplements[1].essences[0].essence = Essence::Peuplier,
+        |c| c.peuplements[1].essences[0].hauteurs = [0.0, 3.0],
+    ];
+    for (k, casser) in cas.iter().enumerate() {
+        let mut c = contenu();
+        casser(&mut c);
         assert!(Catalogue::new(c).is_err(), "cas {k}");
     }
 }

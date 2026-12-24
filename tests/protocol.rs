@@ -1889,7 +1889,10 @@ fn organigramme() {
 
 #[test]
 fn nucleaire_tir_et_degats() {
-    use beta1_common::protocol::{DegatsTile, ExplosionNucleaire, MAX_TILES_DEGATS, Plages};
+    use beta1_common::nucleaire::Explosion;
+    use beta1_common::protocol::{
+        DegatsTile, ExplosionNucleaire, MAX_SOUFFLES_TILE, MAX_TILES_DEGATS, Plages, SouffleArbres,
+    };
     let m = ServerMessage::Nucleaire {
         explosions: vec![ExplosionNucleaire {
             pos: BREST,
@@ -1903,11 +1906,13 @@ fn nucleaire_tir_et_degats() {
         }],
     };
     assert_eq!(ServerMessage::decode(&m.encode()), Ok(m));
+    let souffle = |x| SouffleArbres::new(BREST.offset([x, 700.0]), &Explosion::chimique(10.0, 0.0));
     let t = |ix, n: usize| DegatsTile {
         tile: TileId { ix, iy: 6839 },
         etats: (0..n).map(|k| (k % 4) as u8).collect(),
         feux: (0..n).map(|k| (k % 3) as u8).collect(),
         deblayees: Plages::depuis((0..n as u32).filter(|k| k % 7 < 4)),
+        souffles: (0..n % 9).map(|k| souffle(0.3 * k as f32)).collect(),
     };
     let m = ServerMessage::Degats { tick: 9, tiles: vec![t(146, 0), t(147, 5), t(148, 1000)] };
     let b = m.encode();
@@ -1922,6 +1927,10 @@ fn nucleaire_tir_et_degats() {
     refuse(ServerMessage::Degats { tick: 1, tiles: vec![t(147, 1), t(146, 1)] });
     refuse(ServerMessage::Degats { tick: 1, tiles: (0..MAX_TILES_DEGATS as i32 + 1).map(|i| t(i, 1)).collect() });
     refuse(ServerMessage::Degats { tick: 1, tiles: vec![DegatsTile { feux: vec![3, 0, 0, 0, 0], ..t(146, 5) }] });
+    let avec = |souffles| ServerMessage::Degats { tick: 1, tiles: vec![DegatsTile { souffles, ..t(146, 5) }] };
+    refuse(avec(vec![SouffleArbres { kt: 0.0, ..souffle(0.0) }]));
+    refuse(avec(vec![SouffleArbres { hauteur: f32::NAN, ..souffle(0.0) }]));
+    refuse(avec(vec![souffle(0.0); MAX_SOUFFLES_TILE + 1]));
 }
 
 #[test]

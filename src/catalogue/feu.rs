@@ -119,7 +119,7 @@ impl ReglesFeu {
     }
 }
 
-fn booleen(r: &mut Reader<'_>) -> Result<bool> {
+pub(super) fn booleen(r: &mut Reader<'_>) -> Result<bool> {
     match r.u8()? {
         0 => Ok(false),
         1 => Ok(true),
