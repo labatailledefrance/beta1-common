@@ -63,6 +63,8 @@ pub struct TypeAeronef {
     pub reconnaissance: f32,
     /// Armes de bord ([`MAX_ARMES_UNITE`] au plus) : la même peut y être deux fois, une par bord.
     pub armes: Vec<ArmeDeBord>,
+    /// Vue de ses tireurs la nuit (A-11) ; `None` : ils ont une optique de nuit, ou il n'a pas d'arme.
+    pub vue_de_nuit: Option<VueDeNuit>,
 }
 
 /// Longueur et envergure au plus d'un aéronef (m).
@@ -193,6 +195,7 @@ impl TypeAeronef {
             w.f32(x.axe);
             w.f32(x.ouverture);
         }
+        vue::ecrire(w, self.vue_de_nuit);
     }
 
     /// Lit l'objet d'identifiant `id`, après son identifiant ; il désigne des objets déjà lus.
@@ -314,6 +317,7 @@ impl TypeAeronef {
             largage,
             reconnaissance,
             armes,
+            vue_de_nuit: vue::lire(r)?,
         })
     }
 }

@@ -44,6 +44,9 @@ pub struct TypeUnite {
     pub experience: f32,
     /// Inventaire d'un fantassin (D-05) ; `None` : il ne porte que ses munitions.
     pub inventaire: Option<Inventaire>,
+    /// Vue la nuit (A-11) ; `None` : une vision ou une optique de nuit, il voit comme le jour (ou il
+    /// n'a pas d'arme, sa vue ne sert pas).
+    pub vue_de_nuit: Option<VueDeNuit>,
 }
 
 /// Armes d'une unité au plus.
@@ -185,6 +188,7 @@ impl TypeUnite {
             w.f32(v);
         }
         inventaire::ecrire(w, &self.inventaire);
+        vue::ecrire(w, self.vue_de_nuit);
     }
 
     /// Lit l'objet d'identifiant `id`, après son identifiant ; il désigne des objets déjà lus.
@@ -266,6 +270,7 @@ impl TypeUnite {
         let infirmier = drapeaux & 4 != 0;
         let (guidage, reconnaissance, experience) = (fini(r)?, fini(r)?, fini(r)?);
         let inventaire = inventaire::lire(r)?;
+        let vue_de_nuit = vue::lire(r)?;
         // Un infirmier est un fantassin, un inventaire est celui d'un fantassin ; drones et guidage à portée bornée.
         let valide = !((infirmier || inventaire.is_some()) && vehicule.is_some())
             && (0.0..=GUIDAGE_MAX).contains(&guidage)
@@ -289,6 +294,7 @@ impl TypeUnite {
             reconnaissance,
             experience,
             inventaire,
+            vue_de_nuit,
         })
     }
 }

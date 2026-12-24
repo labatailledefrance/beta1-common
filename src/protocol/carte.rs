@@ -167,6 +167,14 @@ pub fn au_decimetre(p: Pos) -> Pos {
     depuis_decimetres(decimetres(p)).unwrap_or(p)
 }
 
+/// Forte pluie (mm/h) : elle éteint le feu (A-06) et détrempe le sol.
+pub const PLUIE_FORTE: f32 = 4.0;
+/// Forte neige (mm/h d'eau) : environ un centimètre par heure au sol.
+pub const NEIGE_FORTE: f32 = 1.0;
+
+/// Visibilité par temps clair (m), la plus grande que donne [`MeteoLocale::visibilite`].
+pub const VISIBILITE_CLAIRE: f32 = 30_000.0;
+
 /// Météo en un point (A-11), quantifiée : 8 octets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MeteoLocale {
@@ -208,6 +216,14 @@ impl MeteoLocale {
     pub fn neige_mmh(&self) -> f32 {
         f32::from(self.neige) / 10.0
     }
+    /// Sol détrempé, de 0 (sec) à 1 (forte pluie) : ce qui ralentit les roues hors route.
+    pub fn boue(&self) -> f32 {
+        (self.pluie_mmh() / PLUIE_FORTE).min(1.0)
+    }
+    /// Chaussée glissante, de 0 à 1 (forte neige, ou verglas : de la pluie sur un sol gelé).
+    pub fn glissance(&self) -> f32 {
+        if self.pluie > 0 && self.temperature <= 0 { 1.0 } else { (self.neige_mmh() / NEIGE_FORTE).min(1.0) }
+    }
     /// Visibilité estimée (m), de 200 m à 30 km : brume et brouillard par
     /// l'humidité, puis pluie et neige. Le modèle ne la donne pas : le serveur
     /// (vue des humains et des zombies) et le client (brouillard) l'estiment de
@@ -215,10 +231,11 @@ impl MeteoLocale {
     pub fn visibilite(&self) -> f32 {
         let h = f32::from(self.humidite.min(100));
         // Brume à partir de 90 %, brouillard vers 100 % (200 m).
-        let brume = if h < 90.0 { 30_000.0 } else { 30_000.0 * (200.0f32 / 30_000.0).powf((h - 90.0) / 10.0) };
-        let pluie = 30_000.0 / (1.0 + 0.5 * self.pluie_mmh());
-        let neige = 30_000.0 / (1.0 + 4.0 * self.neige_mmh());
-        brume.min(pluie).min(neige).clamp(200.0, 30_000.0)
+        let claire = VISIBILITE_CLAIRE;
+        let brume = if h < 90.0 { claire } else { claire * (200.0 / claire).powf((h - 90.0) / 10.0) };
+        let pluie = claire / (1.0 + 0.5 * self.pluie_mmh());
+        let neige = claire / (1.0 + 4.0 * self.neige_mmh());
+        brume.min(pluie).min(neige).clamp(200.0, claire)
     }
 }
 

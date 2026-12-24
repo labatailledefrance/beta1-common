@@ -34,8 +34,10 @@ mod ouvrages;
 mod sante;
 mod scenarios;
 mod unites;
+mod vue;
 use crate::geo::{Pos, TileId, ZONES};
 pub use crate::protocol::Echelon;
+use crate::protocol::MeteoLocale;
 pub use aeronefs::*;
 pub use armes::*;
 pub use bombes::{ArmeNucleaire, Balistique, Charge, Eclats, IdBombe, MAX_TETES, ReglesCtm, TypeBombe};
@@ -49,9 +51,10 @@ pub use ouvrages::TypeOuvrage;
 pub use sante::*;
 pub use scenarios::*;
 pub use unites::*;
+pub use vue::VueDeNuit;
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 39;
+pub const FORMAT: u8 = 40;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Identifiant d'objet ou de mod : minuscules ASCII, chiffres, tirets, commence par une lettre.
@@ -122,6 +125,8 @@ pub struct TypeZombie {
     pub portee_vue_ville: f32,
     /// Part de bâti d'une tile, de 0 (exclu) à 1, à partir de laquelle elle compte comme ville.
     pub bati_ville: f32,
+    /// Vue la nuit (A-11) ; son ouïe ne change pas.
+    pub vue_de_nuit: VueDeNuit,
     /// m.
     pub rayon_odorat: f32,
     /// Ticks.
@@ -180,7 +185,7 @@ impl TypeZombie {
 pub struct IdItineraire(pub u8);
 
 /// Classe d'itinéraire compilée, dans les unités du graphe routier.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct ClasseItineraire {
     /// Identifiant.
     pub id: String,
@@ -194,6 +199,10 @@ pub struct ClasseItineraire {
     pub chenille: bool,
     /// Vitesse maximale par nature de route 0 à 6 (km/h) ; 0 : interdite.
     pub vmax: [u16; 7],
+    /// Part de sa vitesse hors des chaussées revêtues sous une forte pluie, de 0 (exclu) à 1 (A-11).
+    pub pluie: f32,
+    /// Part de sa vitesse sur une chaussée revêtue sous une forte neige ou le verglas, de 0 (exclu) à 1.
+    pub neige: f32,
 }
 
 /// Indice d'un combustible dans le catalogue.
@@ -358,6 +367,10 @@ impl Catalogue {
     /// Classes d'itinéraire.
     pub fn itineraires(&self) -> &[ClasseItineraire] {
         &self.contenu.itineraires
+    }
+    /// Classe d'itinéraire ; l'indice vient du catalogue lui-même.
+    pub fn itineraire(&self, id: IdItineraire) -> Option<&ClasseItineraire> {
+        self.contenu.itineraires.get(id.0 as usize)
     }
     /// Armes.
     pub fn armes(&self) -> &[TypeArme] {
@@ -561,6 +574,7 @@ impl TypeZombie {
         w.f32(self.portee_vue);
         w.f32(self.portee_vue_ville);
         w.f32(self.bati_ville);
+        self.vue_de_nuit.ecrire(w);
         w.f32(self.rayon_odorat);
         w.u32(self.perception_errance);
         w.u32(self.perception_chasse);
@@ -593,6 +607,7 @@ impl TypeZombie {
             portee_vue: fini(r)?,
             portee_vue_ville: fini(r)?,
             bati_ville: fini(r)?,
+            vue_de_nuit: VueDeNuit::lire(r)?,
             rayon_odorat: fini(r)?,
             perception_errance: r.u32()?,
             perception_chasse: r.u32()?,
@@ -617,6 +632,13 @@ impl TypeZombie {
 }
 
 impl ClasseItineraire {
+    /// Part de sa vitesse que lui laisse la météo `m` (A-11) : sur une chaussée revêtue, la neige et
+    /// le verglas ; ailleurs (chemins compris), la pluie.
+    pub fn allure(&self, revetue: bool, m: &MeteoLocale) -> f32 {
+        let (part, force) = if revetue { (self.neige, m.glissance()) } else { (self.pluie, m.boue()) };
+        1.0 - (1.0 - part) * force
+    }
+
     /// Écrit l'objet, après son identifiant.
     pub(super) fn ecrire(&self, w: &mut Writer, _: &Contenu) {
         w.u16(self.masse_t);
@@ -626,6 +648,8 @@ impl ClasseItineraire {
         for v in self.vmax {
             w.u16(v);
         }
+        w.f32(self.pluie);
+        w.f32(self.neige);
     }
 
     /// Lit l'objet d'identifiant `id`, après son identifiant ; il désigne des objets déjà lus.
@@ -640,7 +664,11 @@ impl ClasseItineraire {
         for v in &mut vmax {
             *v = r.u16()?;
         }
-        Ok(ClasseItineraire { id, masse_t, largeur_dm, hauteur_dm, chenille, vmax })
+        let (pluie, neige) = (fini(r)?, fini(r)?);
+        if [pluie, neige].iter().any(|v| *v <= 0.0 || *v > 1.0) {
+            return Err(Invalid);
+        }
+        Ok(ClasseItineraire { id, masse_t, largeur_dm, hauteur_dm, chenille, vmax, pluie, neige })
     }
 }
 
