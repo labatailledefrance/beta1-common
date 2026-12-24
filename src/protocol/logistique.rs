@@ -55,6 +55,17 @@ pub struct DepotVue {
     pub mairie: bool,
     /// Soute d'aviation de ce navire (son numéro) : elle ne sert que ce qui est sur son pont.
     pub navire: Option<u32>,
+    /// Dépôt d'une fosse commune (A-16) : ce qu'elle a déjà reçu.
+    pub fosse: Option<FosseVue>,
+}
+
+/// Remplissage d'une fosse commune (A-16).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FosseVue {
+    /// Corps mis en terre.
+    pub corps: u32,
+    /// Corps qu'elle reçoit au plus.
+    pub capacite: u32,
 }
 
 /// Actions au plus dans un [`ServerMessage::Actions`], unités et zones chacune.
@@ -87,11 +98,13 @@ pub enum GenreAction {
     Emballage = 10,
     /// Elle les déballe.
     Deballage = 11,
+    /// La fosse commune reçoit un corps.
+    Inhumation = 12,
 }
 
 impl GenreAction {
     /// Toutes, dans l'ordre de leur code.
-    pub const TOUTES: [GenreAction; 12] = [
+    pub const TOUTES: [GenreAction; 13] = [
         GenreAction::Chargement,
         GenreAction::Dechargement,
         GenreAction::Carburant,
@@ -104,6 +117,7 @@ impl GenreAction {
         GenreAction::Largage,
         GenreAction::Emballage,
         GenreAction::Deballage,
+        GenreAction::Inhumation,
     ];
 }
 
@@ -213,6 +227,9 @@ pub enum GenreAlerte {
     /// Une arme nucléaire vient d'exploser (G-05) ; `unite` est son rang dans la partie, la position
     /// le point zéro.
     ExplosionNucleaire = 16,
+    /// Une fosse commune est pleine (A-16) : ses équipes n'ont plus où porter les corps ; `unite` est
+    /// le numéro de la construction.
+    FossePleine = 17,
 }
 
 /// Priorité d'une alerte (D-04) : la plus haute se montre d'abord, et s'envoie quand elles sont trop.
@@ -228,7 +245,7 @@ pub enum Priorite {
 
 impl GenreAlerte {
     /// Tous les genres, dans l'ordre de leur code.
-    pub const TOUS: [GenreAlerte; 17] = [
+    pub const TOUS: [GenreAlerte; 18] = [
         GenreAlerte::MunitionsBasses,
         GenreAlerte::CarburantBas,
         GenreAlerte::PisteBloquee,
@@ -246,13 +263,17 @@ impl GenreAlerte {
         GenreAlerte::PontDetruit,
         GenreAlerte::Vote,
         GenreAlerte::ExplosionNucleaire,
+        GenreAlerte::FossePleine,
     ];
 
     /// Elle concerne une construction : [`AlerteVue::unite`] en est le numéro.
     pub fn de_construction(self) -> bool {
         matches!(
             self,
-            GenreAlerte::ChantierBloque | GenreAlerte::ConstructionAttaquee | GenreAlerte::ConstructionDetruite
+            GenreAlerte::ChantierBloque
+                | GenreAlerte::ConstructionAttaquee
+                | GenreAlerte::ConstructionDetruite
+                | GenreAlerte::FossePleine
         )
     }
 
@@ -281,7 +302,8 @@ impl GenreAlerte {
             | GenreAlerte::Releve
             | GenreAlerte::Malade
             | GenreAlerte::ChantierBloque
-            | GenreAlerte::VehiculeImmobilise => Priorite::Normale,
+            | GenreAlerte::VehiculeImmobilise
+            | GenreAlerte::FossePleine => Priorite::Normale,
         }
     }
 }
@@ -289,8 +311,7 @@ impl GenreAlerte {
 /// Une alerte commune : la même pour tous les joueurs (D-04).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AlerteVue {
-    /// Unité concernée, ou construction ([`GenreAlerte::ChantierBloque`],
-    /// [`GenreAlerte::ConstructionAttaquee`], [`GenreAlerte::ConstructionDetruite`]) : même suite de
+    /// Unité concernée, ou construction ([`GenreAlerte::de_construction`]) : même suite de
     /// numéros. Pour un pont, un vote ou une explosion nucléaire, le numéro que dit son genre.
     pub unite: u32,
     /// Genre.
@@ -327,6 +348,8 @@ codec_struct!(ConteneurVue { contenu: Lots<MAX_LOTS_CONTENEUR> } si !contenu.is_
 /// Conteneurs d'un dépôt ou d'une cargaison.
 type Conteneurs = Liste<Lui, MAX_CONTENEURS_VUS>;
 
+codec_struct!(FosseVue { corps: Varint, capacite: Varint } si capacite > 0);
+
 impl Numerote for DepotVue {
     fn numero(&self) -> u32 {
         self.numero
@@ -334,13 +357,17 @@ impl Numerote for DepotVue {
     fn ecrire_reste(&self, w: &mut Writer) {
         w.pos(self.pos);
         w.f32(self.rayon);
-        // Mairie, ou soute d'aviation d'un navire.
-        match self.navire {
-            None => w.u8(u8::from(self.mairie)),
-            Some(n) => {
+        // Mairie, soute d'aviation d'un navire, ou fosse commune : jamais deux à la fois.
+        match (self.navire, self.fosse) {
+            (Some(n), _) => {
                 w.u8(2);
                 w.varint(u64::from(n));
             }
+            (None, Some(f)) => {
+                w.u8(3);
+                f.ecrire(w);
+            }
+            (None, None) => w.u8(u8::from(self.mairie)),
         }
         Lots::<MAX_STOCKS_DEPOT>::ecrire(w, &self.stocks);
         Croissants::<Lui, MAX_STOCKS_DEPOT>::ecrire(w, &self.emballes);
@@ -348,12 +375,14 @@ impl Numerote for DepotVue {
     }
     fn lire_reste(r: &mut Reader<'_>, numero: u32) -> Result<DepotVue> {
         let (pos, rayon) = (r.pos()?, Quantite::lire(r)?);
-        let (mairie, navire) = match r.u8()? {
-            0 => (false, None),
-            1 => (true, None),
-            2 => (false, Some(Varint::lire(r)?)),
+        let (mut mairie, mut navire, mut fosse) = (false, None, None);
+        match r.u8()? {
+            0 => {}
+            1 => mairie = true,
+            2 => navire = Some(Varint::lire(r)?),
+            3 => fosse = Some(FosseVue::lire(r)?),
             _ => return Err(Invalid),
-        };
+        }
         Ok(DepotVue {
             numero,
             pos,
@@ -363,6 +392,7 @@ impl Numerote for DepotVue {
             conteneurs: Conteneurs::lire(r)?,
             mairie,
             navire,
+            fosse,
         })
     }
 }

@@ -64,8 +64,8 @@ pub struct TypeConstruction {
     pub emplacement: Option<Emplacement>,
     /// Hôpital de campagne : on y opère les blessés graves (A-18).
     pub hopital: Option<Hopital>,
-    /// Incinérateur : on y brûle les corps (A-16) ; un par commune au plus.
-    pub incinerateur: Option<Incinerateur>,
+    /// Site de traitement des corps (A-16) : incinérateur, un par commune au plus, ou fosse commune.
+    pub traitement: Option<Traitement>,
     /// Remise en état (B-05) : bâtie, elle remet en état ce que couvre son emprise, puis
     /// disparaît.
     pub remise: Option<Remise>,
@@ -111,17 +111,36 @@ pub enum Remise {
     Pont = 2,
 }
 
-/// Ce qu'un incinérateur a de plus qu'une autre construction (A-16) : bâti, il est aussi un
-/// dépôt, où l'on porte les corps et le combustible.
+/// Ce qu'un site de traitement des corps a de plus qu'une autre construction (A-16) : bâti, il est
+/// aussi un dépôt, où l'on porte les corps, et le combustible d'un incinérateur.
+///
+/// Un incinérateur et une fosse commune ne diffèrent que par trois points : la place, la fumée et
+/// le moral de ceux qui y travaillent.
 #[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Incinerateur {
-    /// Corps brûlés par heure, au plus.
+pub struct Traitement {
+    /// Corps traités (brûlés, ou mis en terre) par heure, au plus.
     pub debit: f32,
     /// Distance où ses équipes cherchent les corps, dans sa commune (m).
     pub portee: f32,
     /// Combustible brûlé par corps : (ressource, quantité) ; sans combustible, il s'arrête.
-    /// Aucun : il brûle sans.
+    /// Aucun : il s'en passe.
     pub combustible: Option<(IdRessource, f32)>,
+    /// Fosse commune : corps qu'elle reçoit au plus, au moins un. `None` : un incinérateur, qui ne
+    /// se remplit jamais.
+    pub capacite: Option<u32>,
+    /// Portée de sa fumée par temps calme (m), tant qu'il brûle : elle attire les zombies, comme
+    /// un bruit. 0 : il n'en fait pas.
+    pub fumee: f32,
+    /// Moral perdu par ceux qui y portent les corps, en multiple de ce qu'ils perdent à les ramasser
+    /// sans les traiter.
+    pub moral: f32,
+}
+
+impl Traitement {
+    /// C'est une fosse commune ; sinon, un incinérateur.
+    pub fn fosse(&self) -> bool {
+        self.capacite.is_some()
+    }
 }
 
 /// Ce qu'un hôpital de campagne a de plus qu'une autre construction (A-18).
@@ -204,6 +223,11 @@ impl TypeConstruction {
         self.franchissable && self.emplacement.is_none() && self.hopital.is_none() && self.hauteur >= HAUTEUR_OEIL
     }
 
+    /// Bâtie, elle se démonte ; pas une fosse commune : on ne la rouvre pas (A-16).
+    pub fn demontable(&self) -> bool {
+        self.traitement.is_none_or(|t| !t.fosse())
+    }
+
     /// Écrit l'objet, après son identifiant.
     pub(super) fn ecrire(&self, w: &mut Writer, _: &Contenu) {
         w.u8(self.categorie as u8);
@@ -226,7 +250,7 @@ impl TypeConstruction {
         w.u8(u8::from(self.franchissable)
             | if self.emplacement.is_some() { 2 } else { 0 }
             | if self.hopital.is_some() { 4 } else { 0 }
-            | if self.incinerateur.is_some() { 8 } else { 0 }
+            | if self.traitement.is_some() { 8 } else { 0 }
             | if self.remise.is_some() { 16 } else { 0 }
             | if self.depot.is_some() { 32 } else { 0 });
         if let Some(e) = self.emplacement {
@@ -237,10 +261,12 @@ impl TypeConstruction {
             w.u16(h.lits);
             w.f32(h.rayon);
         }
-        if let Some(i) = self.incinerateur {
-            w.f32(i.debit);
-            w.f32(i.portee);
-            match i.combustible {
+        if let Some(t) = self.traitement {
+            for v in [t.debit, t.portee, t.fumee, t.moral] {
+                w.f32(v);
+            }
+            w.u32(t.capacite.unwrap_or(0));
+            match t.combustible {
                 Some((r, q)) => {
                     w.u8(1);
                     w.u16(r.0);
@@ -317,8 +343,12 @@ impl TypeConstruction {
         } else {
             None
         };
-        let incinerateur = if drapeaux & 8 != 0 {
-            let (debit, portee) = (fini(r)?, fini(r)?);
+        let traitement = if drapeaux & 8 != 0 {
+            let (debit, portee, fumee, moral) = (fini(r)?, fini(r)?, fini(r)?, fini(r)?);
+            let capacite = match r.u32()? {
+                0 => None,
+                n => Some(n),
+            };
             let combustible = match r.u8()? {
                 0 => None,
                 1 => {
@@ -331,10 +361,10 @@ impl TypeConstruction {
                 }
                 _ => return Err(Invalid),
             };
-            if debit <= 0.0 || portee <= 0.0 {
+            if debit <= 0.0 || portee <= 0.0 || fumee < 0.0 || moral < 0.0 {
                 return Err(Invalid);
             }
-            Some(Incinerateur { debit, portee, combustible })
+            Some(Traitement { debit, portee, combustible, capacite, fumee, moral })
         } else {
             None
         };
@@ -389,7 +419,7 @@ impl TypeConstruction {
             franchissable: drapeaux & 1 != 0,
             emplacement,
             hopital,
-            incinerateur,
+            traitement,
             remise,
             solidite,
             obstacle,

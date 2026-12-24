@@ -139,8 +139,11 @@ pub struct TypeZombie {
     pub rayon_relais: f32,
     /// Ticks.
     pub fraicheur_alerte: u32,
-    /// m.
+    /// Portée à laquelle la fumée d'un incendie l'attire, par temps calme (m).
     pub rayon_fumee: f32,
+    /// Vent (m/s), plus de 0, à partir duquel une fumée porte deux fois plus loin sous le vent, et
+    /// plus du tout contre lui (A-16) ; entre les deux, en proportion.
+    pub vent_fumee: f32,
     /// Ticks.
     pub duree_attirance: u32,
     /// m.
@@ -582,6 +585,7 @@ impl TypeZombie {
         w.f32(self.rayon_relais);
         w.u32(self.fraicheur_alerte);
         w.f32(self.rayon_fumee);
+        w.f32(self.vent_fumee);
         w.u32(self.duree_attirance);
         w.f32(self.rayon_contact);
         w.u32(self.delai_zombification);
@@ -615,6 +619,7 @@ impl TypeZombie {
             rayon_relais: fini(r)?,
             fraicheur_alerte: r.u32()?,
             rayon_fumee: fini(r)?,
+            vent_fumee: fini(r)?,
             duree_attirance: r.u32()?,
             rayon_contact: fini(r)?,
             delai_zombification: r.u32()?,
@@ -627,7 +632,7 @@ impl TypeZombie {
         };
         let valide = z.coups >= 0.0 && z.entassement >= 0.0 && z.escalade > 0.0 && z.escalade <= 1.0;
         let vue = (0.0..=z.portee_vue).contains(&z.portee_vue_ville) && z.bati_ville > 0.0 && z.bati_ville <= 1.0;
-        if valide && vue { Ok(z) } else { Err(Invalid) }
+        if valide && vue && z.vent_fumee > 0.0 { Ok(z) } else { Err(Invalid) }
     }
 }
 
