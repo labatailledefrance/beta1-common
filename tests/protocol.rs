@@ -585,6 +585,8 @@ fn ordres() {
             consigne: Consigne::Deballer { depot: 70_000, ressource: 3, quantite: 12.5 },
         },
         ClientMessage::Ordre { unites: vec![7], consigne: Consigne::Transvaser { vers: 30 } },
+        ClientMessage::Ordre { unites: vec![7], consigne: Consigne::Depanner { vehicule: 70_000 } },
+        ClientMessage::Ordre { unites: vec![7], consigne: Consigne::Deteler },
         ClientMessage::Ordre { unites: vec![], consigne: Consigne::Demonter { construction: 70_000, annuler: false } },
         ClientMessage::Ordre { unites: vec![7], consigne: Consigne::Demonter { construction: 4, annuler: true } },
         ClientMessage::Ordre { unites: vec![8, 9, 31], consigne: Consigne::TraiterCorps { site: 70_000 } },
@@ -687,7 +689,7 @@ fn ordres() {
 #[test]
 fn unites_et_tirs() {
     use beta1_common::protocol::{
-        EtatVehicule, ExplosionVue, MAX_UNITES_VUES, PROVISIONS_PLEINES, S_GRAVE, S_INAPTE, SanteVue, TirVue,
+        Attelage, EtatVehicule, ExplosionVue, MAX_UNITES_VUES, PROVISIONS_PLEINES, S_GRAVE, S_INAPTE, SanteVue, TirVue,
         U_EN_MARCHE, U_MORDUE, U_TIRE, UniteVue,
     };
     let u = |numero, but| UniteVue {
@@ -702,7 +704,8 @@ fn unites_et_tirs() {
         tourelle: None,
         sante: None,
     };
-    let vbci = EtatVehicule { carburant: 180, passagers: 9, perte: 40 };
+    let vbci = EtatVehicule { carburant: 180, passagers: 9, perte: 40, attelage: Attelage::Libre };
+    let depanneur = EtatVehicule { attelage: Attelage::Tracteur, ..vbci };
     let tir = TirVue::new(BREST, 150.2, BREST.offset([123.45, -67.8]), true, 3, 1).unwrap();
     assert!((tir.vers().distance(BREST.offset([123.45, -67.8]))) < 0.08);
     assert!(TirVue::new(BREST, 0.0, BREST.offset([3300.0, 0.0]), false, 0, 0).is_none());
@@ -713,9 +716,13 @@ fn unites_et_tirs() {
             u(5, Some(BREST.offset([10.0, 10.0]))),
             UniteVue { drapeaux: U_MORDUE, ..u(6, None) },
             UniteVue { vehicule: Some(vbci), ..u(7, None) },
-            UniteVue { vehicule: Some(vbci), ..u(8, Some(BREST)) },
+            UniteVue { vehicule: Some(depanneur), ..u(8, Some(BREST)) },
             UniteVue { munitions: [Some(87), None, None, None], ..u(9, None) },
-            UniteVue { munitions: [Some(0), None, None, None], vehicule: Some(vbci), ..u(10, Some(BREST)) },
+            UniteVue {
+                munitions: [Some(0), None, None, None],
+                vehicule: Some(EtatVehicule { attelage: Attelage::Remorque, ..vbci }),
+                ..u(10, Some(BREST))
+            },
             // Véhicule à tourelle et quatre armes.
             UniteVue {
                 munitions: [Some(255), Some(10), Some(0), Some(200)],

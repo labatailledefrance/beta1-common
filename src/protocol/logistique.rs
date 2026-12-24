@@ -100,11 +100,15 @@ pub enum GenreAction {
     Deballage = 11,
     /// La fosse commune reçoit un corps.
     Inhumation = 12,
+    /// Le dépanneur attelle un véhicule.
+    Attelage = 13,
+    /// Le véhicule est réparé en atelier.
+    Reparation = 14,
 }
 
 impl GenreAction {
     /// Toutes, dans l'ordre de leur code.
-    pub const TOUTES: [GenreAction; 13] = [
+    pub const TOUTES: [GenreAction; 15] = [
         GenreAction::Chargement,
         GenreAction::Dechargement,
         GenreAction::Carburant,
@@ -118,6 +122,8 @@ impl GenreAction {
         GenreAction::Emballage,
         GenreAction::Deballage,
         GenreAction::Inhumation,
+        GenreAction::Attelage,
+        GenreAction::Reparation,
     ];
 }
 

@@ -826,6 +826,30 @@ fn ressource(r: &mut Reader<'_>, c: &Contenu) -> Result<IdRessource> {
     if (x.0 as usize) < c.ressources.len() { Ok(x) } else { Err(Invalid) }
 }
 
+/// Écrit ce que coûte un chantier ou une réparation : (ressource, quantité).
+fn ecrire_cout(w: &mut Writer, cout: &[(IdRessource, f32)]) {
+    w.varint(cout.len() as u64);
+    for (ressource, quantite) in cout {
+        w.u16(ressource.0);
+        w.f32(*quantite);
+    }
+}
+
+/// Lit ce qu'écrit [`ecrire_cout`] : ressources strictement croissantes, quantités positives.
+fn lire_cout(r: &mut Reader<'_>, c: &Contenu) -> Result<Vec<(IdRessource, f32)>> {
+    let k = r.count()?;
+    let mut cout: Vec<(IdRessource, f32)> = Vec::with_capacity(k / 8);
+    for _ in 0..k {
+        let x = ressource(r, c)?;
+        let quantite = fini(r)?;
+        if quantite <= 0.0 || cout.last().is_some_and(|(p, _)| *p >= x) {
+            return Err(Invalid);
+        }
+        cout.push((x, quantite));
+    }
+    Ok(cout)
+}
+
 fn decode(b: &[u8]) -> Result<Contenu> {
     let mut r = Reader::new(b);
     if &r.bytes::<4>()? != MAGIC || r.u8()? != FORMAT {
