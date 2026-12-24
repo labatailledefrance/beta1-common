@@ -7,11 +7,11 @@ use beta1_common::catalogue::{
     FormationInitiale, Fret, Gabarit, GroupeInitial, Hopital, IdAeronef, IdArme, IdBombe, IdCombustible,
     IdConstruction, IdFormation, IdItineraire, IdNavire, IdRegiment, IdRessource, IdUnite, IdZombie, Inventaire,
     LargageEau, LargageFret, Logement, MAX_EFFECTIF_FORMATION, Motorisation, MunitionArme, NavireInitial, Obstacle,
-    PartEssence, Plan, PontEnvol, Provisions, Regiment, ReglesCtm, ReglesFeu, ReglesGravats, ReglesSante, Remise,
-    Reparation, Scenario, SnleInitial, Solidite, SousEtage, StocksLieux, SurchargeMaree, Textes, TirIndirect,
-    Traitement, TypeAeronef, TypeArme, TypeBombe, TypeCombustible, TypeConstruction, TypeConteneur, TypeEmballage,
-    TypeEssence, TypeFormation, TypeNavire, TypeOuvrage, TypePeuplement, TypeRessource, TypeUnite, TypeZombie,
-    UniteCompte, VoilureFixe, VueDeNuit,
+    PartEssence, Plan, PontEnvol, Provisions, Regiment, ReglesCrateres, ReglesCtm, ReglesFeu, ReglesGravats,
+    ReglesSante, Remise, Reparation, Scenario, SnleInitial, Solidite, SousEtage, StocksLieux, SurchargeMaree, Textes,
+    TirIndirect, Traitement, TypeAeronef, TypeArme, TypeBombe, TypeCombustible, TypeConstruction, TypeConteneur,
+    TypeEmballage, TypeEssence, TypeFormation, TypeNavire, TypeOuvrage, TypePeuplement, TypeRessource, TypeUnite,
+    TypeZombie, UniteCompte, VoilureFixe, VueDeNuit,
 };
 use beta1_common::emprise::{Emprise, genent};
 use beta1_common::geo::{Pos, TileId};
@@ -23,6 +23,8 @@ const ABRI: Abri = Abri { menace: 1.0, rayon_menace: 60.0, pertes: 0.5, portee: 
 
 /// Règles des gravats (B-02).
 const GRAVATS: ReglesGravats = ReglesGravats { etalement: 0.3, hauteur: 1.5, cout: 40 };
+/// Règles des cratères (B-05).
+const CRATERES: ReglesCrateres = ReglesCrateres { profondeur: 0.4, levre: 0.1, etendue: 1.6, bande: 12.0 };
 /// Ce qui abat un feuillu (B-04, G-05).
 const CHUTE: Chute = Chute { seuils: [1.6, 2.0], reponse: 0.2, encombrement: 0.7 };
 
@@ -748,6 +750,7 @@ fn contenu() -> Contenu {
         ],
         feu: Some(FEU),
         gravats: Some(GRAVATS),
+        crateres: Some(CRATERES),
         sante: Some(ReglesSante { eau: IdRessource(2), ..ReglesSante::uniformes(IdRessource(5), 0.5) }),
         textes: vec![Textes { module: "base".into(), chemin: "locales/fr/base.ftl".into(), source: "a = b\n".into() }],
     }
@@ -884,7 +887,7 @@ fn depannage(c: &mut Contenu) -> &mut Depannage {
 
 #[test]
 fn refus() {
-    let cas: [fn(&mut Contenu); 234] = [
+    let cas: &[fn(&mut Contenu)] = &[
         // Vitesse des munitions : obligatoire au tir direct, interdite au tir indirect.
         |c| c.armes[0].munitions[0].vitesse = 0.0,
         |c| c.armes[0].munitions[0].vitesse = f32::NAN,
@@ -936,6 +939,10 @@ fn refus() {
         // Gravats étalés plus loin que la hauteur du bâtiment, ou sans hauteur.
         |c| c.gravats = Some(ReglesGravats { etalement: 1.5, ..GRAVATS }),
         |c| c.gravats = Some(ReglesGravats { hauteur: 0.0, ..GRAVATS }),
+        // Cratère sans profondeur, bourrelet sans étendue, bande sans nombre.
+        |c| c.crateres = Some(ReglesCrateres { profondeur: 0.0, ..CRATERES }),
+        |c| c.crateres = Some(ReglesCrateres { etendue: 1.0, ..CRATERES }),
+        |c| c.crateres = Some(ReglesCrateres { bande: f32::NAN, ..CRATERES }),
         // Seuils du réflexe d'abri.
         |c| c.unites[0].abri.menace = f32::NAN,
         |c| c.unites[0].abri.rayon_menace = -1.0,
@@ -1248,7 +1255,7 @@ fn eau_et_feu() {
     assert_eq!(c.bombe(IdBombe(0)).map(TypeBombe::quantite), Some(1.0));
     assert!(c.armes()[0].lance() && !c.armes()[1].lance());
     assert_eq!(c.feu(), Some(&FEU));
-    assert_eq!(c.gravats(), Some(&GRAVATS));
+    assert_eq!((c.gravats(), c.crateres()), (Some(&GRAVATS), Some(&CRATERES)));
     let cas: &[fn(&mut Contenu)] = &[
         // De l'eau qui explose ; une bombe sans rendement ; un largage sans eau, au sol, trop large.
         |c| c.bombes[3].charge.rendement = 1.0,

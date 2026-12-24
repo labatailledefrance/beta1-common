@@ -27,6 +27,7 @@ mod armes;
 mod bombes;
 mod combustibles;
 mod constructions;
+mod crateres;
 mod emballages;
 mod feu;
 mod formations;
@@ -47,6 +48,7 @@ pub use armes::*;
 pub use bombes::{ArmeNucleaire, Balistique, Charge, Eclats, IdBombe, MAX_TETES, ReglesCtm, TypeBombe};
 pub use combustibles::TypeCombustible;
 pub use constructions::*;
+pub use crateres::ReglesCrateres;
 pub use emballages::{Colis, Emballages, TypeConteneur, TypeEmballage};
 pub use feu::{Ecopage, Extinction, LargageEau, RAYON_MOUILLE_MAX, ReglesFeu};
 pub use formations::*;
@@ -60,7 +62,7 @@ pub use unites::*;
 pub use vue::VueDeNuit;
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 43;
+pub const FORMAT: u8 = 44;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Identifiant d'objet ou de mod : minuscules ASCII, chiffres, tirets, commence par une lettre.
@@ -308,6 +310,8 @@ pub struct Contenu {
     pub feu: Option<ReglesFeu>,
     /// Règles des gravats (le serveur les exige d'un mod qui les déblaie).
     pub gravats: Option<ReglesGravats>,
+    /// Règles des cratères (le serveur les exige d'un mod dont une arme en creuse).
+    pub crateres: Option<ReglesCrateres>,
     /// Textes, dans l'ordre des mods.
     pub textes: Vec<Textes>,
 }
@@ -555,6 +559,10 @@ impl Catalogue {
     pub fn gravats(&self) -> Option<&ReglesGravats> {
         self.contenu.gravats.as_ref()
     }
+    /// Règles des cratères, si un mod les donne.
+    pub fn crateres(&self) -> Option<&ReglesCrateres> {
+        self.contenu.crateres.as_ref()
+    }
     /// Surcharges de marée (A-11).
     pub fn surcharges_marees(&self) -> &[SurchargeMaree] {
         &self.contenu.surcharges_marees
@@ -800,6 +808,7 @@ fn encode(c: &Contenu) -> Vec<u8> {
     }
     feu::ecrire_option(&mut w, c.feu.as_ref(), ReglesFeu::ecrire);
     feu::ecrire_option(&mut w, c.gravats.as_ref(), ReglesGravats::ecrire);
+    feu::ecrire_option(&mut w, c.crateres.as_ref(), ReglesCrateres::ecrire);
     w.varint(c.textes.len() as u64);
     for t in &c.textes {
         w.string(&t.module);
@@ -975,6 +984,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
     }
     c.feu = feu::lire_option(&mut r, ReglesFeu::lire)?;
     c.gravats = feu::lire_option(&mut r, ReglesGravats::lire)?;
+    c.crateres = feu::lire_option(&mut r, ReglesCrateres::lire)?;
     // Inventaires des soldats : leur plein y tient.
     if !inventaire::pleins_valides(&c) {
         return Err(Invalid);

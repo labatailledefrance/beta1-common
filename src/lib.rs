@@ -35,6 +35,7 @@ pub mod carte;
 pub mod catalogue;
 pub mod codec;
 pub mod communes;
+pub mod crateres;
 pub mod emprise;
 mod fichier;
 pub mod formation;
