@@ -1,7 +1,45 @@
-//! État des tiles proches de la vue : feu, corps, constructions, dégâts des bâtiments.
+//! État des tiles proches de la vue : actives, feu, corps, constructions, dégâts des bâtiments.
 
 #[allow(unused_imports)]
 use super::*;
+
+/// Côté (tiles) du carré d'un [`ActivesVues`].
+pub const COTE_ACTIVES: i32 = 32;
+
+/// Tiles actives autour d'une vue (A-01), dans un carré de [`COTE_ACTIVES`] tiles de côté : les seules
+/// dont on voit les zombies. Les autres sont sous le brouillard de guerre.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ActivesVues {
+    /// Tile du coin sud-ouest.
+    pub coin: TileId,
+    /// Un bit par tile, d'ouest en est puis du sud au nord, à partir du poids faible.
+    pub masque: [u8; (COTE_ACTIVES * COTE_ACTIVES / 8) as usize],
+}
+
+impl ActivesVues {
+    /// Le carré centré sur `centre` ; `active` dit si une tile l'est.
+    pub fn autour(centre: TileId, active: impl Fn(TileId) -> bool) -> ActivesVues {
+        let coin = |v: i32| v.wrapping_sub(COTE_ACTIVES / 2);
+        let coin = TileId { ix: coin(centre.ix), iy: coin(centre.iy) };
+        let mut masque = [0; (COTE_ACTIVES * COTE_ACTIVES / 8) as usize];
+        for k in 0..COTE_ACTIVES * COTE_ACTIVES {
+            let (x, y) = (k % COTE_ACTIVES, k / COTE_ACTIVES);
+            if active(TileId { ix: coin.ix.wrapping_add(x), iy: coin.iy.wrapping_add(y) }) {
+                masque[(k / 8) as usize] |= 1 << (k % 8);
+            }
+        }
+        ActivesVues { coin, masque }
+    }
+
+    /// `t` est active ; faux hors du carré.
+    pub fn active(&self, t: TileId) -> bool {
+        let (x, y) = (t.ix.wrapping_sub(self.coin.ix), t.iy.wrapping_sub(self.coin.iy));
+        let k = y.wrapping_mul(COTE_ACTIVES).wrapping_add(x);
+        [x, y].iter().all(|v| (0..COTE_ACTIVES).contains(v)) && self.masque[(k / 8) as usize] >> (k % 8) & 1 != 0
+    }
+}
+
+codec_struct!(ActivesVues { coin: Tuile, masque: Fixes });
 
 /// État d'un bâtiment après le souffle (B-02, G-05) : intact.
 pub const BATIMENT_INTACT: u8 = 0;

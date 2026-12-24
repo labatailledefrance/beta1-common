@@ -38,6 +38,7 @@ fn zombie(id: &str) -> TypeZombie {
         fraicheur_alerte: 60,
         rayon_fumee: 2500.0,
         vent_fumee: 12.0,
+        migration: 0.02,
         duree_attirance: 600,
         rayon_contact: 1.0,
         delai_zombification: 200,
@@ -794,7 +795,7 @@ fn allure_selon_la_meteo() {
 
 #[test]
 fn refus() {
-    let cas: [fn(&mut Contenu); 213] = [
+    let cas: [fn(&mut Contenu); 214] = [
         // Vitesse des munitions : obligatoire au tir direct, interdite au tir indirect.
         |c| c.armes[0].munitions[0].vitesse = 0.0,
         |c| c.armes[0].munitions[0].vitesse = f32::NAN,
@@ -821,6 +822,7 @@ fn refus() {
         },
         // Fumée : un vent de référence nul ne se divise pas.
         |c| c.zombies[0].vent_fumee = 0.0,
+        |c| c.zombies[0].migration = 1.5,
         |c| c.sante.as_mut().unwrap().flou = -1.0,
         |c| c.sante.as_mut().unwrap().corps = IdRessource(6),
         |c| c.constructions.swap(0, 1),

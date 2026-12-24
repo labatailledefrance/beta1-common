@@ -510,6 +510,8 @@ pub enum ServerMessage {
         /// Véhicules et aéronefs, numéros strictement croissants, [`MAX_SUIVIES`] au plus.
         vehicules: Vec<PassagersVue>,
     },
+    /// Tiles actives autour de la vue (A-01), à la connexion puis quand elles changent.
+    Actives(ActivesVues),
     /// Un ordre de ce client, de pose comprise, est perdu (H-02) : à son seul auteur, une fois par
     /// seconde au plus, même s'il en perd davantage.
     OrdrePerdu {
@@ -576,6 +578,7 @@ const S_ACCUSE_DEMANDE: u8 = 25;
 const S_DISSUASION: u8 = 26;
 const S_COUPURES: u8 = 27;
 const S_ORDRE_PERDU: u8 = 28;
+const S_ACTIVES: u8 = 29;
 /// Zones de projection valides (bits de [`Depart::zones`]).
 const ZONES_VALIDES: u8 = (1 << crate::geo::ZONES.len()) - 1;
 
@@ -691,6 +694,7 @@ codec_enum!(ServerMessage {
     // Au moins une tile.
     S_COUPURES => Coupures { tick: U64, tiles: Croissants<Lui, MAX_TILES_COUPURES> } si !tiles.is_empty(),
     S_ORDRE_PERDU => OrdrePerdu { raison: Lui },
+    S_ACTIVES => Actives(actives: Lui),
 });
 
 /// Réponse du serveur au premier message d'un client ; `heure` : heure UTC du

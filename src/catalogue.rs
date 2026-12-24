@@ -144,6 +144,9 @@ pub struct TypeZombie {
     /// Vent (m/s), plus de 0, à partir duquel une fumée porte deux fois plus loin sous le vent, et
     /// plus du tout contre lui (A-16) ; entre les deux, en proportion.
     pub vent_fumee: f32,
+    /// Part des zombies d'une tile inerte qui passent à la tile voisine, par minute, vers un bruit ou
+    /// une fumée à leur portée, de 0 à 1 (A-01).
+    pub migration: f32,
     /// Ticks.
     pub duree_attirance: u32,
     /// m.
@@ -586,6 +589,7 @@ impl TypeZombie {
         w.u32(self.fraicheur_alerte);
         w.f32(self.rayon_fumee);
         w.f32(self.vent_fumee);
+        w.f32(self.migration);
         w.u32(self.duree_attirance);
         w.f32(self.rayon_contact);
         w.u32(self.delai_zombification);
@@ -620,6 +624,7 @@ impl TypeZombie {
             fraicheur_alerte: r.u32()?,
             rayon_fumee: fini(r)?,
             vent_fumee: fini(r)?,
+            migration: fini(r)?,
             duree_attirance: r.u32()?,
             rayon_contact: fini(r)?,
             delai_zombification: r.u32()?,
@@ -632,7 +637,8 @@ impl TypeZombie {
         };
         let valide = z.coups >= 0.0 && z.entassement >= 0.0 && z.escalade > 0.0 && z.escalade <= 1.0;
         let vue = (0.0..=z.portee_vue).contains(&z.portee_vue_ville) && z.bati_ville > 0.0 && z.bati_ville <= 1.0;
-        if valide && vue && z.vent_fumee > 0.0 { Ok(z) } else { Err(Invalid) }
+        let stimuli = z.vent_fumee > 0.0 && (0.0..=1.0).contains(&z.migration);
+        if valide && vue && stimuli { Ok(z) } else { Err(Invalid) }
     }
 }
 
