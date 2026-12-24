@@ -86,7 +86,7 @@ mod tests {
         let nuits = |m: MeteoLocale| (0..30).map(move |j| Conditions::new(hiver + j * 24 * HEURE, BREST, &m));
         assert!(nuits(clair()).all(|c| c.jour == 0.0));
         let lunes: Vec<f32> = nuits(clair()).map(|c| c.lune).collect();
-        assert!(lunes.iter().any(|&l| l == 0.0) && lunes.iter().any(|&l| l > 0.7), "{lunes:?}");
+        assert!(lunes.contains(&0.0) && lunes.iter().any(|&l| l > 0.7), "{lunes:?}");
         assert!(nuits(MeteoLocale { nuages: 100, ..clair() }).all(|c| c.lune == 0.0), "couvert : nuit noire");
         let c = |lune| Conditions { jour: 0.0, lune, visibilite: 30_000.0 };
         assert_eq!(c(0.0).distance(400.0, Some(YEUX)), 50.0);
