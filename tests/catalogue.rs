@@ -1,8 +1,8 @@
 //! Catalogue compilé : aller-retour, hash, refus du décodage strict.
 
 use beta1_common::catalogue::{
-    AeronefInitial, ArmeDeBord, ArmeNucleaire, Balistique, Catalogue, Categorie, Charge, ChargePont, Chargement,
-    ClasseItineraire, ConstructionInitiale, Contenance, Contenu, DepotInitial, Dotation, Echelon, Eclats,
+    Abri, AeronefInitial, ArmeDeBord, ArmeNucleaire, Balistique, Catalogue, Categorie, Charge, ChargePont, Chargement,
+    ClasseItineraire, ConstructionInitiale, Contenance, Contenu, Demolition, DepotInitial, Dotation, Echelon, Eclats,
     ElementFormation, ElementPlan, Emballages, Emplacement, FormationInitiale, Fret, Gabarit, GroupeInitial, Hopital,
     IdAeronef, IdArme, IdBombe, IdCombustible, IdConstruction, IdFormation, IdItineraire, IdNavire, IdRegiment,
     IdRessource, IdUnite, IdZombie, Inventaire, LargageFret, MAX_EFFECTIF_FORMATION, Motorisation, MunitionArme,
@@ -60,6 +60,11 @@ const FOUR: Traitement =
     Traitement { debit: 30.0, portee: 4000.0, combustible: None, capacite: None, fumee: 1000.0, moral: 2.5 };
 const FOSSE: Traitement =
     Traitement { debit: 240.0, portee: 2500.0, combustible: None, capacite: Some(800), fumee: 0.0, moral: 1.5 };
+
+/// Réflexe d'abri (D-02) : autant de zombies que de membres, un seul quand la moitié est tombée.
+const ABRI: Abri = Abri { menace: 1.0, rayon_menace: 60.0, pertes: 0.5, portee: 150.0 };
+/// Une charge de démolition (D-02).
+const DEMOLITION: Demolition = Demolition { bombe: IdBombe(0), delai: 90.0 };
 
 fn contenu() -> Contenu {
     Contenu {
@@ -301,6 +306,7 @@ fn contenu() -> Contenu {
                 vitesse_marche: 1.4,
                 vitesse_course: 3.5,
                 seuil_alerte: 0.25,
+                abri: ABRI,
                 armes: vec![Dotation { arme: IdArme(0), coups: [300, 0, 0, 0] }],
                 vehicule: None,
                 sanitaire: false,
@@ -322,6 +328,7 @@ fn contenu() -> Contenu {
                 vitesse_marche: 1.4,
                 vitesse_course: 3.5,
                 seuil_alerte: 0.25,
+                abri: ABRI,
                 armes: vec![],
                 vehicule: None,
                 sanitaire: true,
@@ -343,6 +350,7 @@ fn contenu() -> Contenu {
                 vitesse_marche: 8.0,
                 vitesse_course: 25.0,
                 seuil_alerte: 0.25,
+                abri: ABRI,
                 armes: vec![
                     Dotation { arme: IdArme(1), coups: [400, 50, 0, 0] },
                     Dotation { arme: IdArme(0), coups: [0; 4] },
@@ -584,6 +592,7 @@ fn contenu() -> Contenu {
                 hopital: None,
                 traitement: None,
                 remise: None,
+                demolition: Some(DEMOLITION),
                 solidite: solidite(60_000.0),
                 obstacle: Obstacle { cout: 200, traversee: None },
                 depot: None,
@@ -605,6 +614,7 @@ fn contenu() -> Contenu {
                 hopital: Some(Hopital { lits: 4, rayon: 40.0 }),
                 traitement: Some(Traitement { combustible: Some((IdRessource(1), 0.5)), ..FOUR }),
                 remise: Some(Remise::Pont),
+                demolition: None,
                 solidite: solidite(5000.0),
                 obstacle: Obstacle { cout: 0, traversee: Some(1.0) },
                 depot: Some(40.0),
@@ -626,6 +636,7 @@ fn contenu() -> Contenu {
                 hopital: None,
                 traitement: Some(FOSSE),
                 remise: None,
+                demolition: None,
                 solidite: solidite(20_000.0),
                 obstacle: Obstacle { cout: 4, traversee: Some(0.2) },
                 depot: None,
@@ -728,6 +739,7 @@ fn aller_retour() {
     assert_eq!(d.constructions()[2].solidite, solidite(20_000.0));
     assert_eq!(d.constructions()[2].obstacle, Obstacle { cout: 4, traversee: Some(0.2) });
     assert_eq!([0, 1, 2].map(|k| d.constructions()[k].depot), [None, Some(40.0), None]);
+    assert_eq!(d.constructions()[0].demolition, Some(DEMOLITION));
     // Franchissable et plus haute que l'œil, elle passe par-dessus les autres : plus rien ne se gêne.
     let mur = &d.constructions()[0];
     let filet = TypeConstruction { franchissable: true, ..mur.clone() };
@@ -774,11 +786,23 @@ fn hash_change_avec_le_contenu() {
 }
 
 /// La pluie ralentit les roues hors route, la neige et le verglas sur la route (A-11).
+/// Le réflexe d'abri (D-02) : débordé, ou réduit de moitié devant un seul zombie ; jamais sans.
+#[test]
+fn abri_selon_la_menace_et_les_pertes() {
+    let decide = |n, zombies| ABRI.decide(n, 8, zombies);
+    assert_eq!([0, 7, 8].map(|z| decide(8, z)), [false, false, true]);
+    assert_eq!([0, 4, 5].map(|z| decide(5, z)), [false, false, true]);
+    assert_eq!([0, 1].map(|z| decide(4, z)), [false, true]);
+    // Sans seuil de pertes, seul le nombre compte ; sans effectif connu, aussi.
+    assert!(!Abri { pertes: 1.0, ..ABRI }.decide(2, 8, 1));
+    assert!(!ABRI.decide(4, 0, 1));
+}
+
 #[test]
 fn une_fosse_commune_ne_se_demonte_pas() {
     let c = Catalogue::new(contenu()).unwrap();
     let demontables: Vec<bool> = c.constructions().iter().map(|t| t.demontable()).collect();
-    assert_eq!(demontables, [true, true, false], "ni site, incinérateur, fosse");
+    assert_eq!(demontables, [true, true, false], "charge, incinérateur, fosse");
 }
 
 #[test]
@@ -795,7 +819,7 @@ fn allure_selon_la_meteo() {
 
 #[test]
 fn refus() {
-    let cas: [fn(&mut Contenu); 214] = [
+    let cas: [fn(&mut Contenu); 223] = [
         // Vitesse des munitions : obligatoire au tir direct, interdite au tir indirect.
         |c| c.armes[0].munitions[0].vitesse = 0.0,
         |c| c.armes[0].munitions[0].vitesse = f32::NAN,
@@ -832,6 +856,17 @@ fn refus() {
         |c| c.constructions[0].niveaux = 5,
         // Une remise en état empilable.
         |c| c.constructions[2].remise = Some(Remise::Cratere),
+        // Une charge de démolition empilable, qui remet aussi en état, inconnue, nucléaire, sans délai.
+        |c| c.constructions[2].demolition = Some(DEMOLITION),
+        |c| c.constructions[1].demolition = Some(DEMOLITION),
+        |c| c.constructions[0].demolition = Some(Demolition { bombe: IdBombe(99), ..DEMOLITION }),
+        |c| c.constructions[0].demolition = Some(Demolition { bombe: IdBombe(1), ..DEMOLITION }),
+        |c| c.constructions[0].demolition = Some(Demolition { delai: 0.0, ..DEMOLITION }),
+        // Seuils du réflexe d'abri.
+        |c| c.unites[0].abri.menace = f32::NAN,
+        |c| c.unites[0].abri.rayon_menace = -1.0,
+        |c| c.unites[0].abri.pertes = 1.5,
+        |c| c.unites[0].abri.portee = -1.0,
         // Barre de vie : sans points, seuils nuls ou inversés, démontage sans durée, qui rend plus
         // que le coût ; zombie qui réparerait.
         |c| c.constructions[0].solidite.points = 0.0,

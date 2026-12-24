@@ -186,6 +186,10 @@ pub const C_BLOQUE: u8 = 8;
 /// avancement baisse, puis elle disparaît.
 pub const C_DEMONTAGE: u8 = 16;
 
+/// Drapeau d'une charge de démolition bâtie, seul : amorcée, elle explose bientôt (D-02). Il n'y a
+/// plus rien à y faire, ni réparation, ni démontage.
+pub const C_AMORCEE: u8 = 32;
+
 /// Barre de vie d'une construction intacte.
 pub const INTACTE: u8 = 255;
 
@@ -224,7 +228,12 @@ pub struct ConstructionVue {
 impl ConstructionVue {
     /// On y travaille, ou elle attend qu'on y travaille : chantier, réparation, démontage.
     pub fn ouverte(&self) -> bool {
-        self.avancement < BATIE || self.vie < INTACTE || self.drapeaux & C_DEMONTAGE != 0
+        !self.amorcee() && (self.avancement < BATIE || self.vie < INTACTE || self.drapeaux & C_DEMONTAGE != 0)
+    }
+
+    /// Une charge de démolition amorcée ([`C_AMORCEE`]).
+    pub fn amorcee(&self) -> bool {
+        self.drapeaux & C_AMORCEE != 0
     }
 }
 
@@ -343,10 +352,10 @@ impl Numerote for ConstructionVue {
         let [cap, niveau, avancement, drapeaux, vie] = r.bytes::<5>()?;
         let c = ConstructionVue { numero, genre, local, cap, niveau, avancement, drapeaux, vie };
         let valide = niveau < crate::catalogue::MAX_NIVEAUX
-            && drapeaux & !(C_MATERIAUX | C_BATISSEURS | C_OCCUPEE | C_BLOQUE | C_DEMONTAGE) == 0
+            && drapeaux & !(C_MATERIAUX | C_BATISSEURS | C_OCCUPEE | C_BLOQUE | C_DEMONTAGE | C_AMORCEE) == 0
             && vie > 0
             && (avancement == BATIE || vie == INTACTE)
-            && (c.ouverte() || drapeaux == 0);
+            && (c.ouverte() || drapeaux == 0 || (drapeaux == C_AMORCEE && avancement == BATIE));
         if !valide {
             return Err(Invalid);
         }

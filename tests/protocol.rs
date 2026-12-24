@@ -1180,8 +1180,8 @@ fn corps() {
 #[test]
 fn constructions_et_depots() {
     use beta1_common::protocol::{
-        BATIE, C_BATISSEURS, C_BLOQUE, C_DEMONTAGE, C_MATERIAUX, ConstructionVue, ConstructionsTile, ConteneurVue,
-        DepotVue, EmballeVue, FosseVue, INTACTE, MAX_CONTENEURS_VUS, MAX_DEPOTS_VUS, MAX_LOTS_CONTENEUR,
+        BATIE, C_AMORCEE, C_BATISSEURS, C_BLOQUE, C_DEMONTAGE, C_MATERIAUX, ConstructionVue, ConstructionsTile,
+        ConteneurVue, DepotVue, EmballeVue, FosseVue, INTACTE, MAX_CONTENEURS_VUS, MAX_DEPOTS_VUS, MAX_LOTS_CONTENEUR,
         MAX_TILES_CONSTRUCTIONS, ManqueChantier,
     };
     let c = |numero, avancement, drapeaux| ConstructionVue {
@@ -1236,7 +1236,15 @@ fn constructions_et_depots() {
         tick: 1,
         tiles: (0..MAX_TILES_CONSTRUCTIONS as i32 + 1).map(|ix| t(ix, vec![])).collect(),
     });
-    refuse(ServerMessage::Constructions { tick: 1, tiles: vec![t(1, vec![c(5, 0, 32)])] });
+    let seule = |c| ServerMessage::Constructions { tick: 1, tiles: vec![t(1, vec![c])] };
+    refuse(seule(c(5, 0, 64)));
+    // Une charge amorcée est bâtie, même endommagée, et n'a pas d'autre drapeau : plus rien à y faire.
+    for x in [c(5, BATIE, C_AMORCEE), abimee(5, C_AMORCEE)] {
+        assert!(x.amorcee() && !x.ouverte());
+        assert!(ServerMessage::decode(&seule(x).encode()).is_ok());
+    }
+    refuse(seule(c(5, 12, C_AMORCEE)));
+    refuse(seule(c(5, BATIE, C_AMORCEE | C_DEMONTAGE)));
     // Barre de vie vide, ou celle d'un chantier entamée.
     refuse(ServerMessage::Constructions {
         tick: 1,
