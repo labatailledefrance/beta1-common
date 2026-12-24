@@ -6,11 +6,12 @@ use beta1_common::catalogue::{
     ElementFormation, ElementPlan, Emballages, Emplacement, FormationInitiale, Fret, Gabarit, GroupeInitial, Hopital,
     IdAeronef, IdArme, IdBombe, IdCombustible, IdConstruction, IdFormation, IdItineraire, IdNavire, IdRegiment,
     IdRessource, IdUnite, IdZombie, Incinerateur, Inventaire, LargageFret, MAX_EFFECTIF_FORMATION, Motorisation,
-    MunitionArme, NavireInitial, Plan, PontEnvol, Provisions, Regiment, ReglesCtm, ReglesSante, Remise, Scenario,
-    SnleInitial, Solidite, StocksLieux, SurchargeMaree, Textes, TirIndirect, TypeAeronef, TypeArme, TypeBombe,
-    TypeCombustible, TypeConstruction, TypeConteneur, TypeEmballage, TypeFormation, TypeNavire, TypeOuvrage,
+    MunitionArme, NavireInitial, Obstacle, Plan, PontEnvol, Provisions, Regiment, ReglesCtm, ReglesSante, Remise,
+    Scenario, SnleInitial, Solidite, StocksLieux, SurchargeMaree, Textes, TirIndirect, TypeAeronef, TypeArme,
+    TypeBombe, TypeCombustible, TypeConstruction, TypeConteneur, TypeEmballage, TypeFormation, TypeNavire, TypeOuvrage,
     TypeRessource, TypeUnite, TypeZombie, UniteCompte, VoilureFixe,
 };
+use beta1_common::emprise::{Emprise, genent};
 use beta1_common::geo::{Pos, TileId};
 
 fn zombie(id: &str) -> TypeZombie {
@@ -38,6 +39,8 @@ fn zombie(id: &str) -> TypeZombie {
         souffle_letal: 50.0,
         morsure_interieur: 0.2,
         coups: 1.0,
+        entassement: 16.0,
+        escalade: 0.25,
     }
 }
 
@@ -562,6 +565,8 @@ fn contenu() -> Contenu {
                 incinerateur: None,
                 remise: None,
                 solidite: solidite(60_000.0),
+                obstacle: Obstacle { cout: 200, traversee: None },
+                depot: None,
             },
             TypeConstruction {
                 id: "emplacement-avion".into(),
@@ -585,6 +590,8 @@ fn contenu() -> Contenu {
                 }),
                 remise: Some(Remise::Pont),
                 solidite: solidite(5000.0),
+                obstacle: Obstacle { cout: 0, traversee: Some(1.0) },
+                depot: Some(40.0),
             },
             TypeConstruction {
                 id: "hesco".into(),
@@ -604,6 +611,8 @@ fn contenu() -> Contenu {
                 incinerateur: Some(Incinerateur { debit: 12.0, portee: 2500.0, combustible: None }),
                 remise: None,
                 solidite: solidite(20_000.0),
+                obstacle: Obstacle { cout: 4, traversee: Some(0.2) },
+                depot: None,
             },
         ],
         plans: vec![Plan {
@@ -701,7 +710,17 @@ fn aller_retour() {
     assert!(d.construction(IdConstruction(3)).is_none());
     assert_eq!(d.constructions()[2].niveaux, 2);
     assert_eq!(d.constructions()[2].solidite, solidite(20_000.0));
+    assert_eq!(d.constructions()[2].obstacle, Obstacle { cout: 4, traversee: Some(0.2) });
+    assert_eq!([0, 1, 2].map(|k| d.constructions()[k].depot), [None, Some(40.0), None]);
+    // Franchissable et plus haute que l'œil, elle passe par-dessus les autres : plus rien ne se gêne.
+    let mur = &d.constructions()[0];
+    let filet = TypeConstruction { franchissable: true, ..mur.clone() };
+    let ici = Emprise::de(mur, Pos::new(144, 6830, 0.0, 0.0), 0);
+    assert!(!mur.par_dessus() && genent((mur, &ici), (mur, &ici)));
+    assert!(filet.par_dessus() && !genent((mur, &ici), (&filet, &ici)));
     assert_eq!(d.zombie(IdZombie(0)).map(|z| z.coups), Some(1.0));
+    // Un tas deux fois plus haut : quatre fois plus de zombies et de corps.
+    assert_eq!([0.0, 1.0, 2.0, -1.0].map(|h| d.zombies()[0].tas_pour(h)), [0.0, 16.0, 64.0, 0.0]);
     let e = d.construction(IdConstruction(1)).unwrap();
     assert!(e.franchissable);
     assert_eq!(e.emplacement.map(|x| x.portee), Some(300.0));
@@ -738,7 +757,7 @@ fn hash_change_avec_le_contenu() {
 
 #[test]
 fn refus() {
-    let cas: [fn(&mut Contenu); 193] = [
+    let cas: [fn(&mut Contenu); 200] = [
         // Vitesse des munitions : obligatoire au tir direct, interdite au tir indirect.
         |c| c.armes[0].munitions[0].vitesse = 0.0,
         |c| c.armes[0].munitions[0].vitesse = f32::NAN,
@@ -782,6 +801,14 @@ fn refus() {
         |c| c.constructions[0].solidite.recuperation = 1.5,
         |c| c.constructions[0].solidite.recuperation = -0.1,
         |c| c.zombies[0].coups = -1.0,
+        // Obstacle et entassement (A-05) ; dépôt sans rayon.
+        |c| c.zombies[0].entassement = -1.0,
+        |c| c.zombies[0].escalade = 0.0,
+        |c| c.zombies[0].escalade = 1.5,
+        |c| c.constructions[0].obstacle.traversee = Some(1.5),
+        |c| c.constructions[0].obstacle.traversee = Some(-0.5),
+        |c| c.constructions[0].obstacle.traversee = Some(f32::NAN),
+        |c| c.constructions[0].depot = Some(0.0),
         |c| c.constructions[0].cout[0].1 = 0.0,
         |c| c.constructions[0].cout = vec![(IdRessource(1), 1.0), (IdRessource(0), 1.0)],
         |c| c.constructions[0].batisseurs = vec![IdUnite(1), IdUnite(0)],

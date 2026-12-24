@@ -1387,8 +1387,8 @@ fn munitions_en_vol() {
         explosions: vec![],
         munitions: vec![m(20), m(21), MunitionVue { tireur: u32::MAX, reste: 0, hauteur: 0, ..m(4000) }],
         plateformes: vec![
-            PlateformeVue { numero: 30, pos: BREST, hauteur: 3000, ressource: 4 },
-            PlateformeVue { numero: 4001, pos: BREST.offset([-20.0, 5.0]), hauteur: 0, ressource: 65_535 },
+            PlateformeVue { numero: 30, pos: BREST, hauteur: 3000, ressource: 4, cap: 200 },
+            PlateformeVue { numero: 4001, pos: BREST.offset([-20.0, 5.0]), hauteur: 0, ressource: 65_535, cap: 0 },
         ],
         batiments: vec![],
     };
@@ -1411,7 +1411,7 @@ fn munitions_en_vol() {
     };
     assert!(ServerMessage::decode(&trop.encode()).is_err());
     // Trop de plateformes : refusé.
-    let p = |numero| PlateformeVue { numero, pos: BREST, hauteur: 10, ressource: 0 };
+    let p = |numero| PlateformeVue { numero, pos: BREST, hauteur: 10, ressource: 0, cap: 0 };
     let trop = ServerMessage::Unites {
         tick: 1,
         unites: vec![],

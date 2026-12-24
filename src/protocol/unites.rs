@@ -234,6 +234,8 @@ pub struct PlateformeVue {
     pub hauteur: u16,
     /// Ressource qu'elle porte (indice dans les ressources du catalogue).
     pub ressource: u16,
+    /// Cap de son axe (1/256 de tour depuis l'est, sens direct) : celui de la construction au sol.
+    pub cap: u8,
 }
 
 /// Un bâtiment occupé vu par le client (B-02) : ses humains, par leur numéro, et le
@@ -658,9 +660,10 @@ impl Numerote for PlateformeVue {
         w.pos(self.pos);
         w.u16(self.hauteur);
         w.u16(self.ressource);
+        w.u8(self.cap);
     }
     fn lire_reste(r: &mut Reader<'_>, numero: u32) -> Result<PlateformeVue> {
-        Ok(PlateformeVue { numero, pos: r.pos()?, hauteur: r.u16()?, ressource: r.u16()? })
+        Ok(PlateformeVue { numero, pos: r.pos()?, hauteur: r.u16()?, ressource: r.u16()?, cap: r.u8()? })
     }
 }
 
