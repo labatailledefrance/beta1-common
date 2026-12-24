@@ -478,13 +478,18 @@ pub struct CratereVue {
     pub coupe: bool,
 }
 
+/// Tabliers au plus d'un [`PontVue`].
+pub const MAX_TABLIERS_PONT: usize = 64;
+
 /// Un pont (une traversée) touché par le souffle, vu par le client, dans la tile de son milieu.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct PontVue {
     /// Milieu, en position locale de la tile.
     pub local: [f32; 2],
     /// État : [`PONT_ENDOMMAGE`] ou [`PONT_DETRUIT`] ; un pont seulement entamé n'est pas envoyé.
     pub etat: u8,
+    /// Ses tabliers : identifiants de la BD TOPO, ceux des ponts des tiles ; [`MAX_TABLIERS_PONT`] au plus.
+    pub tabliers: Vec<u64>,
 }
 
 /// Cratères et ponts touchés d'une tile (B-05) ; deux listes vides : il n'y en a plus.
@@ -501,7 +506,8 @@ pub struct CoupuresTile {
 impl CoupuresTile {
     /// Taille encodée (octets), au plus.
     pub fn taille(&self) -> usize {
-        8 + 6 + self.crateres.len() * 13 + self.ponts.len() * 9
+        let ponts: usize = self.ponts.iter().map(|p| 10 + 8 * p.tabliers.len()).sum();
+        8 + 6 + self.crateres.len() * 13 + ponts
     }
 }
 
@@ -513,7 +519,11 @@ fn dans_la_tile(p: &[f32; 2]) -> bool {
 codec_struct!(CratereVue { local: Paire<F32>, rayon: F32, coupe: Booleen }
     si dans_la_tile(&local) && rayon > 0.0 && rayon <= 500.0);
 
-codec_struct!(PontVue { local: Paire<F32>, etat: OctetDans<PONT_ENDOMMAGE, PONT_DETRUIT> } si dans_la_tile(&local));
+codec_struct!(PontVue {
+    local: Paire<F32>,
+    etat: OctetDans<PONT_ENDOMMAGE, PONT_DETRUIT>,
+    tabliers: ListeCourte<U64, MAX_TABLIERS_PONT>,
+} si dans_la_tile(&local));
 
 codec_struct!(CoupuresTile {
     tile: Tuile,

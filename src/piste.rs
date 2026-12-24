@@ -67,7 +67,41 @@ impl Piste {
 
     /// Milieu, dans le monde, la piste étant rangée dans `tile`.
     pub fn milieu(&self, tile: TileId) -> Pos {
-        Pos { tile, local: self.centre }
+        Pos { tile, local: self.centre }.normalized()
+    }
+
+    /// Ce qu'il en reste d'utilisable sous des cratères (B-05) : son plus long tronçon qu'aucun
+    /// n'entame à moins de `bande` m de l'axe ; `None` sous [`LONGUEUR_MIN`]. `crateres` : centre et
+    /// rayon (m) de chacun, dans un ordre quelconque.
+    pub fn utilisable(
+        &self,
+        tile: TileId,
+        crateres: impl IntoIterator<Item = (Pos, f32)>,
+        bande: f32,
+    ) -> Option<Piste> {
+        let (milieu, demi) = (self.milieu(tile), self.longueur / 2.0);
+        // Morceaux d'axe que les cratères prennent (abscisses depuis le milieu).
+        let mut pris: Vec<[f32; 2]> = crateres
+            .into_iter()
+            .filter_map(|(p, rayon)| {
+                let v = milieu.vector_to(p);
+                let s = v[0] * self.axe[0] + v[1] * self.axe[1];
+                let ecart = (v[1] * self.axe[0] - v[0] * self.axe[1]).abs();
+                (ecart < bande + rayon && s.abs() < demi + rayon).then_some([s - rayon, s + rayon])
+            })
+            .collect();
+        pris.sort_unstable_by(|a, b| a[0].total_cmp(&b[0]).then(a[1].total_cmp(&b[1])));
+        let (mut debut, mut meilleur) = (-demi, [0.0, 0.0]);
+        for [a, b] in pris.into_iter().chain([[demi, demi]]) {
+            if a - debut > meilleur[1] - meilleur[0] {
+                meilleur = [debut, a];
+            }
+            debut = debut.max(b);
+        }
+        let [a, b] = meilleur;
+        let s = (a + b) / 2.0;
+        let centre = [self.centre[0] + self.axe[0] * s, self.centre[1] + self.axe[1] * s];
+        (b - a > LONGUEUR_MIN).then_some(Piste { centre, axe: self.axe, longueur: b - a })
     }
 
     /// Abscisse de `p` le long de l'axe, depuis le milieu, bornée aux bouts de la piste (m).
@@ -221,6 +255,30 @@ mod tests {
         let sens = p.face_au_vent([5.0, 0.0]);
         assert!(sens[0] < 0.0);
         assert!(p.seuil(t, sens).distance(bout_est) < 1.0);
+    }
+
+    #[test]
+    fn des_crateres_ne_laissent_que_le_plus_long_troncon() {
+        let t = tile();
+        let p = Piste { centre: [0.0, 0.0], axe: [1.0, 0.0], longueur: 1000.0 };
+        let a = |x: f32, y: f32| (Pos { tile: t, local: [x, y] }.normalized(), 4.0);
+        let reste = |crateres: &[(Pos, f32)]| p.utilisable(t, crateres.iter().copied(), 15.0);
+        assert_eq!(reste(&[]), Some(p));
+        // À côté de la bande, ou au-delà du bout : rien ne change.
+        assert_eq!(reste(&[a(100.0, 19.5), a(100.0, -30.0), a(510.0, 0.0)]), Some(p));
+        // Un trou à 200 m à l'est du milieu, de part et d'autre de l'axe : il reste 696 m à l'ouest.
+        for y in [0.0, 18.0, -18.0] {
+            let r = reste(&[a(200.0, y)]).unwrap();
+            assert_eq!((r.longueur, r.centre, r.axe), (696.0, [-152.0, 0.0], p.axe));
+        }
+        // Un chapelet : l'ordre ne compte pas, les trous qui se chevauchent non plus.
+        let l = [a(200.0, 0.0), a(-300.0, 0.0), a(-297.0, 5.0), a(-100.0, 0.0)];
+        let r = reste(&l).unwrap();
+        assert_eq!((r.longueur, r.centre), (296.0, [352.0, 0.0]));
+        assert_eq!(reste(&[l[3], l[1], l[0], l[2]]), Some(r));
+        // Tous les 90 m : plus une piste.
+        let partout: Vec<_> = (-5..=5).map(|k| a(k as f32 * 90.0, 0.0)).collect();
+        assert_eq!(reste(&partout), None);
     }
 
     #[test]

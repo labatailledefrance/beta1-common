@@ -242,11 +242,13 @@ pub enum RefusChantier {
     Incinerateur = 5,
     /// Remise en état sans rien à remettre en état sous son emprise : ni cratère, ni pont touché, ni gravats.
     Rien = 6,
+    /// Un cratère sous l'emprise : le génie le comble d'abord (B-05).
+    Cratere = 7,
 }
 
 impl RefusChantier {
     /// Tous les refus, dans l'ordre de leur code.
-    pub const TOUS: [RefusChantier; 7] = [
+    pub const TOUS: [RefusChantier; 8] = [
         RefusChantier::Inconnu,
         RefusChantier::Terrain,
         RefusChantier::Occupee,
@@ -254,6 +256,7 @@ impl RefusChantier {
         RefusChantier::Piste,
         RefusChantier::Incinerateur,
         RefusChantier::Rien,
+        RefusChantier::Cratere,
     ];
 }
 
