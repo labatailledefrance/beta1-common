@@ -52,6 +52,11 @@ pub fn etages(b: &Building) -> u32 {
     b.height_dm.map_or(1, |h| ((h as f32 / 10.0 / ETAGE).round() as u32).max(1))
 }
 
+/// Hauteur (m) : celle de la BD TOPO, sinon celle de ses étages.
+pub fn hauteur(b: &Building) -> f32 {
+    b.height_dm.map_or(etages(b) as f32 * ETAGE, |h| h as f32 / 10.0)
+}
+
 /// Le bâtiment peut s'occuper : une porte, et pas une construction légère.
 pub fn occupable(b: &Building) -> bool {
     !b.light && b.door.is_some()
@@ -99,5 +104,6 @@ mod tests {
         assert!(!occupable(&sans_porte));
         let trois = Building { floors: Some(3), ..maison() };
         assert_eq!(capacite(&trois), 60);
+        assert_eq!((hauteur(&b), hauteur(&Building { height_dm: None, ..trois })), (6.5, 9.0));
     }
 }

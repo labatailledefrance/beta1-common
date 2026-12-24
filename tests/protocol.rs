@@ -1889,7 +1889,7 @@ fn organigramme() {
 
 #[test]
 fn nucleaire_tir_et_degats() {
-    use beta1_common::protocol::{DegatsTile, ExplosionNucleaire, MAX_TILES_DEGATS};
+    use beta1_common::protocol::{DegatsTile, ExplosionNucleaire, MAX_TILES_DEGATS, Plages};
     let m = ServerMessage::Nucleaire {
         explosions: vec![ExplosionNucleaire {
             pos: BREST,
@@ -1907,6 +1907,7 @@ fn nucleaire_tir_et_degats() {
         tile: TileId { ix, iy: 6839 },
         etats: (0..n).map(|k| (k % 4) as u8).collect(),
         feux: (0..n).map(|k| (k % 3) as u8).collect(),
+        deblayees: Plages::depuis((0..n as u32).filter(|k| k % 7 < 4)),
     };
     let m = ServerMessage::Degats { tick: 9, tiles: vec![t(146, 0), t(147, 5), t(148, 1000)] };
     let b = m.encode();

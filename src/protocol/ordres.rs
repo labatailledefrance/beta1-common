@@ -240,7 +240,7 @@ pub enum RefusChantier {
     Piste = 4,
     /// Incinérateur dans une commune qui en a déjà un.
     Incinerateur = 5,
-    /// Remise en état sans rien à remettre en état sous son emprise : ni cratère, ni pont touché.
+    /// Remise en état sans rien à remettre en état sous son emprise : ni cratère, ni pont touché, ni gravats.
     Rien = 6,
 }
 
