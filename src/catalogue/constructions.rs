@@ -64,6 +64,8 @@ pub struct TypeConstruction {
     pub emplacement: Option<Emplacement>,
     /// Hôpital de campagne : on y opère les blessés graves (A-18).
     pub hopital: Option<Hopital>,
+    /// Tente, abri modulaire : des personnes s'y abritent (A-17).
+    pub logement: Option<Logement>,
     /// Site de traitement des corps (A-16) : incinérateur, un par commune au plus, ou fosse commune.
     pub traitement: Option<Traitement>,
     /// Remise en état (B-05) : bâtie, elle remet en état ce que couvre son emprise, puis
@@ -149,6 +151,16 @@ pub struct Hopital {
     /// Blessés opérés à la fois, au plus.
     pub lits: u16,
     /// Rayon où il prend les blessés (m).
+    pub rayon: f32,
+}
+
+/// Ce qu'une tente ou un abri modulaire a de plus qu'une autre construction (A-17) : ceux qui se
+/// tiennent autour, à l'arrêt, sont comptés dedans, à l'abri du froid et de la chaleur.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Logement {
+    /// Personnes abritées à la fois, au plus.
+    pub places: u16,
+    /// Rayon où elle les prend (m).
     pub rayon: f32,
 }
 
@@ -252,7 +264,8 @@ impl TypeConstruction {
             | if self.hopital.is_some() { 4 } else { 0 }
             | if self.traitement.is_some() { 8 } else { 0 }
             | if self.remise.is_some() { 16 } else { 0 }
-            | if self.depot.is_some() { 32 } else { 0 });
+            | if self.depot.is_some() { 32 } else { 0 }
+            | if self.logement.is_some() { 64 } else { 0 });
         if let Some(e) = self.emplacement {
             w.f32(e.portee);
             w.u8(e.gabarit as u8);
@@ -260,6 +273,10 @@ impl TypeConstruction {
         if let Some(h) = self.hopital {
             w.u16(h.lits);
             w.f32(h.rayon);
+        }
+        if let Some(l) = self.logement {
+            w.u16(l.places);
+            w.f32(l.rayon);
         }
         if let Some(t) = self.traitement {
             for v in [t.debit, t.portee, t.fumee, t.moral] {
@@ -322,7 +339,7 @@ impl TypeConstruction {
         let duree = fini(r)?;
         let portee_materiaux = fini(r)?;
         let drapeaux = r.u8()?;
-        if drapeaux & !63 != 0 {
+        if drapeaux & !127 != 0 {
             return Err(Invalid);
         }
         let emplacement = if drapeaux & 2 != 0 {
@@ -343,6 +360,10 @@ impl TypeConstruction {
         } else {
             None
         };
+        let logement = if drapeaux & 64 != 0 { Some(Logement { places: r.u16()?, rayon: fini(r)? }) } else { None };
+        if logement.is_some_and(|l| l.places == 0 || l.rayon <= 0.0) {
+            return Err(Invalid);
+        }
         let traitement = if drapeaux & 8 != 0 {
             let (debit, portee, fumee, moral) = (fini(r)?, fini(r)?, fini(r)?, fini(r)?);
             let capacite = match r.u32()? {
@@ -419,6 +440,7 @@ impl TypeConstruction {
             franchissable: drapeaux & 1 != 0,
             emplacement,
             hopital,
+            logement,
             traitement,
             remise,
             solidite,

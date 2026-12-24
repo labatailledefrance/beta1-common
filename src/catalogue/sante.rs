@@ -58,6 +58,8 @@ regles_sante! {
         vetements,
         /// Couvertures : protègent du froid (une par personne).
         couvertures,
+        /// Bois : chauffe un abri quand il fait froid.
+        bois,
         /// Corps : ce que ramasse la décontamination.
         corps,
     }
@@ -190,8 +192,24 @@ regles_sante! {
         protection_vetements,
         /// Part du froid qu'enlèvent les couvertures.
         protection_couvertures,
-        /// Part du froid qu'enlève un abri (à bord).
+        /// Part du froid et de la chaleur qu'enlève un abri (bâtiment, tente, abri modulaire).
         protection_abri,
+        /// Part du froid qu'enlève un abri chauffé, au lieu de `protection_abri`.
+        protection_chauffage,
+        /// Bois brûlé par heure et par personne pour chauffer un abri.
+        bois_par_heure,
+        /// Chance par heure de froid qu'ils soient usés et à remplacer : vêtements chauds.
+        usure_vetements_par_heure,
+        /// Chance par heure de froid qu'elle soit usée et à remplacer : couverture.
+        usure_couvertures_par_heure,
+        /// Température ressentie (°C) au-dessus de laquelle on a chaud.
+        temperature_chaude,
+        /// Écart de température (°C) qui vaut une chaleur de 1.
+        echelle_chaleur,
+        /// Soif gagnée en plus à une chaleur de 1 (fraction).
+        soif_chaleur,
+        /// Fatigue gagnée en plus à une chaleur de 1 (fraction).
+        fatigue_chaleur,
         /// Médicaments pour soigner un malade.
         medicaments_maladie,
         /// Guérison d'un malade soigné (s).
