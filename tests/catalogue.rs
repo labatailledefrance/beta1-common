@@ -7,9 +7,9 @@ use beta1_common::catalogue::{
     IdAeronef, IdArme, IdBombe, IdCombustible, IdConstruction, IdFormation, IdItineraire, IdNavire, IdRegiment,
     IdRessource, IdUnite, IdZombie, Incinerateur, Inventaire, LargageFret, MAX_EFFECTIF_FORMATION, Motorisation,
     MunitionArme, NavireInitial, Plan, PontEnvol, Provisions, Regiment, ReglesCtm, ReglesSante, Remise, Scenario,
-    SnleInitial, StocksLieux, SurchargeMaree, Textes, TirIndirect, TypeAeronef, TypeArme, TypeBombe, TypeCombustible,
-    TypeConstruction, TypeConteneur, TypeEmballage, TypeFormation, TypeNavire, TypeOuvrage, TypeRessource, TypeUnite,
-    TypeZombie, UniteCompte, VoilureFixe,
+    SnleInitial, Solidite, StocksLieux, SurchargeMaree, Textes, TirIndirect, TypeAeronef, TypeArme, TypeBombe,
+    TypeCombustible, TypeConstruction, TypeConteneur, TypeEmballage, TypeFormation, TypeNavire, TypeOuvrage,
+    TypeRessource, TypeUnite, TypeZombie, UniteCompte, VoilureFixe,
 };
 use beta1_common::geo::{Pos, TileId};
 
@@ -37,7 +37,12 @@ fn zombie(id: &str) -> TypeZombie {
         duree_brulure: 600,
         souffle_letal: 50.0,
         morsure_interieur: 0.2,
+        coups: 1.0,
     }
+}
+
+fn solidite(points: f32) -> Solidite {
+    Solidite { points, seuils: [10.0, 30.0], demontage: 0.5, recuperation: 0.25 }
 }
 
 fn contenu() -> Contenu {
@@ -552,6 +557,7 @@ fn contenu() -> Contenu {
                 hopital: None,
                 incinerateur: None,
                 remise: None,
+                solidite: solidite(60_000.0),
             },
             TypeConstruction {
                 id: "emplacement-avion".into(),
@@ -574,6 +580,7 @@ fn contenu() -> Contenu {
                     combustible: Some((IdRessource(1), 0.5)),
                 }),
                 remise: Some(Remise::Pont),
+                solidite: solidite(5000.0),
             },
             TypeConstruction {
                 id: "hesco".into(),
@@ -592,6 +599,7 @@ fn contenu() -> Contenu {
                 hopital: None,
                 incinerateur: Some(Incinerateur { debit: 12.0, portee: 2500.0, combustible: None }),
                 remise: None,
+                solidite: solidite(20_000.0),
             },
         ],
         plans: vec![Plan {
@@ -688,6 +696,8 @@ fn aller_retour() {
     assert_eq!(d.construction(IdConstruction(0)).map(|c| c.batisseurs_min), Some(2));
     assert!(d.construction(IdConstruction(3)).is_none());
     assert_eq!(d.constructions()[2].niveaux, 2);
+    assert_eq!(d.constructions()[2].solidite, solidite(20_000.0));
+    assert_eq!(d.zombie(IdZombie(0)).map(|z| z.coups), Some(1.0));
     let e = d.construction(IdConstruction(1)).unwrap();
     assert!(e.franchissable);
     assert_eq!(e.emplacement.map(|x| x.portee), Some(300.0));
@@ -724,7 +734,7 @@ fn hash_change_avec_le_contenu() {
 
 #[test]
 fn refus() {
-    let cas: [fn(&mut Contenu); 183] = [
+    let cas: [fn(&mut Contenu); 191] = [
         // Vitesse des munitions : obligatoire au tir direct, interdite au tir indirect.
         |c| c.armes[0].munitions[0].vitesse = 0.0,
         |c| c.armes[0].munitions[0].vitesse = f32::NAN,
@@ -758,6 +768,16 @@ fn refus() {
         |c| c.constructions[0].niveaux = 5,
         // Une remise en état empilable.
         |c| c.constructions[2].remise = Some(Remise::Cratere),
+        // Barre de vie : sans points, seuils nuls ou inversés, démontage sans durée, qui rend plus
+        // que le coût ; zombie qui réparerait.
+        |c| c.constructions[0].solidite.points = 0.0,
+        |c| c.constructions[0].solidite.points = f32::INFINITY,
+        |c| c.constructions[0].solidite.seuils = [0.0, 30.0],
+        |c| c.constructions[0].solidite.seuils = [30.0, 10.0],
+        |c| c.constructions[0].solidite.demontage = 0.0,
+        |c| c.constructions[0].solidite.recuperation = 1.5,
+        |c| c.constructions[0].solidite.recuperation = -0.1,
+        |c| c.zombies[0].coups = -1.0,
         |c| c.constructions[0].cout[0].1 = 0.0,
         |c| c.constructions[0].cout = vec![(IdRessource(1), 1.0), (IdRessource(0), 1.0)],
         |c| c.constructions[0].batisseurs = vec![IdUnite(1), IdUnite(0)],

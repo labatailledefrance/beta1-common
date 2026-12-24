@@ -40,7 +40,9 @@
 //! [`Consigne::Construire`], même sans unité : un élément, une ligne ou une part d'un
 //! plan, en un seul ordre ; le serveur juge chaque élément et répond à son seul auteur
 //! ([`ServerMessage::AccusePose`]). Des bâtisseurs les bâtissent ([`Consigne::Batir`]),
-//! un véhicule logistique les approvisionne ([`Consigne::Approvisionner`]). Toutes les
+//! un véhicule logistique les approvisionne ([`Consigne::Approvisionner`]). Bâties, elles ont
+//! une barre de vie, que leurs bâtisseurs réparent, et se démontent ([`Consigne::Demonter`]).
+//! Toutes les
 //! 0,5 s, chaque client reçoit les constructions (chantiers compris, avec ce qui leur
 //! manque) des tiles proches de sa vue qui ont changé ([`ServerMessage::Constructions`]),
 //! et les dépôts proches quand leurs stocks changent ([`ServerMessage::Depots`]).

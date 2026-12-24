@@ -200,11 +200,15 @@ pub enum GenreAlerte {
     /// Un chantier n'avance plus depuis [`ATTENTE_BLOQUE`], des bâtisseurs à pied d'œuvre
     /// (matériaux, bâtisseurs en nombre, emprise occupée) ; `unite` est le numéro du chantier.
     ChantierBloque = 10,
+    /// Une construction bâtie vient d'être endommagée (zombies, souffle) ; `unite` est son numéro.
+    ConstructionAttaquee = 11,
+    /// Une construction vient d'être détruite ; `unite` est le numéro qu'elle avait.
+    ConstructionDetruite = 12,
 }
 
 impl GenreAlerte {
     /// Tous les genres, dans l'ordre de leur code.
-    pub const TOUS: [GenreAlerte; 11] = [
+    pub const TOUS: [GenreAlerte; 13] = [
         GenreAlerte::MunitionsBasses,
         GenreAlerte::CarburantBas,
         GenreAlerte::PisteBloquee,
@@ -216,13 +220,17 @@ impl GenreAlerte {
         GenreAlerte::Vivres,
         GenreAlerte::Attaquee,
         GenreAlerte::ChantierBloque,
+        GenreAlerte::ConstructionAttaquee,
+        GenreAlerte::ConstructionDetruite,
     ];
 }
 
 /// Une alerte commune : la même pour tous les joueurs (D-04).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct AlerteVue {
-    /// Unité concernée (le chantier, pour [`GenreAlerte::ChantierBloque`] : même suite de numéros).
+    /// Unité concernée, ou construction ([`GenreAlerte::ChantierBloque`],
+    /// [`GenreAlerte::ConstructionAttaquee`], [`GenreAlerte::ConstructionDetruite`]) : même suite de
+    /// numéros.
     pub unite: u32,
     /// Genre.
     pub genre: GenreAlerte,

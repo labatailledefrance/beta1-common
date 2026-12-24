@@ -51,7 +51,7 @@ pub use scenarios::*;
 pub use unites::*;
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 37;
+pub const FORMAT: u8 = 38;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Identifiant d'objet ou de mod : minuscules ASCII, chiffres, tirets, commence par une lettre.
@@ -145,6 +145,9 @@ pub struct TypeZombie {
     /// Chance, par seconde, qu'un zombie entré dans un bâtiment occupé y expose un humain
     /// (combat intérieur auto-résolu, B-02).
     pub morsure_interieur: f32,
+    /// Points de barre de vie qu'il enlève par seconde à une construction qui l'arrête, en chasse
+    /// (CONSTRUCTIONS.md) : sans humain à chasser, il ne la touche pas.
+    pub coups: f32,
 }
 
 /// Indice d'une classe d'itinéraire dans le catalogue.
@@ -544,11 +547,12 @@ impl TypeZombie {
         w.u32(self.duree_brulure);
         w.f32(self.souffle_letal);
         w.f32(self.morsure_interieur);
+        w.f32(self.coups);
     }
 
     /// Lit l'objet d'identifiant `id`, après son identifiant ; il désigne des objets déjà lus.
     pub(super) fn lire(r: &mut Reader<'_>, _: &Contenu, id: String) -> Result<TypeZombie> {
-        Ok(TypeZombie {
+        let z = TypeZombie {
             id,
             vitesse_errance: fini(r)?,
             vitesse_course: fini(r)?,
@@ -571,7 +575,9 @@ impl TypeZombie {
             duree_brulure: r.u32()?,
             souffle_letal: fini(r)?,
             morsure_interieur: fini(r)?,
-        })
+            coups: fini(r)?,
+        };
+        if z.coups < 0.0 { Err(Invalid) } else { Ok(z) }
     }
 }
 
