@@ -51,6 +51,10 @@
 //! ([`ServerMessage::Corps`]) ; il dessine les tas lui-même, avec une graine,
 //! comme les bâtiments.
 //!
+//! Un parcours (D-02) est un seul ordre ([`Consigne::Parcourir`]) : des points de passage à
+//! rejoindre l'un après l'autre, une fois ou en boucle. Le client voit ceux qui restent avec
+//! l'itinéraire des unités qu'il suit ([`ServerMessage::Itineraires`]).
+//!
 //! La logistique (G-03, D-03, D-05) : un véhicule qui a du fret reçoit l'ordre
 //! [`Consigne::Charger`] (charger à un dépôt, décharger à un dépôt, en un point
 //! ou auprès d'une unité). Le client reçoit la cargaison des unités qu'il suit

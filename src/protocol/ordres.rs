@@ -16,6 +16,18 @@ pub enum Destination {
     Unite(u32),
 }
 
+/// Points de passage au plus d'un [`Parcours`].
+pub const MAX_POINTS_PARCOURS: usize = 16;
+
+/// Parcours (D-02) : des points à rejoindre dans l'ordre, une fois ou sans fin.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Parcours {
+    /// Points, dans l'ordre : de deux à [`MAX_POINTS_PARCOURS`] dans un ordre.
+    pub points: Vec<Pos>,
+    /// Après le dernier, revenir au premier et recommencer sans fin (une patrouille).
+    pub boucle: bool,
+}
+
 /// Forme d'un circuit de patrouille.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Forme {
@@ -279,6 +291,11 @@ pub enum Consigne {
     /// carburant ; plusieurs aéronefs s'y espacent. Un navire le parcourt sans fin, là où
     /// la mer le porte. Les unités au sol l'ignorent.
     Patrouiller(Patrouille),
+    /// Suivre un parcours (D-02) : les unités au sol et les navires en rejoignent les points
+    /// l'un après l'autre, en s'attendant, puis restent au dernier ; en boucle, ils recommencent
+    /// sans fin. Un seul ordre : un autre le remplace. Les aéronefs l'ignorent
+    /// ([`Consigne::Patrouiller`]).
+    Parcourir(Parcours),
     /// Axe de frappe (D-02, ordonné par le joueur) : un aéronef qui emporte des bombes
     /// vole le long de la droite de `de` à `a` et les y largue toutes, réparties
     /// régulièrement, puis rentre se poser d'où il est parti. Les autres l'ignorent.
@@ -514,6 +531,7 @@ impl Consigne {
             Consigne::Deballer { .. } => CONSIGNE_DEBALLER,
             Consigne::Transvaser { .. } => CONSIGNE_TRANSVASER,
             Consigne::Demonter { .. } => CONSIGNE_DEMONTER,
+            Consigne::Parcourir(_) => CONSIGNE_PARCOURIR,
         }
     }
 
@@ -525,6 +543,7 @@ impl Consigne {
                 Some(*zone)
             }
             Consigne::Patrouiller(p) => Some(p.centre),
+            Consigne::Parcourir(p) => p.points.first().copied(),
             Consigne::MissionDeFeu { centre, .. } => Some(*centre),
             Consigne::Transborder { plage, .. } => Some(*plage),
             _ => None,
@@ -607,14 +626,37 @@ pub const CONSIGNE_DEBALLER: u8 = 23;
 /// Genre de [`Consigne::Transvaser`].
 pub const CONSIGNE_TRANSVASER: u8 = 24;
 
-/// Genre de [`Consigne::Demonter`] (le plus grand).
+/// Genre de [`Consigne::Demonter`].
 pub const CONSIGNE_DEMONTER: u8 = 25;
+
+/// Genre de [`Consigne::Parcourir`] (le plus grand).
+pub const CONSIGNE_PARCOURIR: u8 = 26;
 
 pub(super) const VERS_DEPOT: u8 = 0;
 
 pub(super) const VERS_POINT: u8 = 1;
 
 pub(super) const VERS_UNITE: u8 = 2;
+
+impl Parcours {
+    /// Un octet (le nombre de points, et la boucle dans le bit de poids fort), puis les points.
+    pub(super) fn ecrire(&self, w: &mut Writer) {
+        w.u8(self.points.len().min(0x7f) as u8 | (u8::from(self.boucle) << 7));
+        for p in &self.points {
+            w.pos(*p);
+        }
+    }
+
+    /// Strict : un nombre de points dans `bornes`, et pas de boucle sans point.
+    pub(super) fn lire(r: &mut Reader<'_>, bornes: std::ops::RangeInclusive<usize>) -> Result<Parcours> {
+        let x = r.u8()?;
+        let (n, boucle) = (usize::from(x & 0x7f), x & 0x80 != 0);
+        if !bornes.contains(&n) || (boucle && n == 0) {
+            return Err(Invalid);
+        }
+        Ok(Parcours { points: (0..n).map(|_| r.pos()).collect::<Result<_>>()?, boucle })
+    }
+}
 
 impl Codec for Patrouille {
     fn ecrire(&self, w: &mut Writer) {
@@ -689,6 +731,7 @@ impl Codec for Consigne {
                 w.varint(*batiment);
             }
             Consigne::Patrouiller(p) => p.ecrire(w),
+            Consigne::Parcourir(p) => p.ecrire(w),
             Consigne::Frapper { de, a } | Consigne::Larguer { de, a } => {
                 w.pos(*de);
                 w.pos(*a);
@@ -751,6 +794,7 @@ impl Codec for Consigne {
             CONSIGNE_DEBARQUER => Consigne::Debarquer,
             CONSIGNE_ENTRER => Consigne::Entrer { tile: r.tile()?, batiment: r.varint()? },
             CONSIGNE_PATROUILLER => Consigne::Patrouiller(Patrouille::lire(r)?),
+            CONSIGNE_PARCOURIR => Consigne::Parcourir(Parcours::lire(r, 2..=MAX_POINTS_PARCOURS)?),
             CONSIGNE_FRAPPER => Consigne::Frapper { de: r.pos()?, a: r.pos()? },
             CONSIGNE_CONSTRUIRE => {
                 let jeton = r.u16()?;
@@ -873,7 +917,7 @@ impl FormationVue {
         let but = Peut::<Position>::lire(r)?;
         let navire = peut_numero(r)?;
         if parent == Some(numero)
-            || consigne > CONSIGNE_DEMONTER
+            || consigne > CONSIGNE_PARCOURIR
             || (dissoute
                 && (!membres.is_empty() || consigne != CONSIGNE_TENIR || but.is_some() || propre || navire.is_some()))
         {
