@@ -151,6 +151,52 @@ pub struct FormationVue {
     pub navire: Option<u32>,
 }
 
+/// Rayon de la zone d'un ordre [`Consigne::Batir`] ou [`Consigne::Approvisionner`] donné en un
+/// point, et au moins celui d'une pose (m).
+pub const RAYON_ZONE: u16 = 60;
+
+/// Rayon au plus de la zone d'une pose (m) : un plan entier ([`crate::catalogue::MAX_DECALAGE_PLAN`]),
+/// de coin à coin.
+pub const RAYON_POSE_MAX: u16 = 1500;
+
+/// Marge autour du centre des éléments d'une pose (m), dans sa zone.
+const MARGE_POSE: f32 = 10.0;
+
+/// Zone de toute une pose : ses bâtisseurs y travaillent, où que tombe chaque élément.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ZonePose {
+    /// Son centre.
+    pub centre: Pos,
+    /// Son rayon (m), de [`RAYON_ZONE`] à [`RAYON_POSE_MAX`].
+    pub rayon: u16,
+}
+
+codec_struct!(ZonePose { centre: Position, rayon: U16 } si (RAYON_ZONE..=RAYON_POSE_MAX).contains(&rayon));
+
+impl ZonePose {
+    /// La plus petite zone, centrée sur leur emprise, qui couvre des `elements` ; `None` sans
+    /// élément. Une pose de plusieurs ordres prend celle de tous ses éléments.
+    pub fn de(elements: &[ElementPose]) -> Option<ZonePose> {
+        let p0 = elements.first()?.pos;
+        let (mut bas, mut haut) = ([0.0f32; 2], [0.0f32; 2]);
+        for e in elements {
+            let v = p0.vector_to(e.pos);
+            for k in 0..2 {
+                (bas[k], haut[k]) = (bas[k].min(v[k]), haut[k].max(v[k]));
+            }
+        }
+        let centre = p0.offset([(bas[0] + haut[0]) / 2.0, (bas[1] + haut[1]) / 2.0]).normalized();
+        let loin = elements.iter().map(|e| centre.distance(e.pos)).fold(0.0f32, f32::max);
+        let rayon = ((loin + MARGE_POSE).ceil() as u16).clamp(RAYON_ZONE, RAYON_POSE_MAX);
+        Some(ZonePose { centre, rayon })
+    }
+
+    /// La zone couvre chacun des `elements` : le serveur ne croit pas le client sur parole.
+    pub fn couvre(&self, elements: &[ElementPose]) -> bool {
+        elements.iter().all(|e| self.centre.distance(e.pos) <= f32::from(self.rayon))
+    }
+}
+
 /// Un élément à poser en chantier ([`Consigne::Construire`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ElementPose {
@@ -246,17 +292,20 @@ pub enum Consigne {
     /// d'un plan, de 1 à [`MAX_ELEMENTS_POSE`] éléments, posés dans l'ordre (un élément empilé
     /// après celui du dessous). Le serveur juge chaque élément seul et répond à l'auteur de
     /// l'ordre par un [`ServerMessage::AccusePose`] de même `jeton`. Les unités qui savent
-    /// bâtir l'un d'eux (le catalogue le dit) vont **bâtir** la zone ([`Consigne::Batir`]), les
-    /// autres l'ignorent. On peut le donner sans unité ([`Consigne::sans_unite`]).
+    /// bâtir l'un d'eux (le catalogue le dit) vont **bâtir** sa `zone`, les autres l'ignorent.
+    /// On peut le donner sans unité ([`Consigne::sans_unite`]).
     Construire {
         /// Éléments.
         elements: Vec<ElementPose>,
+        /// Zone de toute la pose, la même pour chacun de ses ordres ([`ZonePose::de`]).
+        zone: ZonePose,
         /// Choisi par le client, rendu dans l'accusé.
         jeton: u16,
     },
     /// Bâtir les chantiers ouverts autour de `zone`, le plus proche d'abord, et ceux qu'on y
     /// posera ensuite ; y réparer les constructions endommagées et démonter celles qui sont à
-    /// démonter. Seules les unités qui savent bâtir y vont.
+    /// démonter. Donné sur un élément d'une pose, l'ordre vaut pour toute la zone de cette pose.
+    /// Seules les unités qui savent bâtir y vont.
     Batir {
         /// Centre de la zone.
         zone: Pos,
@@ -644,8 +693,9 @@ impl Codec for Consigne {
                 w.pos(*de);
                 w.pos(*a);
             }
-            Consigne::Construire { elements, jeton } => {
+            Consigne::Construire { elements, zone, jeton } => {
                 w.u16(*jeton);
+                zone.ecrire(w);
                 Liste::<Lui, MAX_ELEMENTS_POSE>::ecrire(w, elements);
             }
             Consigne::Ravitailler { unite, depot } => {
@@ -704,11 +754,12 @@ impl Codec for Consigne {
             CONSIGNE_FRAPPER => Consigne::Frapper { de: r.pos()?, a: r.pos()? },
             CONSIGNE_CONSTRUIRE => {
                 let jeton = r.u16()?;
+                let zone = ZonePose::lire(r)?;
                 let elements = Liste::<Lui, MAX_ELEMENTS_POSE>::lire(r)?;
                 if elements.is_empty() {
                     return Err(Invalid);
                 }
-                Consigne::Construire { elements, jeton }
+                Consigne::Construire { elements, zone, jeton }
             }
             CONSIGNE_APPROVISIONNER => Consigne::Approvisionner { zone: r.pos()? },
             CONSIGNE_BATIR => Consigne::Batir { zone: r.pos()? },

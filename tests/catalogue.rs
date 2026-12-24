@@ -451,6 +451,8 @@ fn contenu() -> Contenu {
                 vitesse: 72.0,
                 vitesse_verticale: 7.5,
                 hauteur_croisiere: 150.0,
+                longueur: 16.1,
+                envergure: 16.3,
                 places: 20,
                 carburant: IdRessource(2),
                 reservoir: 2500.0,
@@ -481,6 +483,8 @@ fn contenu() -> Contenu {
                 vitesse: 250.0,
                 vitesse_verticale: 50.0,
                 hauteur_croisiere: 6000.0,
+                longueur: 15.3,
+                envergure: 10.9,
                 places: 0,
                 carburant: IdRessource(2),
                 reservoir: 5900.0,
@@ -734,7 +738,7 @@ fn hash_change_avec_le_contenu() {
 
 #[test]
 fn refus() {
-    let cas: [fn(&mut Contenu); 191] = [
+    let cas: [fn(&mut Contenu); 193] = [
         // Vitesse des munitions : obligatoire au tir direct, interdite au tir indirect.
         |c| c.armes[0].munitions[0].vitesse = 0.0,
         |c| c.armes[0].munitions[0].vitesse = f32::NAN,
@@ -833,6 +837,8 @@ fn refus() {
         |c| c.unites[2].vehicule.as_mut().unwrap().souffle = [40.0, 15.0],
         |c| c.unites[2].vehicule.as_mut().unwrap().largeur = 8.0,
         |c| c.aeronefs[0].vitesse = 0.0,
+        |c| c.aeronefs[0].longueur = 0.0,
+        |c| c.aeronefs[1].envergure = 101.0,
         |c| c.aeronefs[0].carburant = IdRessource(6),
         |c| c.ressources.swap(0, 1),
         |c| c.scenarios[0].stocks_lieux.swap(0, 1),

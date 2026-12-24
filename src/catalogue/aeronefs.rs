@@ -32,6 +32,10 @@ pub struct TypeAeronef {
     pub vitesse_verticale: f32,
     /// Hauteur de croisière au-dessus du sol (m).
     pub hauteur_croisiere: f32,
+    /// Longueur, le long de son cap (m) : posé, il occupe `longueur` × `envergure` au sol.
+    pub longueur: f32,
+    /// Envergure, ou diamètre du rotor (m).
+    pub envergure: f32,
     /// Passagers au plus.
     pub places: u16,
     /// Carburant.
@@ -60,6 +64,9 @@ pub struct TypeAeronef {
     /// Armes de bord ([`MAX_ARMES_UNITE`] au plus) : la même peut y être deux fois, une par bord.
     pub armes: Vec<ArmeDeBord>,
 }
+
+/// Longueur et envergure au plus d'un aéronef (m).
+pub const TAILLE_AERONEF_MAX: f32 = 100.0;
 
 /// Chargements au plus d'un aéronef.
 pub const MAX_CHARGEMENTS: usize = 8;
@@ -143,7 +150,7 @@ pub struct LargageFret {
 impl TypeAeronef {
     /// Écrit l'objet, après son identifiant.
     pub(super) fn ecrire(&self, w: &mut Writer, c: &Contenu) {
-        for v in [self.vitesse, self.vitesse_verticale, self.hauteur_croisiere] {
+        for v in [self.vitesse, self.vitesse_verticale, self.hauteur_croisiere, self.longueur, self.envergure] {
             w.f32(v);
         }
         w.u16(self.places);
@@ -191,6 +198,7 @@ impl TypeAeronef {
     /// Lit l'objet d'identifiant `id`, après son identifiant ; il désigne des objets déjà lus.
     pub(super) fn lire(r: &mut Reader<'_>, c: &Contenu, id: String) -> Result<TypeAeronef> {
         let (vitesse, vitesse_verticale, hauteur_croisiere) = (fini(r)?, fini(r)?, fini(r)?);
+        let (longueur, envergure) = (fini(r)?, fini(r)?);
         let places = r.u16()?;
         let carburant = ressource(r, c)?;
         let (reservoir, consommation) = (fini(r)?, fini(r)?);
@@ -198,6 +206,7 @@ impl TypeAeronef {
         let valide = vitesse > 0.0
             && vitesse_verticale > 0.0
             && hauteur_croisiere > 0.0
+            && [longueur, envergure].iter().all(|v| *v > 0.0 && *v <= TAILLE_AERONEF_MAX)
             && reservoir > 0.0
             && consommation >= 0.0
             && debit_plein > 0.0
@@ -291,6 +300,8 @@ impl TypeAeronef {
             vitesse,
             vitesse_verticale,
             hauteur_croisiere,
+            longueur,
+            envergure,
             places,
             carburant,
             reservoir,

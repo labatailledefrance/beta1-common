@@ -4,7 +4,8 @@ use beta1_common::codec::{Reader, Writer};
 use beta1_common::geo::{Pos, TileId};
 use beta1_common::protocol::{
     BatimentVue, CADENCE_PLEINE, ClientMessage, Correction, Depart, Destination, ElementPose, Estime, FINGERPRINT,
-    MeteoLocale, Pose, RAYON_MAX, RejectReason, ServerMessage, VITESSE_MAX, cap_octet, handshake, vitesse_etat,
+    MeteoLocale, Pose, RAYON_MAX, RAYON_POSE_MAX, RAYON_ZONE, RejectReason, ServerMessage, VITESSE_MAX, ZonePose,
+    cap_octet, handshake, vitesse_etat,
 };
 
 /// Brest, position exacte au 1/64 m.
@@ -475,6 +476,7 @@ fn ordres() {
             unites: vec![],
             consigne: Consigne::Construire {
                 elements: vec![ElementPose { construction: 2, pos: BREST, cap: 200, niveau: 0 }],
+                zone: ZonePose { centre: BREST, rayon: RAYON_ZONE },
                 jeton: 0,
             },
         },
@@ -485,6 +487,7 @@ fn ordres() {
                     ElementPose { construction: u16::MAX, pos: BREST, cap: 0, niveau: 3 },
                     ElementPose { construction: 1, pos: BREST.offset([1.1875, 0.0]), cap: 0, niveau: 0 },
                 ],
+                zone: ZonePose { centre: BREST, rayon: RAYON_POSE_MAX },
                 jeton: u16::MAX,
             },
         },
@@ -586,9 +589,15 @@ fn ordres() {
     b[1] = 0;
     refuse(&b);
     let element = ElementPose { construction: 0, pos: BREST, cap: 0, niveau: 3 };
-    let mut b =
-        ClientMessage::Ordre { unites: vec![], consigne: Consigne::Construire { elements: vec![element], jeton: 1 } }
-            .encode();
+    let mut b = ClientMessage::Ordre {
+        unites: vec![],
+        consigne: Consigne::Construire {
+            elements: vec![element],
+            zone: ZonePose { centre: BREST, rayon: RAYON_ZONE },
+            jeton: 1,
+        },
+    }
+    .encode();
     *b.last_mut().unwrap() = beta1_common::catalogue::MAX_NIVEAUX;
     refuse(&b);
     // Pose : de 1 à MAX_ELEMENTS_POSE éléments, qui tiennent dans un message.
@@ -603,6 +612,10 @@ fn ordres() {
                     ..element
                 })
                 .collect(),
+            zone: ZonePose {
+                centre: Pos { tile: TileId { ix: i32::MAX, iy: i32::MIN }, ..BREST },
+                rayon: RAYON_POSE_MAX,
+            },
             jeton: u16::MAX,
         },
     };
@@ -610,6 +623,12 @@ fn ordres() {
     assert!(b.len() <= MAX_CLIENT_MESSAGE, "{} octets", b.len());
     assert_eq!(ClientMessage::decode(&b), Ok(pose(MAX_ELEMENTS_POSE)));
     refuse(&pose(MAX_ELEMENTS_POSE + 1).encode());
+    // Zone d'une pose : ni plus petite que celle d'un ordre Bâtir, ni plus grande qu'un plan.
+    for rayon in [0, RAYON_ZONE - 1, RAYON_POSE_MAX + 1] {
+        let zone = ZonePose { centre: BREST, rayon };
+        let consigne = Consigne::Construire { elements: vec![ElementPose { niveau: 0, ..element }], zone, jeton: 1 };
+        refuse(&ClientMessage::Ordre { unites: vec![], consigne }.encode());
+    }
     refuse(&pose(0).encode());
     // Quantité négative, −0 ou non finie, destination inconnue : refusées.
     for quantite in [-1.0, -0.0, f32::NAN, f32::INFINITY] {
@@ -1611,6 +1630,7 @@ fn ordres_aux_formations() {
             formation: 7,
             consigne: Consigne::Construire {
                 elements: vec![ElementPose { construction: 2, pos: BREST, cap: 200, niveau: 0 }],
+                zone: ZonePose { centre: BREST, rayon: RAYON_ZONE },
                 jeton: 3,
             },
         },
@@ -1885,4 +1905,23 @@ fn dissuasion_et_votes() {
     assert_eq!(ServerMessage::decode(&m.encode()), Ok(m));
     let m = ServerMessage::Dissuasion(EtatDissuasion::default());
     assert_eq!(ServerMessage::decode(&m.encode()), Ok(m));
+}
+
+#[test]
+fn zone_d_une_pose() {
+    let en =
+        |x: f32, y: f32| ElementPose { construction: 0, pos: BREST.offset([x, y]).normalized(), cap: 0, niveau: 0 };
+    assert_eq!(ZonePose::de(&[]), None);
+    // Un seul élément : le rayon d'un ordre Bâtir.
+    assert_eq!(ZonePose::de(&[en(3.0, 0.0)]).unwrap().rayon, RAYON_ZONE);
+    // Une ligne : son milieu, où que se serrent ses éléments, et de quoi la couvrir toute.
+    let ligne: Vec<ElementPose> = [0.0, 1.0, 2.0, 3.0, 300.0].map(|x| en(x, 0.0)).into();
+    let z = ZonePose::de(&ligne).unwrap();
+    assert!((BREST.vector_to(z.centre)[0] - 150.0).abs() < 1e-2);
+    assert!((160..=161).contains(&z.rayon), "{} m", z.rayon);
+    assert!(z.couvre(&ligne) && !z.couvre(&[en(400.0, 0.0)]));
+    // Le plus grand des plans, de coin à coin.
+    let d = beta1_common::catalogue::MAX_DECALAGE_PLAN;
+    let z = ZonePose::de(&[en(-d, -d), en(d, d)]).unwrap();
+    assert!(z.rayon < RAYON_POSE_MAX && f32::from(z.rayon) > d * std::f32::consts::SQRT_2);
 }
