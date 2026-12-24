@@ -1,15 +1,15 @@
 //! Catalogue compilé : aller-retour, hash, refus du décodage strict.
 
 use beta1_common::catalogue::{
-    Abri, AeronefInitial, ArmeDeBord, ArmeNucleaire, Balistique, Catalogue, Categorie, Charge, ChargePont, Chargement,
-    ClasseItineraire, ConstructionInitiale, Contenance, Contenu, DepotInitial, Dotation, Echelon, Eclats,
-    ElementFormation, ElementPlan, Emballages, Emplacement, FormationInitiale, Fret, Gabarit, GroupeInitial, Hopital,
-    IdAeronef, IdArme, IdBombe, IdCombustible, IdConstruction, IdFormation, IdItineraire, IdNavire, IdRegiment,
-    IdRessource, IdUnite, IdZombie, Inventaire, LargageFret, Logement, MAX_EFFECTIF_FORMATION, Motorisation,
-    MunitionArme, NavireInitial, Obstacle, Plan, PontEnvol, Provisions, Regiment, ReglesCtm, ReglesSante, Remise,
-    Scenario, SnleInitial, Solidite, StocksLieux, SurchargeMaree, Textes, TirIndirect, Traitement, TypeAeronef,
-    TypeArme, TypeBombe, TypeCombustible, TypeConstruction, TypeConteneur, TypeEmballage, TypeFormation, TypeNavire,
-    TypeOuvrage, TypeRessource, TypeUnite, TypeZombie, UniteCompte, VoilureFixe, VueDeNuit,
+    Abri, AeronefInitial, ArmeDeBord, ArmeNucleaire, Atelier, Balistique, Catalogue, Categorie, Charge, ChargePont,
+    Chargement, ClasseItineraire, ConstructionInitiale, Contenance, Contenu, Depannage, DepotInitial, Dotation,
+    Echelon, Eclats, ElementFormation, ElementPlan, Emballages, Emplacement, FormationInitiale, Fret, Gabarit,
+    GroupeInitial, Hopital, IdAeronef, IdArme, IdBombe, IdCombustible, IdConstruction, IdFormation, IdItineraire,
+    IdNavire, IdRegiment, IdRessource, IdUnite, IdZombie, Inventaire, LargageFret, Logement, MAX_EFFECTIF_FORMATION,
+    Motorisation, MunitionArme, NavireInitial, Obstacle, Plan, PontEnvol, Provisions, Regiment, ReglesCtm, ReglesSante,
+    Remise, Reparation, Scenario, SnleInitial, Solidite, StocksLieux, SurchargeMaree, Textes, TirIndirect, Traitement,
+    TypeAeronef, TypeArme, TypeBombe, TypeCombustible, TypeConstruction, TypeConteneur, TypeEmballage, TypeFormation,
+    TypeNavire, TypeOuvrage, TypeRessource, TypeUnite, TypeZombie, UniteCompte, VoilureFixe, VueDeNuit,
 };
 use beta1_common::emprise::{Emprise, genent};
 use beta1_common::geo::{Pos, TileId};
@@ -367,6 +367,11 @@ fn contenu() -> Contenu {
                     souffle: [15.0, 40.0],
                     gue: 1.2,
                     fret: Some(Fret { masse: 2000.0, volume: 6000.0, citerne: 0.0, debit: 50.0, levage: 90.0 }),
+                    depannage: Some(Depannage { classes: vec![IdItineraire(0)], vitesse: 11.0, attelage: 60.0 }),
+                    reparation: Reparation {
+                        cout: vec![(IdRessource(0), 4.0), (IdRessource(1), 800.0)],
+                        duree: 1800.0,
+                    },
                 }),
                 sanitaire: false,
                 reaffectation: None,
@@ -590,6 +595,7 @@ fn contenu() -> Contenu {
                 emplacement: None,
                 hopital: None,
                 logement: None,
+                atelier: None,
                 traitement: None,
                 remise: None,
                 solidite: solidite(60_000.0),
@@ -612,6 +618,7 @@ fn contenu() -> Contenu {
                 emplacement: Some(Emplacement { portee: 300.0, gabarit: Gabarit::GrosPorteur }),
                 hopital: Some(Hopital { lits: 4, rayon: 40.0 }),
                 logement: Some(Logement { places: 12, rayon: 15.0 }),
+                atelier: Some(Atelier { postes: 2, rayon: 25.0 }),
                 traitement: Some(Traitement { combustible: Some((IdRessource(1), 0.5)), ..FOUR }),
                 remise: Some(Remise::Pont),
                 solidite: solidite(5000.0),
@@ -634,6 +641,7 @@ fn contenu() -> Contenu {
                 emplacement: None,
                 hopital: None,
                 logement: None,
+                atelier: None,
                 traitement: Some(FOSSE),
                 remise: None,
                 solidite: solidite(20_000.0),
@@ -815,9 +823,14 @@ fn allure_selon_la_meteo() {
     assert!((c.allure(true, &verglas) - 0.6).abs() < 1e-6);
 }
 
+/// Ce que remorque le véhicule de l'essai.
+fn depannage(c: &mut Contenu) -> &mut Depannage {
+    c.unites[2].vehicule.as_mut().and_then(|v| v.depannage.as_mut()).unwrap()
+}
+
 #[test]
 fn refus() {
-    let cas: [fn(&mut Contenu); 221] = [
+    let cas: [fn(&mut Contenu); 230] = [
         // Vitesse des munitions : obligatoire au tir direct, interdite au tir indirect.
         |c| c.armes[0].munitions[0].vitesse = 0.0,
         |c| c.armes[0].munitions[0].vitesse = f32::NAN,
@@ -834,6 +847,16 @@ fn refus() {
         |c| c.constructions[1].hopital = Some(Hopital { lits: 2, rayon: 0.0 }),
         |c| c.constructions[1].logement = Some(Logement { places: 0, rayon: 15.0 }),
         |c| c.constructions[1].logement = Some(Logement { places: 4, rayon: 0.0 }),
+        // Atelier, dépanneur et réparation d'un véhicule.
+        |c| c.constructions[1].atelier = Some(Atelier { postes: 0, rayon: 25.0 }),
+        |c| c.constructions[1].atelier = Some(Atelier { postes: 1, rayon: -1.0 }),
+        |c| depannage(c).classes = vec![IdItineraire(9)],
+        |c| depannage(c).classes = vec![IdItineraire(0), IdItineraire(0)],
+        |c| depannage(c).vitesse = 0.0,
+        |c| depannage(c).attelage = -1.0,
+        |c| c.unites[2].vehicule.as_mut().unwrap().reparation.duree = 0.0,
+        |c| c.unites[2].vehicule.as_mut().unwrap().reparation.cout[0].1 = 0.0,
+        |c| c.unites[2].vehicule.as_mut().unwrap().reparation.cout.reverse(),
         |c| c.constructions[1].traitement = Some(Traitement { debit: 0.0, ..FOUR }),
         |c| c.constructions[1].traitement = Some(Traitement { portee: -1.0, ..FOUR }),
         |c| c.constructions[1].traitement = Some(Traitement { fumee: -1.0, ..FOUR }),

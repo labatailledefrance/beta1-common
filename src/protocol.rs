@@ -63,6 +63,10 @@
 //! ([`Consigne::Emballer`], [`Consigne::Deballer`]), et, comme tous les autres,
 //! les alertes communes ([`ServerMessage::Alertes`], D-04).
 //!
+//! Le dépannage (SYSTEMES, véhicules) : un dépanneur ramène un véhicule immobilisé à l'atelier
+//! ([`Consigne::Depanner`]) ; qui remorque qui est dans l'état des véhicules ([`Attelage`]), la
+//! réparation dans les actions en cours ([`GenreAction::Reparation`]).
+//!
 //! Les actions en cours (C-03) : ce que font les unités proches de la vue, avec leur
 //! avancement ([`ServerMessage::Actions`]) ; celui d'un chantier est déjà dans sa
 //! construction.

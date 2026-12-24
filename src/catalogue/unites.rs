@@ -140,6 +140,67 @@ pub struct Motorisation {
     /// Fret : ce qu'il emporte en plus de ses passagers et des munitions de ses armes ;
     /// `None` : rien (un blindé). Un véhicule qui a du fret est un véhicule logistique.
     pub fret: Option<Fret>,
+    /// Dépanneur : ce qu'il remorque ; `None` : rien.
+    pub depannage: Option<Depannage>,
+    /// Ce que coûte sa réparation en atelier.
+    pub reparation: Reparation,
+}
+
+/// Ce qu'un dépanneur a de plus qu'un autre véhicule (SYSTEMES, véhicules) : il attelle un véhicule
+/// immobilisé et le remorque.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Depannage {
+    /// Classes d'itinéraire des véhicules qu'il remorque, strictement croissantes, au moins une.
+    pub classes: Vec<IdItineraire>,
+    /// Sa vitesse au plus, un véhicule derrière lui (m/s).
+    pub vitesse: f32,
+    /// Temps qu'il met à l'atteler (s).
+    pub attelage: f32,
+}
+
+/// Réparation d'un véhicule en atelier, d'une barre de vie vide à pleine ; une avarie partielle en
+/// coûte sa part.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Reparation {
+    /// Pièces et liquides pris au dépôt : (ressource, quantité), ressources strictement croissantes.
+    pub cout: Vec<(IdRessource, f32)>,
+    /// Durée (s).
+    pub duree: f32,
+}
+
+fn ecrire_depannage(w: &mut Writer, depannage: &Option<Depannage>) {
+    match depannage {
+        None => w.u8(0),
+        Some(d) => {
+            w.u8(d.classes.len() as u8);
+            for x in &d.classes {
+                w.u8(x.0);
+            }
+            w.f32(d.vitesse);
+            w.f32(d.attelage);
+        }
+    }
+}
+
+/// Lit ce qu'écrit [`ecrire_depannage`] : des classes connues, triées, sans doublon.
+fn lire_depannage(r: &mut Reader<'_>, c: &Contenu) -> Result<Option<Depannage>> {
+    let n = usize::from(r.u8()?);
+    if n == 0 {
+        return Ok(None);
+    }
+    let mut classes: Vec<IdItineraire> = Vec::with_capacity(n);
+    for _ in 0..n {
+        let x = IdItineraire(r.u8()?);
+        if usize::from(x.0) >= c.itineraires.len() || classes.last().is_some_and(|p| *p >= x) {
+            return Err(Invalid);
+        }
+        classes.push(x);
+    }
+    let (vitesse, attelage) = (fini(r)?, fini(r)?);
+    if vitesse <= 0.0 || attelage < 0.0 {
+        return Err(Invalid);
+    }
+    Ok(Some(Depannage { classes, vitesse, attelage }))
 }
 
 /// Barre de vie perdue (sur 255) à partir de laquelle un véhicule est immobilisé : la moitié.
@@ -217,6 +278,9 @@ impl TypeUnite {
                     w.f32(x);
                 }
                 ecrire_fret(w, &v.fret);
+                ecrire_depannage(w, &v.depannage);
+                ecrire_cout(w, &v.reparation.cout);
+                w.f32(v.reparation.duree);
             }
         }
         let drapeaux =
@@ -270,6 +334,8 @@ impl TypeUnite {
                 let souffle = [fini(r)?, fini(r)?];
                 let gue = fini(r)?;
                 let fret = lire_fret(r)?;
+                let depannage = lire_depannage(r, c)?;
+                let reparation = Reparation { cout: lire_cout(r, c)?, duree: fini(r)? };
                 let valide = vitesse_tourelle >= 0.0
                     && (0.0..=1.0).contains(&seuil_alerte)
                     && reservoir.min(debit_plein).min(ecart).min(largeur) > 0.0
@@ -278,6 +344,7 @@ impl TypeUnite {
                     && gue >= 0.0
                     && 0.0 < souffle[0]
                     && souffle[0] <= souffle[1]
+                    && reparation.duree > 0.0
                     && largeur <= longueur;
                 if !valide {
                     return Err(Invalid);
@@ -297,6 +364,8 @@ impl TypeUnite {
                     souffle,
                     gue,
                     fret,
+                    depannage,
+                    reparation,
                 })
             }
             _ => return Err(Invalid),

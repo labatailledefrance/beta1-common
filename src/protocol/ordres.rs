@@ -494,6 +494,16 @@ pub enum Consigne {
         /// Y renoncer : elle reste, telle qu'elle est.
         annuler: bool,
     },
+    /// Dépanner (SYSTEMES, véhicules) : un dépanneur (le catalogue le dit) rejoint le véhicule
+    /// terrestre `vehicule`, l'attelle et le ramène à l'atelier de maintenance le plus proche, où il
+    /// le dételle. Sans atelier, ou s'il s'agit d'une épave, il le garde attelé et tient : un
+    /// [`Consigne::Rejoindre`] l'emmène ailleurs. Les autres l'ignorent.
+    Depanner {
+        /// Numéro du véhicule à dépanner.
+        vehicule: u32,
+    },
+    /// Un dépanneur dételle sur place le véhicule qu'il remorque, puis tient. Les autres l'ignorent.
+    Deteler,
 }
 
 impl Consigne {
@@ -533,6 +543,8 @@ impl Consigne {
             Consigne::Transvaser { .. } => CONSIGNE_TRANSVASER,
             Consigne::Demonter { .. } => CONSIGNE_DEMONTER,
             Consigne::Parcourir(_) => CONSIGNE_PARCOURIR,
+            Consigne::Depanner { .. } => CONSIGNE_DEPANNER,
+            Consigne::Deteler => CONSIGNE_DETELER,
         }
     }
 
@@ -630,8 +642,14 @@ pub const CONSIGNE_TRANSVASER: u8 = 24;
 /// Genre de [`Consigne::Demonter`].
 pub const CONSIGNE_DEMONTER: u8 = 25;
 
-/// Genre de [`Consigne::Parcourir`] (le plus grand).
+/// Genre de [`Consigne::Parcourir`].
 pub const CONSIGNE_PARCOURIR: u8 = 26;
+
+/// Genre de [`Consigne::Depanner`].
+pub const CONSIGNE_DEPANNER: u8 = 27;
+
+/// Genre de [`Consigne::Deteler`] (le plus grand).
+pub const CONSIGNE_DETELER: u8 = 28;
 
 pub(super) const VERS_DEPOT: u8 = 0;
 
@@ -718,12 +736,13 @@ impl Codec for Consigne {
     fn ecrire(&self, w: &mut Writer) {
         w.u8(self.genre());
         match self {
-            Consigne::Tenir | Consigne::Debarquer | Consigne::Detacher => {}
+            Consigne::Tenir | Consigne::Debarquer | Consigne::Detacher | Consigne::Deteler => {}
             Consigne::Rejoindre { but: p }
             | Consigne::Approvisionner { zone: p }
             | Consigne::Batir { zone: p }
             | Consigne::Decontaminer { zone: p } => w.pos(*p),
             Consigne::Embarquer { vehicule: n }
+            | Consigne::Depanner { vehicule: n }
             | Consigne::TraiterCorps { site: n }
             | Consigne::Rattacher { formation: n }
             | Consigne::Transvaser { vers: n } => w.varint(u64::from(*n)),
@@ -793,6 +812,8 @@ impl Codec for Consigne {
             CONSIGNE_REJOINDRE => Consigne::Rejoindre { but: r.pos()? },
             CONSIGNE_EMBARQUER => Consigne::Embarquer { vehicule: Varint::lire(r)? },
             CONSIGNE_DEBARQUER => Consigne::Debarquer,
+            CONSIGNE_DEPANNER => Consigne::Depanner { vehicule: Varint::lire(r)? },
+            CONSIGNE_DETELER => Consigne::Deteler,
             CONSIGNE_ENTRER => Consigne::Entrer { tile: r.tile()?, batiment: r.varint()? },
             CONSIGNE_PATROUILLER => Consigne::Patrouiller(Patrouille::lire(r)?),
             CONSIGNE_PARCOURIR => Consigne::Parcourir(Parcours::lire(r, 2..=MAX_POINTS_PARCOURS)?),
@@ -918,7 +939,7 @@ impl FormationVue {
         let but = Peut::<Position>::lire(r)?;
         let navire = peut_numero(r)?;
         if parent == Some(numero)
-            || consigne > CONSIGNE_PARCOURIR
+            || consigne > CONSIGNE_DETELER
             || (dissoute
                 && (!membres.is_empty() || consigne != CONSIGNE_TENIR || but.is_some() || propre || navire.is_some()))
         {

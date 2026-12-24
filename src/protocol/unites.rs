@@ -263,6 +263,18 @@ pub struct ExplosionVue {
     pub incendiaire: bool,
 }
 
+/// Remorquage d'un véhicule terrestre (SYSTEMES, véhicules).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Attelage {
+    /// Ni remorqué ni remorquant.
+    #[default]
+    Libre = 0,
+    /// Il remorque un véhicule.
+    Tracteur = 1,
+    /// Un dépanneur le remorque : il ne roule pas de lui-même.
+    Remorque = 2,
+}
+
 /// État d'un véhicule terrestre vu par le client.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct EtatVehicule {
@@ -272,6 +284,8 @@ pub struct EtatVehicule {
     pub passagers: u8,
     /// Barre de vie perdue, sur 255 (G-05) : immobilisé dès [`crate::catalogue::IMMOBILISE`], détruit à 255.
     pub perte: u8,
+    /// Remorquage.
+    pub attelage: Attelage,
 }
 
 /// Une unité vue par le client.
@@ -448,7 +462,7 @@ impl Numerote for UniteVue {
             w.pos(b);
         }
         if let Some(v) = self.vehicule {
-            w.bytes(&[v.carburant, v.passagers, v.perte]);
+            w.bytes(&[v.carburant, v.passagers, v.perte, v.attelage as u8]);
         }
         if n_mun > 0 {
             w.u8(n_mun as u8);
@@ -470,7 +484,14 @@ impl Numerote for UniteVue {
         }
         let but = if d & 0x80 != 0 { Some(r.pos()?) } else { None };
         let vehicule = if d & 0x40 != 0 {
-            Some(EtatVehicule { carburant: r.u8()?, passagers: r.u8()?, perte: r.u8()? })
+            let (carburant, passagers, perte) = (r.u8()?, r.u8()?, r.u8()?);
+            let attelage = match r.u8()? {
+                0 => Attelage::Libre,
+                1 => Attelage::Tracteur,
+                2 => Attelage::Remorque,
+                _ => return Err(Invalid),
+            };
+            Some(EtatVehicule { carburant, passagers, perte, attelage })
         } else {
             None
         };

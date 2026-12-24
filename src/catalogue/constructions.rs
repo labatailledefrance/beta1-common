@@ -66,6 +66,8 @@ pub struct TypeConstruction {
     pub hopital: Option<Hopital>,
     /// Tente, abri modulaire : des personnes s'y abritent (A-17).
     pub logement: Option<Logement>,
+    /// Atelier de maintenance : on y répare les véhicules (SYSTEMES, véhicules).
+    pub atelier: Option<Atelier>,
     /// Site de traitement des corps (A-16) : incinérateur, un par commune au plus, ou fosse commune.
     pub traitement: Option<Traitement>,
     /// Remise en état (B-05) : bâtie, elle remet en état ce que couvre son emprise, puis
@@ -164,6 +166,16 @@ pub struct Logement {
     pub rayon: f32,
 }
 
+/// Ce qu'un atelier de maintenance a de plus qu'une autre construction (SYSTEMES, véhicules) : les
+/// véhicules endommagés qui s'y tiennent à l'arrêt y sont réparés ([`Reparation`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Atelier {
+    /// Véhicules réparés à la fois, au plus.
+    pub postes: u16,
+    /// Rayon où il les prend (m).
+    pub rayon: f32,
+}
+
 /// Ce qu'un emplacement d'avion a de plus qu'une autre construction.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Emplacement {
@@ -247,11 +259,7 @@ impl TypeConstruction {
             w.f32(v);
         }
         w.u8(self.niveaux);
-        w.varint(self.cout.len() as u64);
-        for (ressource, quantite) in &self.cout {
-            w.u16(ressource.0);
-            w.f32(*quantite);
-        }
+        ecrire_cout(w, &self.cout);
         w.varint(self.batisseurs.len() as u64);
         for b in &self.batisseurs {
             w.u16(b.0);
@@ -265,7 +273,8 @@ impl TypeConstruction {
             | if self.traitement.is_some() { 8 } else { 0 }
             | if self.remise.is_some() { 16 } else { 0 }
             | if self.depot.is_some() { 32 } else { 0 }
-            | if self.logement.is_some() { 64 } else { 0 });
+            | if self.logement.is_some() { 64 } else { 0 }
+            | if self.atelier.is_some() { 128 } else { 0 });
         if let Some(e) = self.emplacement {
             w.f32(e.portee);
             w.u8(e.gabarit as u8);
@@ -277,6 +286,10 @@ impl TypeConstruction {
         if let Some(l) = self.logement {
             w.u16(l.places);
             w.f32(l.rayon);
+        }
+        if let Some(a) = self.atelier {
+            w.u16(a.postes);
+            w.f32(a.rayon);
         }
         if let Some(t) = self.traitement {
             for v in [t.debit, t.portee, t.fumee, t.moral] {
@@ -316,16 +329,7 @@ impl TypeConstruction {
         };
         let (longueur, largeur, hauteur) = (fini(r)?, fini(r)?, fini(r)?);
         let niveaux = r.u8()?;
-        let k = r.count()?;
-        let mut cout: Vec<(IdRessource, f32)> = Vec::with_capacity(k / 8);
-        for _ in 0..k {
-            let x = ressource(r, c)?;
-            let quantite = fini(r)?;
-            if quantite <= 0.0 || cout.last().is_some_and(|(p, _)| *p >= x) {
-                return Err(Invalid);
-            }
-            cout.push((x, quantite));
-        }
+        let cout = lire_cout(r, c)?;
         let k = r.count()?;
         let mut batisseurs: Vec<IdUnite> = Vec::with_capacity(k / 2);
         for _ in 0..k {
@@ -339,9 +343,6 @@ impl TypeConstruction {
         let duree = fini(r)?;
         let portee_materiaux = fini(r)?;
         let drapeaux = r.u8()?;
-        if drapeaux & !127 != 0 {
-            return Err(Invalid);
-        }
         let emplacement = if drapeaux & 2 != 0 {
             let portee = fini(r)?;
             if portee <= 0.0 {
@@ -362,6 +363,10 @@ impl TypeConstruction {
         };
         let logement = if drapeaux & 64 != 0 { Some(Logement { places: r.u16()?, rayon: fini(r)? }) } else { None };
         if logement.is_some_and(|l| l.places == 0 || l.rayon <= 0.0) {
+            return Err(Invalid);
+        }
+        let atelier = if drapeaux & 128 != 0 { Some(Atelier { postes: r.u16()?, rayon: fini(r)? }) } else { None };
+        if atelier.is_some_and(|a| a.postes == 0 || a.rayon <= 0.0) {
             return Err(Invalid);
         }
         let traitement = if drapeaux & 8 != 0 {
@@ -441,6 +446,7 @@ impl TypeConstruction {
             emplacement,
             hopital,
             logement,
+            atelier,
             traitement,
             remise,
             solidite,
