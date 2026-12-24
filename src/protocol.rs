@@ -42,9 +42,8 @@
 //! ([`ServerMessage::AccusePose`]). Des bâtisseurs les bâtissent ([`Consigne::Batir`]),
 //! un véhicule logistique les approvisionne ([`Consigne::Approvisionner`]). Bâties, elles ont
 //! une barre de vie, que leurs bâtisseurs réparent, et se démontent ([`Consigne::Demonter`]).
-//! Toutes les
-//! 0,5 s, chaque client reçoit les constructions (chantiers compris, avec ce qui leur
-//! manque) des tiles proches de sa vue qui ont changé ([`ServerMessage::Constructions`]),
+//! Toutes les 0,5 s, chaque client reçoit les constructions (chantiers compris, avec ce qui
+//! leur manque) des tiles proches de sa vue qui ont changé ([`ServerMessage::Constructions`]),
 //! et les dépôts proches quand leurs stocks changent ([`ServerMessage::Depots`]).
 //!
 //! Les corps (A-16) : comptés par case de 10 m, pas des entités. Toutes les 2 s,
@@ -577,9 +576,8 @@ codec_enum!(ClientMessage {
     // Strict : une seule écriture possible pour chaque message.
     C_VUE => Vue { centre: Position, rayon: F32 }
         si (0.0..=RAYON_MAX).contains(&rayon) && rayon.to_bits() != (-0.0f32).to_bits(),
-    // Sans unité : seulement pour poser un chantier.
     C_ORDRE => Ordre { unites: Suite<MAX_UNITES_ORDRE>, consigne: Lui }
-        si !unites.is_empty() || matches!(consigne, Consigne::Construire { .. }),
+        si !unites.is_empty() || consigne.sans_unite(),
     C_ORDRE_FORMATION => OrdreFormation { formation: Varint, consigne: Lui },
     C_SUIVRE => Suivre { unites: Suite<MAX_SUIVIES> },
     C_DEMANDER => Demander(demande: Lui),

@@ -247,7 +247,7 @@ pub enum Consigne {
     /// après celui du dessous). Le serveur juge chaque élément seul et répond à l'auteur de
     /// l'ordre par un [`ServerMessage::AccusePose`] de même `jeton`. Les unités qui savent
     /// bâtir l'un d'eux (le catalogue le dit) vont **bâtir** la zone ([`Consigne::Batir`]), les
-    /// autres l'ignorent. Le seul ordre qu'on peut donner sans unité.
+    /// autres l'ignorent. On peut le donner sans unité ([`Consigne::sans_unite`]).
     Construire {
         /// Éléments.
         elements: Vec<ElementPose>,
@@ -430,6 +430,12 @@ pub enum Consigne {
 }
 
 impl Consigne {
+    /// Un ordre qu'on peut donner sans unité : il porte sur des constructions, que des bâtisseurs
+    /// bâtiront ou démonteront ensuite.
+    pub fn sans_unite(&self) -> bool {
+        matches!(self, Consigne::Construire { .. } | Consigne::Demonter { .. })
+    }
+
     /// Genre de la consigne : l'octet `CONSIGNE_*` qui l'ouvre dans l'encodage.
     pub fn genre(&self) -> u8 {
         match self {
