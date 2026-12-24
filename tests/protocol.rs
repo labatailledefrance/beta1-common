@@ -1463,6 +1463,7 @@ fn cargaisons_et_alertes() {
             a(42, GenreAlerte::ExplosionNucleaire),
             a(42, GenreAlerte::FossePleine),
             a(42, GenreAlerte::Maree),
+            a(42, GenreAlerte::Incendie),
         ],
     };
     let b = m.encode();

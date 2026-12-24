@@ -239,6 +239,8 @@ pub enum GenreAlerte {
     /// La mer a rattrapé l'unité sur l'estran (A-11) : à pied elle finit par se noyer, un véhicule noie
     /// son moteur.
     Maree = 18,
+    /// Le feu a rattrapé l'unité, ou la cerne (A-06) : une personne y est brûlée.
+    Incendie = 19,
 }
 
 /// Priorité d'une alerte (D-04) : la plus haute se montre d'abord, et s'envoie quand elles sont trop.
@@ -254,7 +256,7 @@ pub enum Priorite {
 
 impl GenreAlerte {
     /// Tous les genres, dans l'ordre de leur code.
-    pub const TOUS: [GenreAlerte; 19] = [
+    pub const TOUS: [GenreAlerte; 20] = [
         GenreAlerte::MunitionsBasses,
         GenreAlerte::CarburantBas,
         GenreAlerte::PisteBloquee,
@@ -274,6 +276,7 @@ impl GenreAlerte {
         GenreAlerte::ExplosionNucleaire,
         GenreAlerte::FossePleine,
         GenreAlerte::Maree,
+        GenreAlerte::Incendie,
     ];
 
     /// Elle concerne une construction : [`AlerteVue::unite`] en est le numéro.
@@ -301,7 +304,8 @@ impl GenreAlerte {
             | GenreAlerte::Attaquee
             | GenreAlerte::BlesseGrave
             | GenreAlerte::Debandade
-            | GenreAlerte::Maree => Priorite::Critique,
+            | GenreAlerte::Maree
+            | GenreAlerte::Incendie => Priorite::Critique,
             GenreAlerte::MunitionsBasses
             | GenreAlerte::CarburantBas
             | GenreAlerte::PisteBloquee

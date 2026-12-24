@@ -244,5 +244,13 @@ regles_sante! {
         profondeur_noyade,
         /// Temps qu'il y tient avant de se noyer (s).
         delai_noyade,
+        /// Feu (A-06, A-18) : une unité sans ordre s'écarte d'un feu plus proche que cela (m).
+        distance_feu,
+        /// Chance par seconde qu'une personne prise dans une case en feu y soit brûlée, dans [0, 1].
+        risque_brulure,
+        /// Effondrement d'un bâtiment (B-02) : distance des murs où une personne dehors peut être blessée (m).
+        rayon_effondrement,
+        /// Chance d'y être blessé au pied des murs, dans [0, 1] ; nulle à `rayon_effondrement`.
+        risque_effondrement,
     }
 }

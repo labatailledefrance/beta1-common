@@ -933,7 +933,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
         _ => return Err(Invalid),
     };
     // Un facteur de vitesse du délai : au plus 1.
-    if c.sante.is_some_and(|s| s.stabilisation > 1.0) {
+    if c.sante.is_some_and(|s| s.stabilisation > 1.0 || s.risque_brulure > 1.0 || s.risque_effondrement > 1.0) {
         return Err(Invalid);
     }
     // Inventaires des soldats : leur plein y tient.

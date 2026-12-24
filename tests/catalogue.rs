@@ -830,7 +830,7 @@ fn depannage(c: &mut Contenu) -> &mut Depannage {
 
 #[test]
 fn refus() {
-    let cas: [fn(&mut Contenu); 230] = [
+    let cas: [fn(&mut Contenu); 232] = [
         // Vitesse des munitions : obligatoire au tir direct, interdite au tir indirect.
         |c| c.armes[0].munitions[0].vitesse = 0.0,
         |c| c.armes[0].munitions[0].vitesse = f32::NAN,
@@ -1051,7 +1051,7 @@ fn refus() {
         |c| c.aeronefs[0].largage.as_mut().unwrap().plateforme = IdConstruction(9),
         |c| c.scenarios[0].aeronefs[0].genre = IdAeronef(1),
         // Nouvelles unités : obus incendiaire, groupe nul, écart sans guidage sous la précision,
-        // infirmier en véhicule, guidage, drones et expérience hors bornes, stabilisation > 1.
+        // infirmier en véhicule, guidage, drones et expérience hors bornes, stabilisation et risques > 1.
         |c| c.armes[2].munitions[0].incendiaire = true,
         |c| c.armes[1].groupe_min = 0,
         |c| c.bombes[0].ecart_sans_guidage = 5.0,
@@ -1061,6 +1061,8 @@ fn refus() {
         |c| c.unites[1].reconnaissance = 9_000.0,
         |c| c.unites[0].experience = 1.5,
         |c| c.sante.as_mut().unwrap().stabilisation = 1.5,
+        |c| c.sante.as_mut().unwrap().risque_brulure = 1.5,
+        |c| c.sante.as_mut().unwrap().risque_effondrement = 1.5,
         // Inventaire : celui d'un véhicule, sans place, négatif, non fini, trop petit pour le plein
         // (son sac à dos en moins, trop d'eau).
         |c| c.unites[2].inventaire = c.unites[0].inventaire,
