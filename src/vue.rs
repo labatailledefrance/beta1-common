@@ -5,7 +5,7 @@
 use crate::astres::{lune, soleil};
 use crate::catalogue::VueDeNuit;
 use crate::geodesie::Geo;
-use crate::protocol::MeteoLocale;
+use crate::protocol::{MeteoLocale, VISIBILITE_CLAIRE};
 
 /// Hauteur du soleil (degrés) sous laquelle la nuit est complète : la fin du crépuscule nautique,
 /// quand l'horizon ne se distingue plus.
@@ -25,7 +25,7 @@ pub struct Conditions {
 
 impl Conditions {
     /// En plein jour, par temps clair.
-    pub const PLEIN_JOUR: Conditions = Conditions { jour: 1.0, lune: 0.0, visibilite: 30_000.0 };
+    pub const PLEIN_JOUR: Conditions = Conditions { jour: 1.0, lune: 0.0, visibilite: VISIBILITE_CLAIRE };
 
     /// Conditions en `g` à l'heure `heure_ms` (UTC, millisecondes depuis 1970), sous la météo `m`.
     pub fn new(heure_ms: i64, g: Geo, m: &MeteoLocale) -> Conditions {
@@ -42,12 +42,15 @@ impl Conditions {
 
     /// Distance de vue (m) de qui voit à `de_jour` m en plein jour par temps clair. `de_nuit` : ce
     /// que la nuit lui laisse ; `None` : il a une optique de nuit, qui ne perce pas le brouillard.
+    ///
+    /// Le mauvais temps atténue la vue de tous, d'autant plus qu'elle porte loin : deux voiles l'un
+    /// derrière l'autre, dont les opacités s'ajoutent. On ne voit guère au-delà de la visibilité.
     pub fn distance(&self, de_jour: f32, de_nuit: Option<VueDeNuit>) -> f32 {
         let vue = de_nuit.map_or(de_jour, |n| {
             let nuit = (n.noire + (n.pleine_lune - n.noire) * self.lune).min(de_jour);
             nuit + (de_jour - nuit) * self.jour
         });
-        vue.min(self.visibilite)
+        vue / (1.0 + vue * (1.0 / self.visibilite - 1.0 / VISIBILITE_CLAIRE))
     }
 }
 
@@ -88,18 +91,23 @@ mod tests {
         let lunes: Vec<f32> = nuits(clair()).map(|c| c.lune).collect();
         assert!(lunes.contains(&0.0) && lunes.iter().any(|&l| l > 0.7), "{lunes:?}");
         assert!(nuits(MeteoLocale { nuages: 100, ..clair() }).all(|c| c.lune == 0.0), "couvert : nuit noire");
-        let c = |lune| Conditions { jour: 0.0, lune, visibilite: 30_000.0 };
+        let c = |lune| Conditions { jour: 0.0, lune, visibilite: VISIBILITE_CLAIRE };
         assert_eq!(c(0.0).distance(400.0, Some(YEUX)), 50.0);
         assert_eq!(c(1.0).distance(400.0, Some(YEUX)), 150.0);
         assert_eq!(c(1.0).distance(100.0, Some(YEUX)), 100.0, "jamais plus loin que de jour");
     }
 
     #[test]
-    fn le_brouillard_borne_tout_le_monde() {
+    fn le_mauvais_temps_voile_la_vue_de_tous() {
         let m = MeteoLocale { humidite: 100, ..clair() };
         let c = Conditions::new(SOLSTICE + 12 * HEURE, BREST, &m);
         assert!(c.visibilite < 250.0, "{}", c.visibilite);
-        assert_eq!((c.distance(800.0, Some(YEUX)), c.distance(800.0, None)), (c.visibilite, c.visibilite));
-        assert_eq!(c.distance(100.0, None), 100.0);
+        let vues = [100.0, 800.0, 4000.0].map(|d| c.distance(d, None));
+        assert!(vues.is_sorted() && vues[0] > 60.0 && vues[2] < c.visibilite, "{vues:?}");
+        assert_eq!(c.distance(800.0, Some(YEUX)), vues[1], "de jour, l'optique n'y change rien");
+        // Une forte averse retire un quart à qui voit loin, presque rien à qui voit près.
+        let c = Conditions::new(SOLSTICE + 12 * HEURE, BREST, &MeteoLocale { pluie: 250, ..clair() });
+        let [pres, loin] = [100.0, 800.0].map(|d| c.distance(d, None) / d);
+        assert!(pres > 0.95 && (0.7..0.8).contains(&loin), "{pres} {loin}");
     }
 }

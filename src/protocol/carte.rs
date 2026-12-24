@@ -172,6 +172,9 @@ pub const PLUIE_FORTE: f32 = 4.0;
 /// Forte neige (mm/h d'eau) : environ un centimètre par heure au sol.
 pub const NEIGE_FORTE: f32 = 1.0;
 
+/// Visibilité par temps clair (m), la plus grande que donne [`MeteoLocale::visibilite`].
+pub const VISIBILITE_CLAIRE: f32 = 30_000.0;
+
 /// Météo en un point (A-11), quantifiée : 8 octets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MeteoLocale {
@@ -228,10 +231,11 @@ impl MeteoLocale {
     pub fn visibilite(&self) -> f32 {
         let h = f32::from(self.humidite.min(100));
         // Brume à partir de 90 %, brouillard vers 100 % (200 m).
-        let brume = if h < 90.0 { 30_000.0 } else { 30_000.0 * (200.0f32 / 30_000.0).powf((h - 90.0) / 10.0) };
-        let pluie = 30_000.0 / (1.0 + 0.5 * self.pluie_mmh());
-        let neige = 30_000.0 / (1.0 + 4.0 * self.neige_mmh());
-        brume.min(pluie).min(neige).clamp(200.0, 30_000.0)
+        let claire = VISIBILITE_CLAIRE;
+        let brume = if h < 90.0 { claire } else { claire * (200.0 / claire).powf((h - 90.0) / 10.0) };
+        let pluie = claire / (1.0 + 0.5 * self.pluie_mmh());
+        let neige = claire / (1.0 + 4.0 * self.neige_mmh());
+        brume.min(pluie).min(neige).clamp(200.0, claire)
     }
 }
 
