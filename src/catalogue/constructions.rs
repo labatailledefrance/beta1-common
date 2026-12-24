@@ -69,6 +69,8 @@ pub struct TypeConstruction {
     /// Remise en état (B-05) : bâtie, elle remet en état ce que couvre son emprise, puis
     /// disparaît.
     pub remise: Option<Remise>,
+    /// Charge de démolition (D-02) : bâtie, elle explose.
+    pub demolition: Option<Demolition>,
     /// Barre de vie, et ce que rend son démontage.
     pub solidite: Solidite,
     /// Ce qu'elle oppose aux zombies, si elle ferme le passage.
@@ -111,6 +113,29 @@ pub enum Remise {
     Pont = 2,
 }
 
+/// Charge de démolition (D-02) : elle détruit un pont ou un bâtiment précis, sur ordre d'un joueur.
+/// Les charges d'une même pose sont amorcées ensemble, quand toutes sont bâties ; `delai` plus
+/// tard, elles explosent, selon la loi commune (G-05).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Demolition {
+    /// Ce qui explose, au catalogue des bombes ; pas une arme nucléaire.
+    pub bombe: IdBombe,
+    /// Temps laissé pour se replier (s).
+    pub delai: f32,
+}
+
+impl Demolition {
+    fn lire(r: &mut Reader<'_>, c: &Contenu) -> Result<Demolition> {
+        let (bombe, delai) = (IdBombe(r.u16()?), fini(r)?);
+        // Une arme nucléaire passe par un vote (H-04), jamais par un chantier.
+        let classique = c.bombes.get(usize::from(bombe.0)).is_some_and(|b| !b.charge.nucleaire);
+        if !classique || delai <= 0.0 {
+            return Err(Invalid);
+        }
+        Ok(Demolition { bombe, delai })
+    }
+}
+
 /// Ce qu'un site de traitement des corps a de plus qu'une autre construction (A-16) : bâti, il est
 /// aussi un dépôt, où l'on porte les corps, et le combustible d'un incinérateur.
 ///
@@ -140,6 +165,30 @@ impl Traitement {
     /// C'est une fosse commune ; sinon, un incinérateur.
     pub fn fosse(&self) -> bool {
         self.capacite.is_some()
+    }
+
+    fn lire(r: &mut Reader<'_>, c: &Contenu) -> Result<Traitement> {
+        let (debit, portee, fumee, moral) = (fini(r)?, fini(r)?, fini(r)?, fini(r)?);
+        let capacite = match r.u32()? {
+            0 => None,
+            n => Some(n),
+        };
+        let combustible = match r.u8()? {
+            0 => None,
+            1 => {
+                let x = ressource(r, c)?;
+                let q = fini(r)?;
+                if q <= 0.0 {
+                    return Err(Invalid);
+                }
+                Some((x, q))
+            }
+            _ => return Err(Invalid),
+        };
+        if debit <= 0.0 || portee <= 0.0 || fumee < 0.0 || moral < 0.0 {
+            return Err(Invalid);
+        }
+        Ok(Traitement { debit, portee, combustible, capacite, fumee, moral })
     }
 }
 
@@ -223,7 +272,8 @@ impl TypeConstruction {
         self.franchissable && self.emplacement.is_none() && self.hopital.is_none() && self.hauteur >= HAUTEUR_OEIL
     }
 
-    /// Bâtie, elle se démonte ; pas une fosse commune : on ne la rouvre pas (A-16).
+    /// Bâtie, elle se démonte ; pas une fosse commune : on ne la rouvre pas (A-16). Une charge de
+    /// démolition ne se démonte plus une fois amorcée (`protocol::C_AMORCEE`).
     pub fn demontable(&self) -> bool {
         self.traitement.is_none_or(|t| !t.fosse())
     }
@@ -252,7 +302,8 @@ impl TypeConstruction {
             | if self.hopital.is_some() { 4 } else { 0 }
             | if self.traitement.is_some() { 8 } else { 0 }
             | if self.remise.is_some() { 16 } else { 0 }
-            | if self.depot.is_some() { 32 } else { 0 });
+            | if self.depot.is_some() { 32 } else { 0 }
+            | if self.demolition.is_some() { 64 } else { 0 });
         if let Some(e) = self.emplacement {
             w.f32(e.portee);
             w.u8(e.gabarit as u8);
@@ -277,6 +328,10 @@ impl TypeConstruction {
         }
         if let Some(m) = self.remise {
             w.u8(m as u8);
+        }
+        if let Some(d) = self.demolition {
+            w.u16(d.bombe.0);
+            w.f32(d.delai);
         }
         let s = self.solidite;
         for v in [s.points, s.seuils[0], s.seuils[1], s.demontage, s.recuperation] {
@@ -322,7 +377,7 @@ impl TypeConstruction {
         let duree = fini(r)?;
         let portee_materiaux = fini(r)?;
         let drapeaux = r.u8()?;
-        if drapeaux & !63 != 0 {
+        if drapeaux & !127 != 0 {
             return Err(Invalid);
         }
         let emplacement = if drapeaux & 2 != 0 {
@@ -343,31 +398,7 @@ impl TypeConstruction {
         } else {
             None
         };
-        let traitement = if drapeaux & 8 != 0 {
-            let (debit, portee, fumee, moral) = (fini(r)?, fini(r)?, fini(r)?, fini(r)?);
-            let capacite = match r.u32()? {
-                0 => None,
-                n => Some(n),
-            };
-            let combustible = match r.u8()? {
-                0 => None,
-                1 => {
-                    let x = ressource(r, c)?;
-                    let q = fini(r)?;
-                    if q <= 0.0 {
-                        return Err(Invalid);
-                    }
-                    Some((x, q))
-                }
-                _ => return Err(Invalid),
-            };
-            if debit <= 0.0 || portee <= 0.0 || fumee < 0.0 || moral < 0.0 {
-                return Err(Invalid);
-            }
-            Some(Traitement { debit, portee, combustible, capacite, fumee, moral })
-        } else {
-            None
-        };
+        let traitement = if drapeaux & 8 != 0 { Some(Traitement::lire(r, c)?) } else { None };
         let remise = match drapeaux & 16 {
             0 => None,
             _ => Some(match r.u8()? {
@@ -376,6 +407,7 @@ impl TypeConstruction {
                 _ => return Err(Invalid),
             }),
         };
+        let demolition = if drapeaux & 64 != 0 { Some(Demolition::lire(r, c)?) } else { None };
         let solidite =
             Solidite { points: fini(r)?, seuils: [fini(r)?, fini(r)?], demontage: fini(r)?, recuperation: fini(r)? };
         let solide = solidite.points > 0.0
@@ -392,9 +424,11 @@ impl TypeConstruction {
         if depot.is_some_and(|rayon| rayon <= 0.0) {
             return Err(Invalid);
         }
-        // Une remise en état ne s'empile pas.
+        // Une remise en état ne s'empile pas, une charge de démolition non plus : ni l'une ni l'autre
+        // ne dure.
         let valide = solide
-            && (remise.is_none() || niveaux == 1)
+            && ((remise.is_none() && demolition.is_none()) || niveaux == 1)
+            && (remise.is_none() || demolition.is_none())
             && [longueur, largeur, hauteur].iter().all(|v| *v > 0.0)
             && (1..=MAX_NIVEAUX).contains(&niveaux)
             && !batisseurs.is_empty()
@@ -421,6 +455,7 @@ impl TypeConstruction {
             hopital,
             traitement,
             remise,
+            demolition,
             solidite,
             obstacle,
             depot,

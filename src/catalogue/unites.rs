@@ -7,6 +7,42 @@ use super::*;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct IdUnite(pub u16);
 
+/// Seuils du **réflexe d'abri** (D-02) : quand un groupe à pied sans ordre, au combat, embarque dans
+/// un véhicule ou entre dans un bâtiment. Ce sont ceux du type de son chef.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Abri {
+    /// Zombies en chasse autour du chef, par membre du groupe, à partir desquels il s'abrite.
+    pub menace: f32,
+    /// Distance au chef (m) où ils comptent.
+    pub rayon_menace: f32,
+    /// Part de son effectif perdue à partir de laquelle un seul suffit ; 1 : jamais.
+    pub pertes: f32,
+    /// Distance au chef (m) où il cherche un véhicule ou un bâtiment.
+    pub portee: f32,
+}
+
+impl Abri {
+    /// Un groupe de `n` membres, d'un effectif complet de `complet`, s'abrite-t-il de `zombies`
+    /// en chasse ?
+    pub fn decide(&self, n: u32, complet: u32, zombies: u32) -> bool {
+        let perdus = complet.saturating_sub(n) as f32;
+        let entame = self.pertes < 1.0 && perdus > 0.0 && perdus >= self.pertes * complet as f32;
+        zombies > 0 && (entame || zombies as f32 >= self.menace * n as f32)
+    }
+
+    fn ecrire(self, w: &mut Writer) {
+        for x in [self.menace, self.rayon_menace, self.pertes, self.portee] {
+            w.f32(x);
+        }
+    }
+
+    fn lire(r: &mut Reader<'_>) -> Result<Abri> {
+        let a = Abri { menace: fini(r)?, rayon_menace: fini(r)?, pertes: fini(r)?, portee: fini(r)? };
+        let valide = a.menace >= 0.0 && a.rayon_menace >= 0.0 && (0.0..=1.0).contains(&a.pertes) && a.portee >= 0.0;
+        if valide { Ok(a) } else { Err(Invalid) }
+    }
+}
+
 /// Type d'unité compilé (UNITS.md) : un soldat, ou un véhicule terrestre (avec sa [`Motorisation`]).
 #[derive(Debug, Clone, PartialEq)]
 pub struct TypeUnite {
@@ -25,6 +61,8 @@ pub struct TypeUnite {
     /// Seuil de l'alerte « munitions basses » (D-04) : part de la dotation, dans [0, 1],
     /// comparée arme par arme.
     pub seuil_alerte: f32,
+    /// Seuils du réflexe d'abri (D-02) d'un groupe à pied qu'il commande.
+    pub abri: Abri,
     /// Équipe sanitaire (A-16) : elle manipule les corps sans risque de tomber malade.
     pub sanitaire: bool,
     /// Poste à l'arrière d'un amputé de ce type, pertinent pour son métier (A-18) : un autre
@@ -159,6 +197,7 @@ impl TypeUnite {
         w.f32(self.vitesse_marche);
         w.f32(self.vitesse_course);
         w.f32(self.seuil_alerte);
+        self.abri.ecrire(w);
         w.u8(self.armes.len() as u8);
         for d in &self.armes {
             ecrire_dotation(w, d, c);
@@ -197,6 +236,7 @@ impl TypeUnite {
         let vitesse_marche = fini(r)?;
         let vitesse_course = fini(r)?;
         let seuil_alerte = fini(r)?;
+        let abri = Abri::lire(r)?;
         if itineraire.0 as usize >= c.itineraires.len()
             || vitesse_marche <= 0.0
             || vitesse_course < vitesse_marche
@@ -287,6 +327,7 @@ impl TypeUnite {
             armes,
             vehicule,
             seuil_alerte,
+            abri,
             sanitaire: drapeaux & 1 != 0,
             reaffectation,
             infirmier,
