@@ -561,7 +561,7 @@ fn ordres() {
         ClientMessage::Ordre { unites: vec![7], consigne: Consigne::Transvaser { vers: 30 } },
         ClientMessage::Ordre { unites: vec![], consigne: Consigne::Demonter { construction: 70_000, annuler: false } },
         ClientMessage::Ordre { unites: vec![7], consigne: Consigne::Demonter { construction: 4, annuler: true } },
-        ClientMessage::Ordre { unites: vec![8, 9, 31], consigne: Consigne::Incinerer { site: 70_000 } },
+        ClientMessage::Ordre { unites: vec![8, 9, 31], consigne: Consigne::TraiterCorps { site: 70_000 } },
         ClientMessage::Ordre {
             unites: vec![3, 4],
             consigne: Consigne::MissionDeFeu { centre: BREST, rayon: 300, coups: 6 },
@@ -1155,8 +1155,8 @@ fn corps() {
 fn constructions_et_depots() {
     use beta1_common::protocol::{
         BATIE, C_BATISSEURS, C_BLOQUE, C_DEMONTAGE, C_MATERIAUX, ConstructionVue, ConstructionsTile, ConteneurVue,
-        DepotVue, EmballeVue, INTACTE, MAX_CONTENEURS_VUS, MAX_DEPOTS_VUS, MAX_LOTS_CONTENEUR, MAX_TILES_CONSTRUCTIONS,
-        ManqueChantier,
+        DepotVue, EmballeVue, FosseVue, INTACTE, MAX_CONTENEURS_VUS, MAX_DEPOTS_VUS, MAX_LOTS_CONTENEUR,
+        MAX_TILES_CONSTRUCTIONS, ManqueChantier,
     };
     let c = |numero, avancement, drapeaux| ConstructionVue {
         numero,
@@ -1248,6 +1248,7 @@ fn constructions_et_depots() {
         conteneurs: vec![k(&[(3, 9000.0), (12, 40.0)]), k(&[(3, 9000.0)])],
         mairie: false,
         navire: None,
+        fosse: None,
     };
     let m = ServerMessage::Depots {
         tick: 81,
@@ -1256,6 +1257,7 @@ fn constructions_et_depots() {
             d(7),
             DepotVue { stocks: vec![], emballes: vec![], conteneurs: vec![], mairie: true, ..d(8) },
             DepotVue { navire: Some(70_000), ..d(9) },
+            DepotVue { fosse: Some(FosseVue { corps: 312, capacite: 800 }), ..d(10) },
         ],
     };
     let b = m.encode();
@@ -1266,6 +1268,8 @@ fn constructions_et_depots() {
     refuse(ServerMessage::Depots { tick: 1, depots: (0..MAX_DEPOTS_VUS as u32 + 1).map(d).collect() });
     refuse(ServerMessage::Depots { tick: 1, depots: vec![DepotVue { rayon: -0.0, ..d(1) }] });
     refuse(ServerMessage::Depots { tick: 1, depots: vec![DepotVue { rayon: f32::NAN, ..d(1) }] });
+    let fosse = Some(FosseVue { corps: 0, capacite: 0 });
+    refuse(ServerMessage::Depots { tick: 1, depots: vec![DepotVue { fosse, ..d(1) }] });
     refuse(ServerMessage::Depots { tick: 1, depots: vec![DepotVue { stocks: vec![(2, 1.0), (1, 1.0)], ..d(1) }] });
     refuse(ServerMessage::Depots { tick: 1, depots: vec![DepotVue { stocks: vec![(1, -1.0)], ..d(1) }] });
     refuse(ServerMessage::Depots { tick: 1, depots: vec![DepotVue { stocks: vec![(1, 1.0), (1, 1.0)], ..d(1) }] });
@@ -1398,6 +1402,7 @@ fn cargaisons_et_alertes() {
             a(42, GenreAlerte::PontDetruit),
             a(42, GenreAlerte::Vote),
             a(42, GenreAlerte::ExplosionNucleaire),
+            a(42, GenreAlerte::FossePleine),
         ],
     };
     let b = m.encode();

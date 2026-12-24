@@ -394,12 +394,13 @@ pub enum Consigne {
         /// Centre de la zone.
         zone: Pos,
     },
-    /// Affectation à un incinérateur (A-16) : les personnes sanitaires (le catalogue le dit)
-    /// vont seules chercher les corps de sa commune, le plus proche d'abord, et les y portent ;
-    /// un véhicule qui a du fret y devient leur camion : il s'arrête près des corps, elles le
-    /// chargent au maximum, il les ramène à l'incinérateur. Les autres l'ignorent.
-    Incinerer {
-        /// Numéro de l'incinérateur (une construction).
+    /// Affectation à un site de traitement des corps, incinérateur ou fosse commune (A-16) : les
+    /// personnes sanitaires (le catalogue le dit) vont seules chercher les corps de sa commune, le
+    /// plus proche d'abord, et les y portent ; un véhicule qui a du fret y devient leur camion : il
+    /// s'arrête près des corps, elles le chargent au maximum, il les ramène au site. Les autres
+    /// l'ignorent.
+    TraiterCorps {
+        /// Numéro du site (une construction).
         site: u32,
     },
     /// Détacher (D-01) : les unités quittent leur formation et forment ensemble un groupe ad
@@ -521,7 +522,7 @@ impl Consigne {
             Consigne::Larguer { .. } => CONSIGNE_LARGUER,
             Consigne::Decontaminer { .. } => CONSIGNE_DECONTAMINER,
             Consigne::Approvisionner { .. } => CONSIGNE_APPROVISIONNER,
-            Consigne::Incinerer { .. } => CONSIGNE_INCINERER,
+            Consigne::TraiterCorps { .. } => CONSIGNE_TRAITER_CORPS,
             Consigne::Detacher => CONSIGNE_DETACHER,
             Consigne::Rattacher { .. } => CONSIGNE_RATTACHER,
             Consigne::Transborder { .. } => CONSIGNE_TRANSBORDER,
@@ -596,8 +597,8 @@ pub const CONSIGNE_MISSION_DE_FEU: u8 = 13;
 /// Genre de [`Consigne::Larguer`].
 pub const CONSIGNE_LARGUER: u8 = 14;
 
-/// Genre de [`Consigne::Incinerer`].
-pub const CONSIGNE_INCINERER: u8 = 15;
+/// Genre de [`Consigne::TraiterCorps`].
+pub const CONSIGNE_TRAITER_CORPS: u8 = 15;
 
 /// Genre de [`Consigne::Approvisionner`].
 pub const CONSIGNE_APPROVISIONNER: u8 = 16;
@@ -723,7 +724,7 @@ impl Codec for Consigne {
             | Consigne::Batir { zone: p }
             | Consigne::Decontaminer { zone: p } => w.pos(*p),
             Consigne::Embarquer { vehicule: n }
-            | Consigne::Incinerer { site: n }
+            | Consigne::TraiterCorps { site: n }
             | Consigne::Rattacher { formation: n }
             | Consigne::Transvaser { vers: n } => w.varint(u64::from(*n)),
             Consigne::Entrer { tile, batiment } => {
@@ -808,7 +809,7 @@ impl Codec for Consigne {
             CONSIGNE_APPROVISIONNER => Consigne::Approvisionner { zone: r.pos()? },
             CONSIGNE_BATIR => Consigne::Batir { zone: r.pos()? },
             CONSIGNE_DECONTAMINER => Consigne::Decontaminer { zone: r.pos()? },
-            CONSIGNE_INCINERER => Consigne::Incinerer { site: Varint::lire(r)? },
+            CONSIGNE_TRAITER_CORPS => Consigne::TraiterCorps { site: Varint::lire(r)? },
             CONSIGNE_MISSION_DE_FEU => {
                 let (centre, rayon, coups) = (r.pos()?, r.u16()?, r.u16()?);
                 if rayon > RAYON_MISSION_MAX || coups == 0 {

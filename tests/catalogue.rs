@@ -5,9 +5,9 @@ use beta1_common::catalogue::{
     ClasseItineraire, ConstructionInitiale, Contenance, Contenu, DepotInitial, Dotation, Echelon, Eclats,
     ElementFormation, ElementPlan, Emballages, Emplacement, FormationInitiale, Fret, Gabarit, GroupeInitial, Hopital,
     IdAeronef, IdArme, IdBombe, IdCombustible, IdConstruction, IdFormation, IdItineraire, IdNavire, IdRegiment,
-    IdRessource, IdUnite, IdZombie, Incinerateur, Inventaire, LargageFret, MAX_EFFECTIF_FORMATION, Motorisation,
-    MunitionArme, NavireInitial, Obstacle, Plan, PontEnvol, Provisions, Regiment, ReglesCtm, ReglesSante, Remise,
-    Scenario, SnleInitial, Solidite, StocksLieux, SurchargeMaree, Textes, TirIndirect, TypeAeronef, TypeArme,
+    IdRessource, IdUnite, IdZombie, Inventaire, LargageFret, MAX_EFFECTIF_FORMATION, Motorisation, MunitionArme,
+    NavireInitial, Obstacle, Plan, PontEnvol, Provisions, Regiment, ReglesCtm, ReglesSante, Remise, Scenario,
+    SnleInitial, Solidite, StocksLieux, SurchargeMaree, Textes, TirIndirect, Traitement, TypeAeronef, TypeArme,
     TypeBombe, TypeCombustible, TypeConstruction, TypeConteneur, TypeEmballage, TypeFormation, TypeNavire, TypeOuvrage,
     TypeRessource, TypeUnite, TypeZombie, UniteCompte, VoilureFixe, VueDeNuit,
 };
@@ -37,6 +37,7 @@ fn zombie(id: &str) -> TypeZombie {
         rayon_relais: 2.5,
         fraicheur_alerte: 60,
         rayon_fumee: 2500.0,
+        vent_fumee: 12.0,
         duree_attirance: 600,
         rayon_contact: 1.0,
         delai_zombification: 200,
@@ -52,6 +53,12 @@ fn zombie(id: &str) -> TypeZombie {
 fn solidite(points: f32) -> Solidite {
     Solidite { points, seuils: [10.0, 30.0], demontage: 0.5, recuperation: 0.25 }
 }
+
+/// Un incinérateur et une fosse commune (A-16).
+const FOUR: Traitement =
+    Traitement { debit: 30.0, portee: 4000.0, combustible: None, capacite: None, fumee: 1000.0, moral: 2.5 };
+const FOSSE: Traitement =
+    Traitement { debit: 240.0, portee: 2500.0, combustible: None, capacite: Some(800), fumee: 0.0, moral: 1.5 };
 
 fn contenu() -> Contenu {
     Contenu {
@@ -574,7 +581,7 @@ fn contenu() -> Contenu {
                 franchissable: false,
                 emplacement: None,
                 hopital: None,
-                incinerateur: None,
+                traitement: None,
                 remise: None,
                 solidite: solidite(60_000.0),
                 obstacle: Obstacle { cout: 200, traversee: None },
@@ -595,11 +602,7 @@ fn contenu() -> Contenu {
                 franchissable: true,
                 emplacement: Some(Emplacement { portee: 300.0, gabarit: Gabarit::GrosPorteur }),
                 hopital: Some(Hopital { lits: 4, rayon: 40.0 }),
-                incinerateur: Some(Incinerateur {
-                    debit: 30.0,
-                    portee: 4000.0,
-                    combustible: Some((IdRessource(1), 0.5)),
-                }),
+                traitement: Some(Traitement { combustible: Some((IdRessource(1), 0.5)), ..FOUR }),
                 remise: Some(Remise::Pont),
                 solidite: solidite(5000.0),
                 obstacle: Obstacle { cout: 0, traversee: Some(1.0) },
@@ -620,7 +623,7 @@ fn contenu() -> Contenu {
                 franchissable: false,
                 emplacement: None,
                 hopital: None,
-                incinerateur: Some(Incinerateur { debit: 12.0, portee: 2500.0, combustible: None }),
+                traitement: Some(FOSSE),
                 remise: None,
                 solidite: solidite(20_000.0),
                 obstacle: Obstacle { cout: 4, traversee: Some(0.2) },
@@ -771,6 +774,13 @@ fn hash_change_avec_le_contenu() {
 
 /// La pluie ralentit les roues hors route, la neige et le verglas sur la route (A-11).
 #[test]
+fn une_fosse_commune_ne_se_demonte_pas() {
+    let c = Catalogue::new(contenu()).unwrap();
+    let demontables: Vec<bool> = c.constructions().iter().map(|t| t.demontable()).collect();
+    assert_eq!(demontables, [true, true, false], "ni site, incinérateur, fosse");
+}
+
+#[test]
 fn allure_selon_la_meteo() {
     use beta1_common::protocol::MeteoLocale;
     let c = ClasseItineraire { pluie: 0.5, neige: 0.6, ..contenu().itineraires[0].clone() };
@@ -784,7 +794,7 @@ fn allure_selon_la_meteo() {
 
 #[test]
 fn refus() {
-    let cas: [fn(&mut Contenu); 210] = [
+    let cas: [fn(&mut Contenu); 213] = [
         // Vitesse des munitions : obligatoire au tir direct, interdite au tir indirect.
         |c| c.armes[0].munitions[0].vitesse = 0.0,
         |c| c.armes[0].munitions[0].vitesse = f32::NAN,
@@ -799,16 +809,18 @@ fn refus() {
         |c| c.scenarios[0].groupes[0].regiment = Some(IdRegiment(1)),
         |c| c.constructions[1].hopital = Some(Hopital { lits: 0, rayon: 10.0 }),
         |c| c.constructions[1].hopital = Some(Hopital { lits: 2, rayon: 0.0 }),
-        |c| c.constructions[1].incinerateur = Some(Incinerateur { debit: 0.0, portee: 10.0, combustible: None }),
-        |c| c.constructions[1].incinerateur = Some(Incinerateur { debit: 1.0, portee: -1.0, combustible: None }),
+        |c| c.constructions[1].traitement = Some(Traitement { debit: 0.0, ..FOUR }),
+        |c| c.constructions[1].traitement = Some(Traitement { portee: -1.0, ..FOUR }),
+        |c| c.constructions[1].traitement = Some(Traitement { fumee: -1.0, ..FOUR }),
+        |c| c.constructions[1].traitement = Some(Traitement { moral: f32::NAN, ..FOUR }),
         |c| {
-            c.constructions[1].incinerateur =
-                Some(Incinerateur { debit: 1.0, portee: 10.0, combustible: Some((IdRessource(1), 0.0)) })
+            c.constructions[1].traitement = Some(Traitement { combustible: Some((IdRessource(1), 0.0)), ..FOUR });
         },
         |c| {
-            c.constructions[1].incinerateur =
-                Some(Incinerateur { debit: 1.0, portee: 10.0, combustible: Some((IdRessource(99), 1.0)) })
+            c.constructions[1].traitement = Some(Traitement { combustible: Some((IdRessource(99), 1.0)), ..FOUR });
         },
+        // Fumée : un vent de référence nul ne se divise pas.
+        |c| c.zombies[0].vent_fumee = 0.0,
         |c| c.sante.as_mut().unwrap().flou = -1.0,
         |c| c.sante.as_mut().unwrap().corps = IdRessource(6),
         |c| c.constructions.swap(0, 1),
