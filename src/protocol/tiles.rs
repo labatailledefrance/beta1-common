@@ -144,6 +144,13 @@ pub const C_OCCUPEE: u8 = 4;
 /// à pied d'œuvre ; une alerte [`GenreAlerte::ChantierBloque`] le signale (D-04).
 pub const C_BLOQUE: u8 = 8;
 
+/// Drapeau d'une construction, bâtie ou non : à démonter ([`Consigne::Demonter`]) ; son
+/// avancement baisse, puis elle disparaît.
+pub const C_DEMONTAGE: u8 = 16;
+
+/// Barre de vie d'une construction intacte.
+pub const INTACTE: u8 = 255;
+
 /// Ticks sans avancer, des bâtisseurs à pied d'œuvre, après lesquels un chantier est bloqué : 2 min.
 pub const ATTENTE_BLOQUE: u32 = 120 * TICKS_PER_SECOND;
 
@@ -169,8 +176,18 @@ pub struct ConstructionVue {
     pub niveau: u8,
     /// Avancement du travail, en 1/255 ; [`BATIE`] : bâtie.
     pub avancement: u8,
-    /// Drapeaux `C_*` d'un chantier (0 pour une construction bâtie).
+    /// Drapeaux `C_*` d'un chantier ; bâtie, ceux de sa réparation si elle est endommagée, ou de
+    /// son démontage (0 pour une construction bâtie et intacte).
     pub drapeaux: u8,
+    /// Barre de vie, en 1/255, jamais 0 ; [`INTACTE`] : intacte (un chantier l'est toujours).
+    pub vie: u8,
+}
+
+impl ConstructionVue {
+    /// On y travaille, ou elle attend qu'on y travaille : chantier, réparation, démontage.
+    pub fn ouverte(&self) -> bool {
+        self.avancement < BATIE || self.vie < INTACTE || self.drapeaux & C_DEMONTAGE != 0
+    }
 }
 
 /// Ce qui manque encore à un chantier : une ressource, une quantité dans son unité de compte.
@@ -191,14 +208,15 @@ pub struct ConstructionsTile {
     pub tile: TileId,
     /// Constructions.
     pub liste: Vec<ConstructionVue>,
-    /// Matériaux qui manquent aux chantiers de la liste, (numéro, ressource) strictement croissants.
+    /// Matériaux qui manquent aux chantiers et aux réparations de la liste, (numéro, ressource)
+    /// strictement croissants.
     pub manques: Vec<ManqueChantier>,
 }
 
 impl ConstructionsTile {
     /// Taille encodée (octets), au plus.
     pub fn taille(&self) -> usize {
-        8 + 6 + self.liste.len() * 15 + self.manques.len() * 11
+        8 + 6 + self.liste.len() * 16 + self.manques.len() * 11
     }
 }
 
@@ -272,7 +290,7 @@ impl Numerote for ConstructionVue {
         for v in self.local {
             w.i16((v * 64.0).round().clamp(-32_000.0, 31_999.0) as i16);
         }
-        w.bytes(&[self.cap, self.niveau, self.avancement, self.drapeaux]);
+        w.bytes(&[self.cap, self.niveau, self.avancement, self.drapeaux, self.vie]);
     }
     fn lire_reste(r: &mut Reader<'_>, numero: u32) -> Result<ConstructionVue> {
         let genre = r.u16()?;
@@ -284,14 +302,17 @@ impl Numerote for ConstructionVue {
             }
             *l = f32::from(v) / 64.0;
         }
-        let [cap, niveau, avancement, drapeaux] = r.bytes::<4>()?;
+        let [cap, niveau, avancement, drapeaux, vie] = r.bytes::<5>()?;
+        let c = ConstructionVue { numero, genre, local, cap, niveau, avancement, drapeaux, vie };
         let valide = niveau < crate::catalogue::MAX_NIVEAUX
-            && drapeaux & !(C_MATERIAUX | C_BATISSEURS | C_OCCUPEE | C_BLOQUE) == 0
-            && (avancement < BATIE || drapeaux == 0);
+            && drapeaux & !(C_MATERIAUX | C_BATISSEURS | C_OCCUPEE | C_BLOQUE | C_DEMONTAGE) == 0
+            && vie > 0
+            && (avancement == BATIE || vie == INTACTE)
+            && (c.ouverte() || drapeaux == 0);
         if !valide {
             return Err(Invalid);
         }
-        Ok(ConstructionVue { numero, genre, local, cap, niveau, avancement, drapeaux })
+        Ok(c)
     }
 }
 
@@ -312,7 +333,7 @@ impl Codec for ConstructionsTile {
     fn lire(r: &mut Reader<'_>) -> Result<ConstructionsTile> {
         let tile = r.tile()?;
         let liste: Vec<ConstructionVue> = Numerotes::<{ usize::MAX }>::lire(r)?;
-        // Un manque désigne un chantier de la liste, (numéro, ressource) strictement croissants.
+        // Un manque désigne un chantier ou une réparation de la liste ; (numéro, ressource) croissants.
         let k = r.count()?;
         if k > MAX_MANQUES_TILE {
             return Err(Invalid);
@@ -324,7 +345,7 @@ impl Codec for ConstructionsTile {
             suivant = u64::from(numero);
             let (ressource, quantite) = (r.u16()?, r.f32()?);
             let croissant = manques.last().is_none_or(|p| (p.numero, p.ressource) < (numero, ressource));
-            let chantier = liste.binary_search_by_key(&numero, |c| c.numero).is_ok_and(|i| liste[i].avancement < BATIE);
+            let chantier = liste.binary_search_by_key(&numero, |c| c.numero).is_ok_and(|i| liste[i].ouverte());
             if quantite <= 0.0 || !croissant || !chantier {
                 return Err(Invalid);
             }

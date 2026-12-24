@@ -247,7 +247,7 @@ pub enum Consigne {
     /// après celui du dessous). Le serveur juge chaque élément seul et répond à l'auteur de
     /// l'ordre par un [`ServerMessage::AccusePose`] de même `jeton`. Les unités qui savent
     /// bâtir l'un d'eux (le catalogue le dit) vont **bâtir** la zone ([`Consigne::Batir`]), les
-    /// autres l'ignorent. Le seul ordre qu'on peut donner sans unité.
+    /// autres l'ignorent. On peut le donner sans unité ([`Consigne::sans_unite`]).
     Construire {
         /// Éléments.
         elements: Vec<ElementPose>,
@@ -255,7 +255,8 @@ pub enum Consigne {
         jeton: u16,
     },
     /// Bâtir les chantiers ouverts autour de `zone`, le plus proche d'abord, et ceux qu'on y
-    /// posera ensuite. Seules les unités qui savent bâtir y vont.
+    /// posera ensuite ; y réparer les constructions endommagées et démonter celles qui sont à
+    /// démonter. Seules les unités qui savent bâtir y vont.
     Batir {
         /// Centre de la zone.
         zone: Pos,
@@ -415,9 +416,26 @@ pub enum Consigne {
         /// Numéro du véhicule qui reçoit, qui a du fret lui aussi.
         vers: u32,
     },
+    /// Démonter une construction (CONSTRUCTIONS.md) et celles empilées dessus, ou y renoncer :
+    /// comme [`Consigne::Construire`], un ordre qu'on peut donner sans unité. Les unités qui
+    /// savent la bâtir vont **bâtir** sa zone ([`Consigne::Batir`]) ; démontée, elle rend une part
+    /// de ses matériaux, laissés au sol. Un chantier sans travail disparaît aussitôt et rend tout
+    /// ce qui lui a été livré.
+    Demonter {
+        /// Numéro de la construction.
+        construction: u32,
+        /// Y renoncer : elle reste, telle qu'elle est.
+        annuler: bool,
+    },
 }
 
 impl Consigne {
+    /// Un ordre qu'on peut donner sans unité : il porte sur des constructions, que des bâtisseurs
+    /// bâtiront ou démonteront ensuite.
+    pub fn sans_unite(&self) -> bool {
+        matches!(self, Consigne::Construire { .. } | Consigne::Demonter { .. })
+    }
+
     /// Genre de la consigne : l'octet `CONSIGNE_*` qui l'ouvre dans l'encodage.
     pub fn genre(&self) -> u8 {
         match self {
@@ -446,6 +464,7 @@ impl Consigne {
             Consigne::Emballer { .. } => CONSIGNE_EMBALLER,
             Consigne::Deballer { .. } => CONSIGNE_DEBALLER,
             Consigne::Transvaser { .. } => CONSIGNE_TRANSVASER,
+            Consigne::Demonter { .. } => CONSIGNE_DEMONTER,
         }
     }
 
@@ -536,8 +555,11 @@ pub const CONSIGNE_EMBALLER: u8 = 22;
 /// Genre de [`Consigne::Deballer`].
 pub const CONSIGNE_DEBALLER: u8 = 23;
 
-/// Genre de [`Consigne::Transvaser`] (le plus grand).
+/// Genre de [`Consigne::Transvaser`].
 pub const CONSIGNE_TRANSVASER: u8 = 24;
+
+/// Genre de [`Consigne::Demonter`] (le plus grand).
+pub const CONSIGNE_DEMONTER: u8 = 25;
 
 pub(super) const VERS_DEPOT: u8 = 0;
 
@@ -663,6 +685,10 @@ impl Codec for Consigne {
                 w.u16(*ressource);
                 w.f32(*quantite);
             }
+            Consigne::Demonter { construction, annuler } => {
+                w.varint(u64::from(*construction));
+                w.u8(u8::from(*annuler));
+            }
         }
     }
 
@@ -735,6 +761,15 @@ impl Codec for Consigne {
                 Consigne::Deballer { depot: Varint::lire(r)?, ressource: r.u16()?, quantite: Quantite::lire(r)? }
             }
             CONSIGNE_TRANSVASER => Consigne::Transvaser { vers: Varint::lire(r)? },
+            CONSIGNE_DEMONTER => {
+                let construction = Varint::lire(r)?;
+                let annuler = match r.u8()? {
+                    0 => false,
+                    1 => true,
+                    _ => return Err(Invalid),
+                };
+                Consigne::Demonter { construction, annuler }
+            }
             _ => return Err(Invalid),
         })
     }
@@ -787,7 +822,7 @@ impl FormationVue {
         let but = Peut::<Position>::lire(r)?;
         let navire = peut_numero(r)?;
         if parent == Some(numero)
-            || consigne > CONSIGNE_TRANSVASER
+            || consigne > CONSIGNE_DEMONTER
             || (dissoute
                 && (!membres.is_empty() || consigne != CONSIGNE_TENIR || but.is_some() || propre || navire.is_some()))
         {

@@ -68,6 +68,21 @@ pub struct TypeConstruction {
     /// Remise en état (B-05) : bâtie, elle remet en état ce que couvre son emprise, puis
     /// disparaît.
     pub remise: Option<Remise>,
+    /// Barre de vie, et ce que rend son démontage.
+    pub solidite: Solidite,
+}
+
+/// Barre de vie d'une construction (CONSTRUCTIONS.md) : ce qui l'entame, et son démontage.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Solidite {
+    /// Points de sa barre de vie, bâtie et intacte ([`TypeZombie::coups`] les entame).
+    pub points: f32,
+    /// Surpression de crête (psi) qui lui en enlève la moitié, puis le tout (B-02, G-05).
+    pub seuils: [f32; 2],
+    /// Durée de son démontage, en part de celle du chantier.
+    pub demontage: f32,
+    /// Part de ses matériaux que rend son démontage, de 0 à 1.
+    pub recuperation: f32,
 }
 
 /// Ce que remet en état une construction (B-05), une fois bâtie : elle disparaît ensuite.
@@ -211,6 +226,10 @@ impl TypeConstruction {
         if let Some(m) = self.remise {
             w.u8(m as u8);
         }
+        let s = self.solidite;
+        for v in [s.points, s.seuils[0], s.seuils[1], s.demontage, s.recuperation] {
+            w.f32(v);
+        }
     }
 
     /// Lit l'objet d'identifiant `id`, après son identifiant ; il désigne des objets déjà lus.
@@ -296,8 +315,16 @@ impl TypeConstruction {
                 _ => return Err(Invalid),
             }),
         };
+        let solidite =
+            Solidite { points: fini(r)?, seuils: [fini(r)?, fini(r)?], demontage: fini(r)?, recuperation: fini(r)? };
+        let solide = solidite.points > 0.0
+            && solidite.seuils[0] > 0.0
+            && solidite.seuils[0] < solidite.seuils[1]
+            && solidite.demontage > 0.0
+            && (0.0..=1.0).contains(&solidite.recuperation);
         // Une remise en état ne s'empile pas.
-        let valide = (remise.is_none() || niveaux == 1)
+        let valide = solide
+            && (remise.is_none() || niveaux == 1)
             && [longueur, largeur, hauteur].iter().all(|v| *v > 0.0)
             && (1..=MAX_NIVEAUX).contains(&niveaux)
             && !batisseurs.is_empty()
@@ -324,6 +351,7 @@ impl TypeConstruction {
             hopital,
             incinerateur,
             remise,
+            solidite,
         })
     }
 }

@@ -554,6 +554,8 @@ fn ordres() {
             consigne: Consigne::Deballer { depot: 70_000, ressource: 3, quantite: 12.5 },
         },
         ClientMessage::Ordre { unites: vec![7], consigne: Consigne::Transvaser { vers: 30 } },
+        ClientMessage::Ordre { unites: vec![], consigne: Consigne::Demonter { construction: 70_000, annuler: false } },
+        ClientMessage::Ordre { unites: vec![7], consigne: Consigne::Demonter { construction: 4, annuler: true } },
         ClientMessage::Ordre { unites: vec![8, 9, 31], consigne: Consigne::Incinerer { site: 70_000 } },
         ClientMessage::Ordre {
             unites: vec![3, 4],
@@ -1094,8 +1096,9 @@ fn corps() {
 #[test]
 fn constructions_et_depots() {
     use beta1_common::protocol::{
-        BATIE, C_BATISSEURS, C_BLOQUE, C_MATERIAUX, ConstructionVue, ConstructionsTile, ConteneurVue, DepotVue,
-        EmballeVue, MAX_CONTENEURS_VUS, MAX_DEPOTS_VUS, MAX_LOTS_CONTENEUR, MAX_TILES_CONSTRUCTIONS, ManqueChantier,
+        BATIE, C_BATISSEURS, C_BLOQUE, C_DEMONTAGE, C_MATERIAUX, ConstructionVue, ConstructionsTile, ConteneurVue,
+        DepotVue, EmballeVue, INTACTE, MAX_CONTENEURS_VUS, MAX_DEPOTS_VUS, MAX_LOTS_CONTENEUR, MAX_TILES_CONSTRUCTIONS,
+        ManqueChantier,
     };
     let c = |numero, avancement, drapeaux| ConstructionVue {
         numero,
@@ -1105,7 +1108,9 @@ fn constructions_et_depots() {
         niveau: 1,
         avancement,
         drapeaux,
+        vie: INTACTE,
     };
+    let abimee = |numero, drapeaux| ConstructionVue { vie: 90, ..c(numero, BATIE, drapeaux) };
     let t = |ix, liste| ConstructionsTile { tile: TileId { ix, iy: 6839 }, liste, manques: vec![] };
     let manque = |numero, ressource, quantite| ManqueChantier { numero, ressource, quantite };
     let m = ServerMessage::Constructions {
@@ -1116,10 +1121,15 @@ fn constructions_et_depots() {
                 ..t(145, vec![c(3, BATIE, 0), c(4, 12, C_MATERIAUX | C_BATISSEURS | C_BLOQUE), c(u32::MAX, 0, 0)])
             },
             t(146, vec![]),
+            // En réparation, à démonter, démontage commencé.
+            ConstructionsTile {
+                manques: vec![manque(7, 2, 0.5)],
+                ..t(147, vec![abimee(7, C_MATERIAUX), c(8, BATIE, C_DEMONTAGE), c(9, 200, C_DEMONTAGE)])
+            },
         ],
     };
     let b = m.encode();
-    assert!(b.len() <= 1 + 8 + 1 + 2 * 14 + 3 * 15 + 3 * 11);
+    assert!(b.len() <= 1 + 8 + 1 + 3 * 14 + 6 * 16 + 4 * 11);
     assert!(
         m.clone().encode().len()
             <= 1 + 8
@@ -1142,7 +1152,16 @@ fn constructions_et_depots() {
         tick: 1,
         tiles: (0..MAX_TILES_CONSTRUCTIONS as i32 + 1).map(|ix| t(ix, vec![])).collect(),
     });
-    refuse(ServerMessage::Constructions { tick: 1, tiles: vec![t(1, vec![c(5, 0, 16)])] });
+    refuse(ServerMessage::Constructions { tick: 1, tiles: vec![t(1, vec![c(5, 0, 32)])] });
+    // Barre de vie vide, ou celle d'un chantier entamée.
+    refuse(ServerMessage::Constructions {
+        tick: 1,
+        tiles: vec![t(1, vec![ConstructionVue { vie: 0, ..c(5, BATIE, 0) }])],
+    });
+    refuse(ServerMessage::Constructions {
+        tick: 1,
+        tiles: vec![t(1, vec![ConstructionVue { vie: 9, ..c(5, 12, 0) }])],
+    });
     // Manques : d'un chantier de la liste, pas bâti, (numéro, ressource) croissants, quantité positive.
     let avec = |manques| ServerMessage::Constructions {
         tick: 1,
