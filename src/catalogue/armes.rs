@@ -87,6 +87,9 @@ pub struct MunitionArme {
     /// lieu d'abattre, elle enflamme le zombie touché (ceux de son rayon d'effet) et allume la
     /// végétation au point d'impact.
     pub incendiaire: bool,
+    /// Eau (lance à incendie, A-06 ; tir direct seulement) : un coup est un litre, il vise les
+    /// flammes et jamais un zombie, et mouille son point d'impact.
+    pub extinction: Option<Extinction>,
     /// Vitesse du projectile au départ (m/s), tir direct : le coup produit son effet à son
     /// arrivée, et les clients dessinent le projectile à cette vitesse ; 0 au tir indirect, où
     /// l'obus vole comme une bombe.
@@ -94,6 +97,11 @@ pub struct MunitionArme {
 }
 
 impl TypeArme {
+    /// Lance à incendie : elle combat le feu ([`MunitionArme::extinction`]).
+    pub fn lance(&self) -> bool {
+        self.munitions.first().is_some_and(|m| m.extinction.is_some())
+    }
+
     /// Probabilité qu'un coup de la munition `m` abatte un zombie à `distance` m.
     pub fn probabilite(&self, m: usize, distance: f32, en_mouvement: bool) -> f32 {
         let p = self.touche_pres * (-distance / self.distance_touche).exp() + self.touche_plancher;
@@ -152,6 +160,7 @@ impl TypeArme {
                 }
             }
             w.u8(u8::from(m.incendiaire));
+            feu::ecrire_option(w, m.extinction.as_ref(), Extinction::ecrire);
             w.f32(m.vitesse);
         }
         for v in [self.portee, self.portee_errants, self.intervalle] {
@@ -203,6 +212,7 @@ impl TypeArme {
                     1 => true,
                     _ => return Err(Invalid),
                 },
+                extinction: feu::lire_option(r, Extinction::lire)?,
                 vitesse: fini(r)?,
             };
             // Une vitesse au tir direct, aucune au tir indirect.
@@ -212,6 +222,7 @@ impl TypeArme {
                 || m.vitesse < 0.0
                 || (m.vitesse > 0.0) != vitesse_attendue
                 || (m.incendiaire && m.obus.is_some())
+                || (m.extinction.is_some() && (m.incendiaire || m.obus.is_some() || m.rayon_effet > 0.0))
                 || munitions.iter().any(|x| x.ressource == m.ressource)
             {
                 return Err(Invalid);
@@ -245,6 +256,10 @@ impl TypeArme {
         };
         // Tir indirect : chaque munition a son obus ; tir direct : aucune.
         if munitions.iter().any(|m| m.obus.is_some() != indirect.is_some()) {
+            return Err(Invalid);
+        }
+        // Une lance ne tire que de l'eau : elle ne vise pas de zombie.
+        if munitions.iter().any(|m| m.extinction.is_some() != munitions[0].extinction.is_some()) {
             return Err(Invalid);
         }
         let groupe_min = r.u16()?;

@@ -11,7 +11,7 @@
 //! Hors du fingerprint du protocole : il a sa propre version ([`FORMAT`]).
 //! Ordre de l'encodage : mods, ressources, emballages, zombies, itinéraires, armes, bombes, combustibles,
 //! ouvrages d'art, unités, aéronefs, constructions, régiments, formations, scénarios, surcharges de marée, règles
-//! de santé, textes ; chaque liste ne renvoie qu'à celles d'avant (sauf la réaffectation d'un type
+//! de santé, règles du feu, textes ; chaque liste ne renvoie qu'à celles d'avant (sauf la réaffectation d'un type
 //! d'unité, qui peut viser n'importe quel type, et les subordonnées d'une formation, n'importe
 //! quelle formation d'un échelon plus petit). Décodage strict :
 //! identifiants valides et triés, indices dans les bornes, réels finis ; une
@@ -27,6 +27,7 @@ mod bombes;
 mod combustibles;
 mod constructions;
 mod emballages;
+mod feu;
 mod formations;
 mod inventaire;
 mod navires;
@@ -44,6 +45,7 @@ pub use bombes::{ArmeNucleaire, Balistique, Charge, Eclats, IdBombe, MAX_TETES, 
 pub use combustibles::TypeCombustible;
 pub use constructions::*;
 pub use emballages::{Colis, Emballages, TypeConteneur, TypeEmballage};
+pub use feu::{Ecopage, Extinction, LargageEau, RAYON_MOUILLE_MAX, ReglesFeu};
 pub use formations::*;
 pub use inventaire::{Contenance, Inventaire, Provisions};
 pub use navires::*;
@@ -54,7 +56,7 @@ pub use unites::*;
 pub use vue::VueDeNuit;
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 40;
+pub const FORMAT: u8 = 41;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Identifiant d'objet ou de mod : minuscules ASCII, chiffres, tirets, commence par une lettre.
@@ -294,6 +296,8 @@ pub struct Contenu {
     pub formations: Vec<TypeFormation>,
     /// Règles de santé (le serveur exige qu'un mod les donne).
     pub sante: Option<ReglesSante>,
+    /// Règles du feu (le serveur exige qu'un mod les donne).
+    pub feu: Option<ReglesFeu>,
     /// Textes, dans l'ordre des mods.
     pub textes: Vec<Textes>,
 }
@@ -524,6 +528,10 @@ impl Catalogue {
     /// Règles de santé, si un mod les donne.
     pub fn sante(&self) -> Option<&ReglesSante> {
         self.contenu.sante.as_ref()
+    }
+    /// Règles du feu, si un mod les donne.
+    pub fn feu(&self) -> Option<&ReglesFeu> {
+        self.contenu.feu.as_ref()
     }
     /// Surcharges de marée (A-11).
     pub fn surcharges_marees(&self) -> &[SurchargeMaree] {
@@ -766,6 +774,7 @@ fn encode(c: &Contenu) -> Vec<u8> {
             x.ecrire(&mut w);
         }
     }
+    feu::ecrire_option(&mut w, c.feu.as_ref(), ReglesFeu::ecrire);
     w.varint(c.textes.len() as u64);
     for t in &c.textes {
         w.string(&t.module);
@@ -936,6 +945,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
     if c.sante.is_some_and(|s| s.stabilisation > 1.0 || s.risque_brulure > 1.0 || s.risque_effondrement > 1.0) {
         return Err(Invalid);
     }
+    c.feu = feu::lire_option(&mut r, ReglesFeu::lire)?;
     // Inventaires des soldats : leur plein y tient.
     if !inventaire::pleins_valides(&c) {
         return Err(Invalid);

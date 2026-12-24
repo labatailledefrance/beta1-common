@@ -4,7 +4,11 @@
 //! Une explosion est une explosion : sa charge dit tout ce qu'elle fait, en parties que chaque
 //! domaine lit pour lui : le souffle toujours ([`Charge::loi`]), et s'il y a lieu ses éclats, sa
 //! part incendiaire, son éclair nucléaire, son cratère.
+//!
+//! Un largage d'eau ou de retardant (A-06) vole comme une bombe et n'explose pas : sans rendement, il
+//! mouille son point d'impact ([`TypeBombe::eau`]).
 
+use super::feu::{LargageEau, ecrire_option, lire_option};
 use super::{IdRessource, IdUnite, fini, ressource};
 use crate::codec::{Invalid, Reader, Result, Writer};
 
@@ -33,12 +37,21 @@ pub struct TypeBombe {
     pub charge: Charge,
     /// Arme nucléaire (G-05, H-04) : têtes, tir balistique ; sa charge est nucléaire.
     pub nucleaire: Option<ArmeNucleaire>,
+    /// Eau ou retardant (A-06) : elle n'explose pas, sa charge est nulle.
+    pub eau: Option<LargageEau>,
+}
+
+impl TypeBombe {
+    /// Quantité de munition qu'elle prend au dépôt (unité de la ressource) : une bombe, ou ses litres.
+    pub fn quantite(&self) -> f32 {
+        self.eau.map_or(1.0, |e| e.litres)
+    }
 }
 
 /// Charge d'une arme (G-05) : ce que fait son explosion, pour chaque domaine qui la subit.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Charge {
-    /// Rendement (kg d'équivalent TNT), dans ]0, 10¹²].
+    /// Rendement (kg d'équivalent TNT), dans ]0, 10¹²] ; 0 pour de l'eau ([`TypeBombe::eau`]).
     pub rendement: f32,
     /// Hauteur de l'explosion au-dessus du sol (m), dans [0, 5000] ; 0 : au sol.
     pub hauteur: f32,
@@ -63,6 +76,13 @@ pub struct Eclats {
     pub rayon: f32,
     /// Chance de toucher la tête d'un zombie au point d'impact, dans [0, 1].
     pub tete: f32,
+}
+
+impl Charge {
+    /// Ni éclats, ni part incendiaire, ni cratère, ni éclair.
+    fn sans_effet(&self) -> bool {
+        self.eclats.is_none() && self.incendiaire.is_none() && self.cratere.is_none() && !self.nucleaire
+    }
 }
 
 /// Têtes au plus d'un missile à têtes multiples (MIRV).
@@ -142,6 +162,7 @@ pub(super) fn ecrire(w: &mut Writer, b: &TypeBombe) {
             }
         }
     }
+    ecrire_option(w, b.eau.as_ref(), LargageEau::ecrire);
 }
 
 /// Lit une bombe d'identifiant `id`.
@@ -206,11 +227,14 @@ pub(super) fn lire(r: &mut Reader<'_>, c: &super::Contenu, id: String) -> Result
     if nucleaire.as_ref().is_some_and(|n| n.tetes > 1 && n.balistique.is_none()) {
         return Err(Invalid);
     }
+    let eau = lire_option(r, LargageEau::lire)?;
+    // De l'eau n'a aucun effet d'une explosion ; tout le reste a un rendement.
+    let inerte = rendement == 0.0 && hauteur == 0.0 && bruit == 0.0 && charge.sans_effet();
+    let rendement_valide = if eau.is_some() { inerte } else { rendement > 0.0 && rendement <= 1.0e12 };
     let valide = portee_largage > 0.0
         && vitesse > 0.0
         && ecart_sans_guidage >= precision
-        && rendement > 0.0
-        && rendement <= 1.0e12
+        && rendement_valide
         && (0.0..=5000.0).contains(&hauteur)
         && [precision, eclats, incendiaire, cratere, bruit].iter().all(|&x| x >= 0.0)
         && (0.0..=1.0).contains(&tete)
@@ -218,5 +242,5 @@ pub(super) fn lire(r: &mut Reader<'_>, c: &super::Contenu, id: String) -> Result
     if !valide {
         return Err(Invalid);
     }
-    Ok(TypeBombe { id, munition, portee_largage, vitesse, precision, ecart_sans_guidage, charge, nucleaire })
+    Ok(TypeBombe { id, munition, portee_largage, vitesse, precision, ecart_sans_guidage, charge, nucleaire, eau })
 }

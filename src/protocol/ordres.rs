@@ -167,6 +167,9 @@ pub struct FormationVue {
 /// point, et au moins celui d'une pose (m).
 pub const RAYON_ZONE: u16 = 60;
 
+/// Rayon de la zone d'un ordre [`Consigne::Eteindre`] (m).
+pub const RAYON_INCENDIE: u16 = 300;
+
 /// Rayon au plus de la zone d'une pose (m) : un plan entier ([`crate::catalogue::MAX_DECALAGE_PLAN`]),
 /// de coin à coin.
 pub const RAYON_POSE_MAX: u16 = 1500;
@@ -504,6 +507,14 @@ pub enum Consigne {
     },
     /// Un dépanneur dételle sur place le véhicule qu'il remorque, puis tient. Les autres l'ignorent.
     Deteler,
+    /// Éteindre le feu autour de `zone` (A-06), à [`RAYON_INCENDIE`] m au plus, végétation et
+    /// bâtiments : les unités qui ont une lance à incendie vont aux flammes les plus proches, les
+    /// arrosent à portée, et recommencent tant qu'il y en a ; à court d'eau, elles tiennent. Les
+    /// autres l'ignorent.
+    Eteindre {
+        /// Centre de la zone.
+        zone: Pos,
+    },
 }
 
 impl Consigne {
@@ -545,6 +556,7 @@ impl Consigne {
             Consigne::Parcourir(_) => CONSIGNE_PARCOURIR,
             Consigne::Depanner { .. } => CONSIGNE_DEPANNER,
             Consigne::Deteler => CONSIGNE_DETELER,
+            Consigne::Eteindre { .. } => CONSIGNE_ETEINDRE,
         }
     }
 
@@ -552,9 +564,10 @@ impl Consigne {
     pub fn but(&self) -> Option<Pos> {
         match self {
             Consigne::Rejoindre { but } => Some(*but),
-            Consigne::Batir { zone } | Consigne::Decontaminer { zone } | Consigne::Approvisionner { zone } => {
-                Some(*zone)
-            }
+            Consigne::Batir { zone }
+            | Consigne::Decontaminer { zone }
+            | Consigne::Approvisionner { zone }
+            | Consigne::Eteindre { zone } => Some(*zone),
             Consigne::Patrouiller(p) => Some(p.centre),
             Consigne::Parcourir(p) => p.points.first().copied(),
             Consigne::MissionDeFeu { centre, .. } => Some(*centre),
@@ -648,8 +661,11 @@ pub const CONSIGNE_PARCOURIR: u8 = 26;
 /// Genre de [`Consigne::Depanner`].
 pub const CONSIGNE_DEPANNER: u8 = 27;
 
-/// Genre de [`Consigne::Deteler`] (le plus grand).
+/// Genre de [`Consigne::Deteler`].
 pub const CONSIGNE_DETELER: u8 = 28;
+
+/// Genre de [`Consigne::Eteindre`] (le plus grand).
+pub const CONSIGNE_ETEINDRE: u8 = 29;
 
 pub(super) const VERS_DEPOT: u8 = 0;
 
@@ -740,6 +756,7 @@ impl Codec for Consigne {
             Consigne::Rejoindre { but: p }
             | Consigne::Approvisionner { zone: p }
             | Consigne::Batir { zone: p }
+            | Consigne::Eteindre { zone: p }
             | Consigne::Decontaminer { zone: p } => w.pos(*p),
             Consigne::Embarquer { vehicule: n }
             | Consigne::Depanner { vehicule: n }
@@ -829,6 +846,7 @@ impl Codec for Consigne {
             }
             CONSIGNE_APPROVISIONNER => Consigne::Approvisionner { zone: r.pos()? },
             CONSIGNE_BATIR => Consigne::Batir { zone: r.pos()? },
+            CONSIGNE_ETEINDRE => Consigne::Eteindre { zone: r.pos()? },
             CONSIGNE_DECONTAMINER => Consigne::Decontaminer { zone: r.pos()? },
             CONSIGNE_TRAITER_CORPS => Consigne::TraiterCorps { site: Varint::lire(r)? },
             CONSIGNE_MISSION_DE_FEU => {
@@ -939,7 +957,7 @@ impl FormationVue {
         let but = Peut::<Position>::lire(r)?;
         let navire = peut_numero(r)?;
         if parent == Some(numero)
-            || consigne > CONSIGNE_DETELER
+            || consigne > CONSIGNE_ETEINDRE
             || (dissoute
                 && (!membres.is_empty() || consigne != CONSIGNE_TENIR || but.is_some() || propre || navire.is_some()))
         {

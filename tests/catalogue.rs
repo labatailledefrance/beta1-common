@@ -3,13 +3,14 @@
 use beta1_common::catalogue::{
     Abri, AeronefInitial, ArmeDeBord, ArmeNucleaire, Atelier, Balistique, Catalogue, Categorie, Charge, ChargePont,
     Chargement, ClasseItineraire, ConstructionInitiale, Contenance, Contenu, Depannage, DepotInitial, Dotation,
-    Echelon, Eclats, ElementFormation, ElementPlan, Emballages, Emplacement, FormationInitiale, Fret, Gabarit,
-    GroupeInitial, Hopital, IdAeronef, IdArme, IdBombe, IdCombustible, IdConstruction, IdFormation, IdItineraire,
-    IdNavire, IdRegiment, IdRessource, IdUnite, IdZombie, Inventaire, LargageFret, Logement, MAX_EFFECTIF_FORMATION,
-    Motorisation, MunitionArme, NavireInitial, Obstacle, Plan, PontEnvol, Provisions, Regiment, ReglesCtm, ReglesSante,
-    Remise, Reparation, Scenario, SnleInitial, Solidite, StocksLieux, SurchargeMaree, Textes, TirIndirect, Traitement,
-    TypeAeronef, TypeArme, TypeBombe, TypeCombustible, TypeConstruction, TypeConteneur, TypeEmballage, TypeFormation,
-    TypeNavire, TypeOuvrage, TypeRessource, TypeUnite, TypeZombie, UniteCompte, VoilureFixe, VueDeNuit,
+    Echelon, Eclats, Ecopage, ElementFormation, ElementPlan, Emballages, Emplacement, Extinction, FormationInitiale,
+    Fret, Gabarit, GroupeInitial, Hopital, IdAeronef, IdArme, IdBombe, IdCombustible, IdConstruction, IdFormation,
+    IdItineraire, IdNavire, IdRegiment, IdRessource, IdUnite, IdZombie, Inventaire, LargageEau, LargageFret, Logement,
+    MAX_EFFECTIF_FORMATION, Motorisation, MunitionArme, NavireInitial, Obstacle, Plan, PontEnvol, Provisions, Regiment,
+    ReglesCtm, ReglesFeu, ReglesSante, Remise, Reparation, Scenario, SnleInitial, Solidite, StocksLieux,
+    SurchargeMaree, Textes, TirIndirect, Traitement, TypeAeronef, TypeArme, TypeBombe, TypeCombustible,
+    TypeConstruction, TypeConteneur, TypeEmballage, TypeFormation, TypeNavire, TypeOuvrage, TypeRessource, TypeUnite,
+    TypeZombie, UniteCompte, VoilureFixe, VueDeNuit,
 };
 use beta1_common::emprise::{Emprise, genent};
 use beta1_common::geo::{Pos, TileId};
@@ -18,6 +19,10 @@ const YEUX: VueDeNuit = VueDeNuit { noire: 50.0, pleine_lune: 150.0 };
 
 /// Réflexe d'abri (D-02) : autant de zombies que de membres, un seul quand la moitié est tombée.
 const ABRI: Abri = Abri { menace: 1.0, rayon_menace: 60.0, pertes: 0.5, portee: 150.0 };
+
+/// Règles du feu (A-06) : l'eau d'un bâtiment, la tempête de feu.
+const FEU: ReglesFeu =
+    ReglesFeu { eau_batiment: 10.0, densite: 0.3, surface: 500_000.0, aspiration: 0.02, vent_max: 25.0 };
 
 fn zombie(id: &str) -> TypeZombie {
     TypeZombie {
@@ -212,6 +217,7 @@ fn contenu() -> Contenu {
                     efficacite: 1.0,
                     obus: None,
                     incendiaire: false,
+                    extinction: None,
                     vitesse: 880.0,
                 }],
                 portee: 250.0,
@@ -240,6 +246,7 @@ fn contenu() -> Contenu {
                         efficacite: 1.0,
                         obus: None,
                         incendiaire: true,
+                        extinction: None,
                         vitesse: 1100.0,
                     },
                     MunitionArme {
@@ -248,6 +255,7 @@ fn contenu() -> Contenu {
                         efficacite: 0.2,
                         obus: None,
                         incendiaire: false,
+                        extinction: None,
                         vitesse: 1345.0,
                     },
                 ],
@@ -277,6 +285,7 @@ fn contenu() -> Contenu {
                     efficacite: 1.0,
                     obus: Some(IdBombe(0)),
                     incendiaire: false,
+                    extinction: None,
                     vitesse: 0.0,
                 }],
                 portee: 1.0,
@@ -402,6 +411,7 @@ fn contenu() -> Contenu {
                     nucleaire: false,
                 },
                 nucleaire: None,
+                eau: None,
             },
             TypeBombe {
                 id: "asmp-a".into(),
@@ -420,6 +430,7 @@ fn contenu() -> Contenu {
                     nucleaire: true,
                 },
                 nucleaire: Some(ArmeNucleaire { tetes: 1, balistique: None }),
+                eau: None,
             },
             TypeBombe {
                 id: "m51".into(),
@@ -452,6 +463,7 @@ fn contenu() -> Contenu {
                         },
                     }),
                 }),
+                eau: None,
             },
         ],
         combustibles: vec![
@@ -502,6 +514,7 @@ fn contenu() -> Contenu {
                     descente: 7.0,
                     intervalle: 60.0,
                 }),
+                ecopage: None,
                 reconnaissance: 0.0,
                 armes: [1.57, -1.57]
                     .map(|axe| ArmeDeBord {
@@ -539,6 +552,7 @@ fn contenu() -> Contenu {
                 ],
                 fret: None,
                 largage: None,
+                ecopage: None,
                 reconnaissance: 3000.0,
                 armes: vec![],
                 vue_de_nuit: None,
@@ -694,6 +708,7 @@ fn contenu() -> Contenu {
                 numerotee: true,
             },
         ],
+        feu: Some(FEU),
         sante: Some(ReglesSante { eau: IdRessource(2), ..ReglesSante::uniformes(IdRessource(5), 0.5) }),
         textes: vec![Textes { module: "base".into(), chemin: "locales/fr/base.ftl".into(), source: "a = b\n".into() }],
     }
@@ -1168,4 +1183,56 @@ fn ponts_et_armes_de_bord() {
     refuse(&|c| c.aeronefs[0].armes[0].ouverture = 0.0);
     refuse(&|c| c.aeronefs[0].armes[1].axe = 4.0);
     refuse(&|c| c.aeronefs[0].hauteur_croisiere = 300.0);
+}
+
+#[test]
+fn eau_et_feu() {
+    let eau = Extinction { rayon: 8.0, duree: 600.0, retardant: false };
+    // Un avion qui largue de l'eau et écope, une lance à incendie.
+    let pompiers = || {
+        let mut c = contenu();
+        let largage = LargageEau { extinction: eau, litres: 500.0, hauteur: 40.0 };
+        let charge =
+            Charge { rendement: 0.0, bruit: 0.0, eclats: None, incendiaire: None, cratere: None, ..c.bombes[0].charge };
+        c.bombes.push(TypeBombe { id: "z-eau".into(), charge, eau: Some(largage), ..c.bombes[0].clone() });
+        c.aeronefs[1].chargements.push(Chargement { id: "eau".into(), bombe: IdBombe(3), nombre: 12 });
+        c.aeronefs[1].ecopage = Some(Ecopage { longueur: 1200.0, rayon: 30_000.0 });
+        c.armes[0].munitions[0].extinction = Some(eau);
+        c
+    };
+    let c = Catalogue::new(pompiers()).unwrap();
+    assert_eq!(Catalogue::decode(c.octets()).unwrap(), c);
+    assert_eq!(c.bombe(IdBombe(3)).map(TypeBombe::quantite), Some(500.0));
+    assert_eq!(c.bombe(IdBombe(0)).map(TypeBombe::quantite), Some(1.0));
+    assert!(c.armes()[0].lance() && !c.armes()[1].lance());
+    assert_eq!(c.feu(), Some(&FEU));
+    let cas: &[fn(&mut Contenu)] = &[
+        // De l'eau qui explose ; une bombe sans rendement ; un largage sans eau, au sol, trop large.
+        |c| c.bombes[3].charge.rendement = 1.0,
+        |c| c.bombes[3].charge.cratere = Some(2.0),
+        |c| c.bombes[3].eau = None,
+        |c| c.bombes[3].eau.as_mut().unwrap().litres = 0.0,
+        |c| c.bombes[3].eau.as_mut().unwrap().hauteur = 0.0,
+        |c| c.bombes[3].eau.as_mut().unwrap().extinction.rayon = 51.0,
+        // Écopage d'un avion sans eau, qui n'a que du retardant, d'un hélicoptère, sans longueur.
+        |c| c.aeronefs[1].chargements.truncate(2),
+        |c| c.bombes[3].eau.as_mut().unwrap().extinction.retardant = true,
+        |c| c.aeronefs[1].voilure_fixe = None,
+        |c| c.aeronefs[1].ecopage.as_mut().unwrap().longueur = 0.0,
+        // Lance incendiaire, explosive, ou qui tire aussi des balles ; durée négative.
+        |c| c.armes[0].munitions[0].incendiaire = true,
+        |c| c.armes[0].munitions[0].rayon_effet = 2.0,
+        |c| c.armes[1].munitions[1].extinction = c.armes[0].munitions[0].extinction,
+        |c| c.armes[0].munitions[0].extinction.as_mut().unwrap().duree = -1.0,
+        // Règles du feu hors bornes.
+        |c| c.feu.as_mut().unwrap().eau_batiment = 0.0,
+        |c| c.feu.as_mut().unwrap().densite = 1.5,
+        |c| c.feu.as_mut().unwrap().surface = 0.0,
+        |c| c.feu.as_mut().unwrap().aspiration = f32::NAN,
+    ];
+    for (k, f) in cas.iter().enumerate() {
+        let mut c = pompiers();
+        f(&mut c);
+        assert!(Catalogue::new(c).is_err(), "cas {k}");
+    }
 }

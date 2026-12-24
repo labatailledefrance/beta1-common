@@ -55,6 +55,8 @@ pub struct TypeAeronef {
     pub chargements: Vec<Chargement>,
     /// Largage de fret en plateformes sous voile (ordre Larguer), s'il en est capable.
     pub largage: Option<LargageFret>,
+    /// Écopage (A-06) : il refait seul son plein d'eau sur un plan d'eau proche de son axe.
+    pub ecopage: Option<Ecopage>,
     /// Fret : des lots de ressources, comme un véhicule logistique (un avion de transport) ;
     /// chargés et déchargés posé, à un dépôt à portée.
     pub fret: Option<Fret>,
@@ -188,6 +190,7 @@ impl TypeAeronef {
                 }
             }
         }
+        feu::ecrire_option(w, self.ecopage.as_ref(), Ecopage::ecrire);
         w.f32(self.reconnaissance);
         w.u8(self.armes.len() as u8);
         for x in &self.armes {
@@ -276,6 +279,13 @@ impl TypeAeronef {
             }
             _ => return Err(Invalid),
         };
+        let ecopage = feu::lire_option(r, Ecopage::lire)?;
+        // Un avion, qui largue de l'eau (jamais de retardant : il vient d'un dépôt).
+        let eau = |x: &Chargement| c.bombes.get(usize::from(x.bombe.0)).and_then(|b| b.eau);
+        let ecope = voilure_fixe.is_some() && chargements.iter().filter_map(eau).any(|e| !e.extinction.retardant);
+        if ecopage.is_some() && !ecope {
+            return Err(Invalid);
+        }
         let reconnaissance = fini(r)?;
         if !(0.0..=RECONNAISSANCE_MAX).contains(&reconnaissance) {
             return Err(Invalid);
@@ -315,6 +325,7 @@ impl TypeAeronef {
             chargements,
             fret,
             largage,
+            ecopage,
             reconnaissance,
             armes,
             vue_de_nuit: vue::lire(r)?,
