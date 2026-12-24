@@ -587,6 +587,7 @@ fn ordres() {
         ClientMessage::Ordre { unites: vec![7], consigne: Consigne::Transvaser { vers: 30 } },
         ClientMessage::Ordre { unites: vec![7], consigne: Consigne::Depanner { vehicule: 70_000 } },
         ClientMessage::Ordre { unites: vec![7], consigne: Consigne::Deteler },
+        ClientMessage::Ordre { unites: vec![7, 8], consigne: Consigne::Eteindre { zone: BREST } },
         ClientMessage::Ordre { unites: vec![], consigne: Consigne::Demonter { construction: 70_000, annuler: false } },
         ClientMessage::Ordre { unites: vec![7], consigne: Consigne::Demonter { construction: 4, annuler: true } },
         ClientMessage::Ordre { unites: vec![8, 9, 31], consigne: Consigne::TraiterCorps { site: 70_000 } },
@@ -1155,6 +1156,8 @@ fn feux() {
         tile: TileId { ix, iy: 6825 },
         en_feu: Plages::depuis([0, 1, 2, 700, 701]),
         brulees: Plages::depuis(1000..3000),
+        mouillees: Plages::depuis([3, 4]),
+        retardant: Plages::depuis(5000..5020),
     };
     let m =
         ServerMessage::Feux { tick: 12, tiles: vec![t(174), t(175), FeuTile { en_feu: Plages::default(), ..t(176) }] };

@@ -124,12 +124,17 @@ pub struct FeuTile {
     pub en_feu: Plages,
     /// Cases brûlées (le feu y est passé, éteint).
     pub brulees: Plages,
+    /// Cases mouillées à l'eau : elles ne prennent pas feu tant qu'elles le sont.
+    pub mouillees: Plages,
+    /// Cases couvertes de retardant : de même, bien plus longtemps.
+    pub retardant: Plages,
 }
 
 impl FeuTile {
     /// Taille encodée (octets).
     pub fn taille(&self) -> usize {
-        8 + self.en_feu.taille() + self.brulees.taille()
+        let cases = [&self.en_feu, &self.brulees, &self.mouillees, &self.retardant];
+        8 + cases.into_iter().map(Plages::taille).sum::<usize>()
     }
 }
 
@@ -285,7 +290,13 @@ impl Codec for DegatsTile {
     }
 }
 
-codec_struct!(FeuTile { tile: Tuile, en_feu: PlagesCases, brulees: PlagesCases });
+codec_struct!(FeuTile {
+    tile: Tuile,
+    en_feu: PlagesCases,
+    brulees: PlagesCases,
+    mouillees: PlagesCases,
+    retardant: PlagesCases
+});
 
 impl Codec for CorpsTile {
     fn ecrire(&self, w: &mut Writer) {
