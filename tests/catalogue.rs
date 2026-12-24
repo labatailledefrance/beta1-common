@@ -7,7 +7,7 @@ use beta1_common::catalogue::{
     Fret, Gabarit, GroupeInitial, Hopital, IdAeronef, IdArme, IdBombe, IdCombustible, IdConstruction, IdFormation,
     IdItineraire, IdNavire, IdRegiment, IdRessource, IdUnite, IdZombie, Inventaire, LargageEau, LargageFret, Logement,
     MAX_EFFECTIF_FORMATION, Motorisation, MunitionArme, NavireInitial, Obstacle, Plan, PontEnvol, Provisions, Regiment,
-    ReglesCtm, ReglesFeu, ReglesSante, Remise, Reparation, Scenario, SnleInitial, Solidite, StocksLieux,
+    ReglesCtm, ReglesFeu, ReglesGravats, ReglesSante, Remise, Reparation, Scenario, SnleInitial, Solidite, StocksLieux,
     SurchargeMaree, Textes, TirIndirect, Traitement, TypeAeronef, TypeArme, TypeBombe, TypeCombustible,
     TypeConstruction, TypeConteneur, TypeEmballage, TypeFormation, TypeNavire, TypeOuvrage, TypeRessource, TypeUnite,
     TypeZombie, UniteCompte, VoilureFixe, VueDeNuit,
@@ -20,6 +20,8 @@ const YEUX: VueDeNuit = VueDeNuit { noire: 50.0, pleine_lune: 150.0 };
 /// Réflexe d'abri (D-02) : autant de zombies que de membres, un seul quand la moitié est tombée.
 const ABRI: Abri = Abri { menace: 1.0, rayon_menace: 60.0, pertes: 0.5, portee: 150.0 };
 
+/// Règles des gravats (B-02).
+const GRAVATS: ReglesGravats = ReglesGravats { etalement: 0.3, hauteur: 1.5, cout: 40 };
 /// Règles du feu (A-06) : l'eau d'un bâtiment, la tempête de feu.
 const FEU: ReglesFeu =
     ReglesFeu { eau_batiment: 10.0, densite: 0.3, surface: 500_000.0, aspiration: 0.02, vent_max: 25.0 };
@@ -709,6 +711,7 @@ fn contenu() -> Contenu {
             },
         ],
         feu: Some(FEU),
+        gravats: Some(GRAVATS),
         sante: Some(ReglesSante { eau: IdRessource(2), ..ReglesSante::uniformes(IdRessource(5), 0.5) }),
         textes: vec![Textes { module: "base".into(), chemin: "locales/fr/base.ftl".into(), source: "a = b\n".into() }],
     }
@@ -845,7 +848,7 @@ fn depannage(c: &mut Contenu) -> &mut Depannage {
 
 #[test]
 fn refus() {
-    let cas: [fn(&mut Contenu); 232] = [
+    let cas: [fn(&mut Contenu); 234] = [
         // Vitesse des munitions : obligatoire au tir direct, interdite au tir indirect.
         |c| c.armes[0].munitions[0].vitesse = 0.0,
         |c| c.armes[0].munitions[0].vitesse = f32::NAN,
@@ -894,6 +897,9 @@ fn refus() {
         |c| c.constructions[0].niveaux = 5,
         // Une remise en état empilable.
         |c| c.constructions[2].remise = Some(Remise::Cratere),
+        // Gravats étalés plus loin que la hauteur du bâtiment, ou sans hauteur.
+        |c| c.gravats = Some(ReglesGravats { etalement: 1.5, ..GRAVATS }),
+        |c| c.gravats = Some(ReglesGravats { hauteur: 0.0, ..GRAVATS }),
         // Seuils du réflexe d'abri.
         |c| c.unites[0].abri.menace = f32::NAN,
         |c| c.unites[0].abri.rayon_menace = -1.0,
@@ -1206,6 +1212,7 @@ fn eau_et_feu() {
     assert_eq!(c.bombe(IdBombe(0)).map(TypeBombe::quantite), Some(1.0));
     assert!(c.armes()[0].lance() && !c.armes()[1].lance());
     assert_eq!(c.feu(), Some(&FEU));
+    assert_eq!(c.gravats(), Some(&GRAVATS));
     let cas: &[fn(&mut Contenu)] = &[
         // De l'eau qui explose ; une bombe sans rendement ; un largage sans eau, au sol, trop large.
         |c| c.bombes[3].charge.rendement = 1.0,

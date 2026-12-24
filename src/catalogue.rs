@@ -29,6 +29,7 @@ mod constructions;
 mod emballages;
 mod feu;
 mod formations;
+mod gravats;
 mod inventaire;
 mod navires;
 mod ouvrages;
@@ -47,6 +48,7 @@ pub use constructions::*;
 pub use emballages::{Colis, Emballages, TypeConteneur, TypeEmballage};
 pub use feu::{Ecopage, Extinction, LargageEau, RAYON_MOUILLE_MAX, ReglesFeu};
 pub use formations::*;
+pub use gravats::ReglesGravats;
 pub use inventaire::{Contenance, Inventaire, Provisions};
 pub use navires::*;
 pub use ouvrages::TypeOuvrage;
@@ -56,7 +58,7 @@ pub use unites::*;
 pub use vue::VueDeNuit;
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 41;
+pub const FORMAT: u8 = 42;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Identifiant d'objet ou de mod : minuscules ASCII, chiffres, tirets, commence par une lettre.
@@ -298,6 +300,8 @@ pub struct Contenu {
     pub sante: Option<ReglesSante>,
     /// Règles du feu (le serveur exige qu'un mod les donne).
     pub feu: Option<ReglesFeu>,
+    /// Règles des gravats (le serveur exige qu'un mod les donne).
+    pub gravats: Option<ReglesGravats>,
     /// Textes, dans l'ordre des mods.
     pub textes: Vec<Textes>,
 }
@@ -532,6 +536,10 @@ impl Catalogue {
     /// Règles du feu, si un mod les donne.
     pub fn feu(&self) -> Option<&ReglesFeu> {
         self.contenu.feu.as_ref()
+    }
+    /// Règles des gravats, si un mod les donne.
+    pub fn gravats(&self) -> Option<&ReglesGravats> {
+        self.contenu.gravats.as_ref()
     }
     /// Surcharges de marée (A-11).
     pub fn surcharges_marees(&self) -> &[SurchargeMaree] {
@@ -775,6 +783,7 @@ fn encode(c: &Contenu) -> Vec<u8> {
         }
     }
     feu::ecrire_option(&mut w, c.feu.as_ref(), ReglesFeu::ecrire);
+    feu::ecrire_option(&mut w, c.gravats.as_ref(), ReglesGravats::ecrire);
     w.varint(c.textes.len() as u64);
     for t in &c.textes {
         w.string(&t.module);
@@ -946,6 +955,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
         return Err(Invalid);
     }
     c.feu = feu::lire_option(&mut r, ReglesFeu::lire)?;
+    c.gravats = feu::lire_option(&mut r, ReglesGravats::lire)?;
     // Inventaires des soldats : leur plein y tient.
     if !inventaire::pleins_valides(&c) {
         return Err(Invalid);

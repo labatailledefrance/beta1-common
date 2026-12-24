@@ -113,6 +113,8 @@ pub enum Remise {
     /// Réparation : les ponts (traversées) que touche son emprise retrouvent toute leur barre
     /// de vie.
     Pont = 2,
+    /// Déblaiement : les gravats des bâtiments effondrés sont dégagés sous son emprise (B-02).
+    Gravats = 3,
 }
 
 /// Ce qu'un site de traitement des corps a de plus qu'une autre construction (A-16) : bâti, il est
@@ -399,6 +401,7 @@ impl TypeConstruction {
             _ => Some(match r.u8()? {
                 1 => Remise::Cratere,
                 2 => Remise::Pont,
+                3 => Remise::Gravats,
                 _ => return Err(Invalid),
             }),
         };

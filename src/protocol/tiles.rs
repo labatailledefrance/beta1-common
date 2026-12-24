@@ -76,7 +76,7 @@ pub const BATIMENT_BRULE: u8 = 2;
 
 /// Dégâts et feu des bâtiments d'une tile (P-27) : l'état de chacun (0 à 3) et son feu (0 à 2),
 /// dans l'ordre de la section des bâtiments de la tile, que le serveur et le client lisent de
-/// la même façon.
+/// la même façon ; et ce que le génie y a dégagé.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DegatsTile {
     /// Tile.
@@ -85,12 +85,15 @@ pub struct DegatsTile {
     pub etats: Vec<u8>,
     /// Feu de chaque bâtiment ([`BATIMENT_SANS_FEU`] à [`BATIMENT_BRULE`]), même longueur.
     pub feux: Vec<u8>,
+    /// Cases dégagées des gravats d'un bâtiment effondré ([`crate::gravats`]), de la tile ou d'une
+    /// voisine.
+    pub deblayees: Plages,
 }
 
 impl DegatsTile {
-    /// Taille encodée (octets) : tile, nombre, 2 bits par bâtiment et par champ.
+    /// Taille encodée (octets) : tile, nombre, 2 bits par bâtiment et par champ, cases dégagées.
     pub fn taille(&self) -> usize {
-        8 + varint_len(self.etats.len() as u64) + 2 * self.etats.len().div_ceil(4)
+        8 + varint_len(self.etats.len() as u64) + 2 * self.etats.len().div_ceil(4) + self.deblayees.taille()
     }
 }
 
@@ -272,6 +275,7 @@ impl Codec for DegatsTile {
         let mut f = self.feux.clone();
         f.resize(self.etats.len(), 0);
         ecrire_2bits(w, &f);
+        PlagesCases::ecrire(w, &self.deblayees);
     }
     fn lire(r: &mut Reader<'_>) -> Result<DegatsTile> {
         let tile = r.tile()?;
@@ -286,7 +290,7 @@ impl Codec for DegatsTile {
         if feux.iter().any(|&f| f > BATIMENT_BRULE) {
             return Err(Invalid);
         }
-        Ok(DegatsTile { tile, etats, feux })
+        Ok(DegatsTile { tile, etats, feux, deblayees: PlagesCases::lire(r)? })
     }
 }
 

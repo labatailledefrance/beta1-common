@@ -41,6 +41,7 @@ pub mod fragments;
 pub mod geo;
 pub mod geodesie;
 pub mod graph;
+pub mod gravats;
 pub mod index;
 pub mod lieux;
 pub mod marees;
