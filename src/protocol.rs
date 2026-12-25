@@ -419,6 +419,17 @@ pub enum ServerMessage {
         /// Lieux gardés, [`MAX_GARNISONS`] au plus.
         lieux: Vec<GarnisonVue>,
     },
+    /// Électricité (G-04), à la connexion puis quand elle change : remplace la précédente. Une commune est
+    /// alimentée quand sa centrale marche, ou sans centrale.
+    Energie {
+        /// Tick.
+        tick: u64,
+        /// Où en est chaque centrale de `communes.bin`, dans leur ordre : [`EN_MARCHE`], ou la part de son
+        /// redémarrage déjà faite.
+        centrales: Vec<u8>,
+        /// Lieux tenus des régions éteintes qui ont besoin de courant, [`MAX_GARNISONS`] au plus.
+        secours: Vec<SecoursVue>,
+    },
     /// Météo au centre de la vue, envoyée quand elle change (et après chaque
     /// nouvelle vue lointaine) ; à défaut, le client garde [`MeteoLocale::CALME`].
     Meteo {
@@ -615,6 +626,7 @@ const S_PREVISION: u8 = 30;
 const S_HABITANTS: u8 = 31;
 const S_POCHES: u8 = 32;
 const S_GARNISONS: u8 = 33;
+const S_ENERGIE: u8 = 34;
 /// Zones de projection valides (bits de [`Depart::zones`]).
 const ZONES_VALIDES: u8 = (1 << crate::geo::ZONES.len()) - 1;
 
@@ -736,6 +748,9 @@ codec_enum!(ServerMessage {
     S_HABITANTS => Habitants { tick: U64, tiles: Croissants<Lui, MAX_TILES_HABITANTS> } si !tiles.is_empty(),
     S_POCHES => Poches { tick: U64, poches: Liste<Lui, { crate::catalogue::MAX_POCHES }> },
     S_GARNISONS => Garnisons { tick: U64, lieux: Croissants<Lui, MAX_GARNISONS> },
+    S_ENERGIE => Energie {
+        tick: U64, centrales: Liste<U8, { crate::communes::MAX_CENTRALES }>, secours: Croissants<Lui, MAX_GARNISONS>
+    },
 });
 
 /// Réponse du serveur au premier message d'un client ; `heure` : heure UTC du

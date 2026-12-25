@@ -97,6 +97,30 @@ impl Cle for GarnisonVue {
     }
 }
 
+/// Une centrale en marche, dans [`ServerMessage::Energie`] ; en dessous, la part de son redémarrage déjà faite.
+pub const EN_MARCHE: u8 = u8::MAX;
+
+/// Un lieu tenu qui a besoin de courant, dans une région éteinte (G-04).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SecoursVue {
+    /// Catégorie du lieu (indice dans [`crate::lieux::CATEGORIES`]).
+    pub categorie: u8,
+    /// Son rang dans sa catégorie ([`crate::lieux::Lieux::rang`]).
+    pub rang: u32,
+    /// Ses groupes électrogènes tournent ; sinon il n'a pas de courant, et ne sert pas.
+    pub groupes: bool,
+}
+
+codec_struct!(SecoursVue { categorie: U8, rang: Varint, groupes: Booleen }
+    si usize::from(categorie) < crate::lieux::CATEGORIES.len());
+
+impl Cle for SecoursVue {
+    type Cle = (u8, u32);
+    fn cle(&self) -> (u8, u32) {
+        (self.categorie, self.rang)
+    }
+}
+
 /// Communes au plus dans un [`ServerMessage::Controle`] : environ 7 octets chacune.
 pub const MAX_COMMUNES_CONTROLE: usize = 4096;
 

@@ -31,7 +31,7 @@ use grands_ouvrages::GrandOuvrage;
 /// Version de l'encodage binaire de l'affichage (5 : marquage des routes ; 6 : ouvrages ;
 /// 7 : familles d'habitat des styles ; 8 : modèles des ressources, grands ouvrages ;
 /// 9 : modèles des armes ; 10 : mobilier des rues).
-pub const FORMAT: u8 = 10;
+pub const FORMAT: u8 = 11;
 const MAGIC: &[u8; 4] = b"AFFI";
 
 /// Matériaux des murs, dans l'ordre des codes (premier chiffre du code des
@@ -751,6 +751,7 @@ mod tests {
                 recul: 1_500,
                 part: 40,
                 place: mobilier::Place::Rue { ecart: 80_000, largeur_min: 0, deux_cotes: 0, importance: 6 },
+                lumiere: None,
             }],
         };
         let a = Affichage::new(c.clone()).unwrap_or_else(|_| panic!());

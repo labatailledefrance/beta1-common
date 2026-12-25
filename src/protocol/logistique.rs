@@ -260,6 +260,12 @@ pub enum GenreAlerte {
     PocheABout = 22,
     /// Une formation a fini son instruction (G-06) ; `unite` est le premier de ses membres.
     InstructionFinie = 23,
+    /// Une centrale vient de redémarrer (G-04) : sa région a le courant ; `unite` est son rang, la position
+    /// son site.
+    CentraleEnMarche = 24,
+    /// Un lieu tenu n'a plus de courant (G-04) : sa région est éteinte et ses groupes n'ont plus de
+    /// carburant ; `unite` est son indice dans les lieux du serveur.
+    LieuSansCourant = 25,
 }
 
 /// Priorité d'une alerte (D-04) : la plus haute se montre d'abord, et s'envoie quand elles sont trop.
@@ -275,7 +281,7 @@ pub enum Priorite {
 
 impl GenreAlerte {
     /// Tous les genres, dans l'ordre de leur code.
-    pub const TOUS: [GenreAlerte; 24] = [
+    pub const TOUS: [GenreAlerte; 26] = [
         GenreAlerte::MunitionsBasses,
         GenreAlerte::CarburantBas,
         GenreAlerte::PisteBloquee,
@@ -300,6 +306,8 @@ impl GenreAlerte {
         GenreAlerte::ColonieAffamee,
         GenreAlerte::PocheABout,
         GenreAlerte::InstructionFinie,
+        GenreAlerte::CentraleEnMarche,
+        GenreAlerte::LieuSansCourant,
     ];
 
     /// Elle concerne une construction : [`AlerteVue::unite`] en est le numéro.
@@ -323,6 +331,8 @@ impl GenreAlerte {
                 | GenreAlerte::ColonieMenacee
                 | GenreAlerte::ColonieAffamee
                 | GenreAlerte::PocheABout
+                | GenreAlerte::CentraleEnMarche
+                | GenreAlerte::LieuSansCourant
         );
         !lieu && !self.de_construction()
     }
@@ -344,6 +354,7 @@ impl GenreAlerte {
             | GenreAlerte::Vivres
             | GenreAlerte::ColonieAffamee
             | GenreAlerte::PocheABout
+            | GenreAlerte::LieuSansCourant
             | GenreAlerte::ConstructionAttaquee
             | GenreAlerte::ConstructionDetruite
             | GenreAlerte::PontDetruit => Priorite::Haute,
@@ -353,7 +364,8 @@ impl GenreAlerte {
             | GenreAlerte::ChantierBloque
             | GenreAlerte::VehiculeImmobilise
             | GenreAlerte::FossePleine
-            | GenreAlerte::InstructionFinie => Priorite::Normale,
+            | GenreAlerte::InstructionFinie
+            | GenreAlerte::CentraleEnMarche => Priorite::Normale,
         }
     }
 }

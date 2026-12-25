@@ -2012,6 +2012,27 @@ fn garnisons_des_lieux() {
 }
 
 #[test]
+fn energie_et_secours() {
+    use beta1_common::protocol::{EN_MARCHE, SecoursVue};
+    let s = |categorie, rang, groupes| SecoursVue { categorie, rang, groupes };
+    let m = |centrales: Vec<u8>, secours| ServerMessage::Energie { tick: 9, centrales, secours };
+    let pleine = m(vec![0, 127, EN_MARCHE], vec![s(12, 40, true), s(12, 41, false), s(13, 0, true)]);
+    for x in [m(vec![], vec![]), pleine] {
+        let b = x.encode();
+        assert_eq!(ServerMessage::decode(&b), Ok(x));
+        for n in 0..b.len() {
+            assert!(ServerMessage::decode(&b[..n]).is_err());
+        }
+    }
+    // Catégorie inconnue, désordre, double, trop de centrales.
+    let refuse = |centrales, secours| assert!(ServerMessage::decode(&m(centrales, secours).encode()).is_err());
+    refuse(vec![], vec![s(14, 0, true)]);
+    refuse(vec![], vec![s(13, 0, true), s(12, 0, true)]);
+    refuse(vec![], vec![s(12, 5, true), s(12, 5, false)]);
+    refuse(vec![0; beta1_common::communes::MAX_CENTRALES + 1], vec![]);
+}
+
+#[test]
 fn logements_par_tile() {
     use beta1_common::protocol::{HabitantsTile, MAX_LOGEMENTS_TILE, MAX_TILES_HABITANTS};
     let t = |ix, n: u64| HabitantsTile {

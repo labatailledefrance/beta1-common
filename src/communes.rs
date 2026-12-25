@@ -36,7 +36,7 @@ pub const MAX_USINES: usize = 1 << 16;
 pub const MAX_VOISINES: usize = 255;
 
 /// Catégories de lieux d'une centrale, indices dans [`CATEGORIES`].
-fn categorie_de_centrale(c: u8) -> bool {
+pub(crate) fn categorie_de_centrale(c: u8) -> bool {
     matches!(CATEGORIES.get(usize::from(c)), Some(&"cnpe" | &"barrages"))
 }
 
@@ -259,6 +259,13 @@ impl Communes {
         Ok(x)
     }
 
+    /// La commune de `p`, à très peu près : celle de la mairie la plus proche. Sa centrale et son usine d'eau
+    /// sont celles d'un lieu qui y est (G-04), les mêmes au serveur et au client. Parcourt toutes les communes.
+    pub fn proche(&self, p: Pos) -> Option<&Commune> {
+        let mairies = self.communes.iter().filter_map(|c| Some((c.mairie?.distance(p), c)));
+        mairies.min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, c)| c)
+    }
+
     /// Fichier complet ; `compress` est le compresseur zstd de l'appelant.
     pub fn encode(&self, compress: impl FnOnce(&[u8]) -> Vec<u8>) -> Vec<u8> {
         fichier::envelopper(MAGIC, VERSION, &self.encode_body(), compress)
@@ -317,6 +324,18 @@ mod tests {
         for n in 0..b.len() {
             assert!(Communes::decode_body(&b[..n]).is_err());
         }
+    }
+
+    #[test]
+    fn la_commune_d_un_lieu() {
+        let commune = |code: u32, ix: i32| Commune { mairie: Some(pos(ix)), ..commune(code, &[]) };
+        let sans = Commune { mairie: None, ..commune(3, 100) };
+        let x = Communes::new(exemple().centrales, vec![], vec![commune(1, 100), commune(2, 104), sans]).unwrap();
+        let de = |ix: i32| x.proche(pos(ix)).map(|c| c.code);
+        assert_eq!([90, 101, 103, 200].map(de), [Some(1), Some(1), Some(2), Some(2)]);
+        // À égale distance : le plus petit code.
+        assert_eq!(de(102), Some(1));
+        assert_eq!(Communes::default().proche(pos(100)), None);
     }
 
     #[test]

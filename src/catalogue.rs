@@ -59,7 +59,7 @@ pub use formations::*;
 pub use gravats::ReglesGravats;
 pub use instruction::Instruction;
 pub use inventaire::{Contenance, Inventaire, Provisions, Repas};
-pub use lieux::TypeLieu;
+pub use lieux::{Groupes, Redemarrage, TypeLieu};
 pub use navires::*;
 pub use ouvrages::TypeOuvrage;
 pub use sante::*;
@@ -68,7 +68,7 @@ pub use unites::*;
 pub use vue::VueDeNuit;
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 49;
+pub const FORMAT: u8 = 50;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Identifiant d'objet ou de mod : minuscules ASCII, chiffres, tirets, commence par une lettre.
