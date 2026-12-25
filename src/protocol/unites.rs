@@ -333,11 +333,13 @@ pub enum Tache {
     Instruire = 16,
     /// Remet en route un véhicule abandonné.
     RemettreEnRoute = 17,
+    /// Monte à une tour de guet, ou y est postée.
+    Poster = 18,
 }
 
 impl Tache {
     /// Toutes, dans l'ordre de leur octet.
-    pub const TOUTES: [Tache; 18] = [
+    pub const TOUTES: [Tache; 19] = [
         Tache::Tenir,
         Tache::Rejoindre,
         Tache::Embarquer,
@@ -356,6 +358,7 @@ impl Tache {
         Tache::Eteindre,
         Tache::Instruire,
         Tache::RemettreEnRoute,
+        Tache::Poster,
     ];
 }
 
