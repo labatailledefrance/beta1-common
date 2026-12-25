@@ -78,7 +78,7 @@ pub use unites::*;
 pub use vue::VueDeNuit;
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 60;
+pub const FORMAT: u8 = 61;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Identifiant d'objet ou de mod : minuscules ASCII, chiffres, tirets, commence par une lettre.
@@ -926,6 +926,26 @@ fn liste<T>(
         v.push(x);
     }
     Ok(v)
+}
+
+/// Écrit le carburant d'un moteur, et celui qu'il brûle à défaut.
+fn ecrire_carburants(w: &mut Writer, carburant: IdRessource, secours: Option<IdRessource>) {
+    w.u16(carburant.0);
+    w.u8(u8::from(secours.is_some()));
+    if let Some(x) = secours {
+        w.u16(x.0);
+    }
+}
+
+/// Lit le carburant d'un moteur, et celui qu'il brûle à défaut : un autre.
+fn lire_carburants(r: &mut Reader<'_>, c: &Contenu) -> Result<(IdRessource, Option<IdRessource>)> {
+    let carburant = ressource(r, c)?;
+    let secours = match r.u8()? {
+        0 => None,
+        1 => Some(ressource(r, c)?),
+        _ => return Err(Invalid),
+    };
+    if secours == Some(carburant) { Err(Invalid) } else { Ok((carburant, secours)) }
 }
 
 /// Indice d'une ressource déjà décodée.

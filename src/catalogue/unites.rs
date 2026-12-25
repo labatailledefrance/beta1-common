@@ -102,6 +102,31 @@ pub const GUIDAGE_MAX: f32 = 20_000.0;
 /// Rayon des drones de reconnaissance au plus (m) : il active les tiles qu'il couvre.
 pub const RECONNAISSANCE_MAX: f32 = 5_000.0;
 
+/// Écrit qui est à bord d'un véhicule : places, conduite, abri et tir.
+fn ecrire_bord(w: &mut Writer, v: &Motorisation) {
+    w.u16(v.places);
+    w.u8(u8::from(v.conducteur) | u8::from(v.ouvert.is_some()) << 1);
+    if let Some(x) = v.ouvert {
+        w.u8(x.equipage);
+    }
+    w.u16(v.tireurs);
+}
+
+/// Lit qui est à bord d'un véhicule : (places, conduit par un passager, ouvert, passagers qui tirent).
+fn lire_bord(r: &mut Reader<'_>) -> Result<(u16, bool, Option<Ouvert>, u16)> {
+    let (places, drapeaux) = (r.u16()?, r.u8()?);
+    if drapeaux & !3 != 0 {
+        return Err(Invalid);
+    }
+    let conducteur = drapeaux & 1 != 0;
+    let ouvert = if drapeaux & 2 != 0 { Some(Ouvert { equipage: r.u8()? }) } else { None };
+    let tireurs = r.u16()?;
+    // Une place pour qui conduit ; un équipage, ou un passager au volant.
+    let valide =
+        (places > 0 || !conducteur) && ouvert.is_none_or(|x| (x.equipage == 0) == conducteur) && tireurs <= places;
+    if valide { Ok((places, conducteur, ouvert, tireurs)) } else { Err(Invalid) }
+}
+
 impl TypeUnite {
     /// Arme principale, s'il en a une.
     pub fn arme(&self) -> Option<IdArme> {
@@ -144,8 +169,14 @@ pub struct Motorisation {
     /// Il n'a pas d'équipage : un de ses passagers le conduit, et sans passager apte il ne roule pas. Un véhicule civil
     /// trouvé.
     pub conducteur: bool,
+    /// Ouvert, il n'abrite pas ses occupants des morsures ; `None` : fermé.
+    pub ouvert: Option<Ouvert>,
+    /// Passagers qui peuvent tirer de leur arme sans descendre (trappes, benne), au plus [`Self::places`].
+    pub tireurs: u16,
     /// Carburant.
     pub carburant: IdRessource,
+    /// Carburant de secours : il en fait le plein là où le sien manque.
+    pub secours: Option<IdRessource>,
     /// Contenance du réservoir (L).
     pub reservoir: f32,
     /// Consommation en roulant (L/m).
@@ -181,6 +212,15 @@ pub struct Motorisation {
     pub travaux: Option<Travaux>,
     /// Ce que coûte sa réparation en atelier.
     pub reparation: Reparation,
+}
+
+/// Un véhicule ouvert (SYSTEMES, véhicules) : à l'arrêt, un zombie au contact mord ses occupants, les passagers d'abord,
+/// puis l'équipage.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Ouvert {
+    /// Son équipage implicite ; 0 pour un véhicule qu'un passager conduit ([`Motorisation::conducteur`]), et pour lui seul.
+    /// Perdu, il faut un passager pour conduire.
+    pub equipage: u8,
 }
 
 /// Ce qu'un dépanneur a de plus qu'un autre véhicule (SYSTEMES, véhicules) : il attelle un véhicule
@@ -339,9 +379,8 @@ impl TypeUnite {
             None => w.u8(0),
             Some(v) => {
                 w.u8(1);
-                w.u16(v.places);
-                w.u8(u8::from(v.conducteur));
-                w.u16(v.carburant.0);
+                ecrire_bord(w, v);
+                ecrire_carburants(w, v.carburant, v.secours);
                 for x in [v.reservoir, v.consommation, v.debit_plein, v.portee_bruit, v.ecart, v.longueur, v.largeur] {
                     w.f32(x);
                 }
@@ -400,13 +439,8 @@ impl TypeUnite {
         let vehicule = match r.u8()? {
             0 => None,
             1 => {
-                let places = r.u16()?;
-                let conducteur = match r.u8()? {
-                    0 => false,
-                    1 if places > 0 => true,
-                    _ => return Err(Invalid),
-                };
-                let carburant = ressource(r, c)?;
+                let (places, conducteur, ouvert, tireurs) = lire_bord(r)?;
+                let (carburant, secours) = lire_carburants(r, c)?;
                 let (reservoir, consommation, debit_plein) = (fini(r)?, fini(r)?, fini(r)?);
                 let (portee_bruit, ecart) = (fini(r)?, fini(r)?);
                 let (longueur, largeur) = (fini(r)?, fini(r)?);
@@ -435,7 +469,10 @@ impl TypeUnite {
                 Some(Motorisation {
                     places,
                     conducteur,
+                    ouvert,
+                    tireurs,
                     carburant,
+                    secours,
                     reservoir,
                     consommation,
                     debit_plein,
