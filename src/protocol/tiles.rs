@@ -495,7 +495,10 @@ pub struct PontVue {
     pub tabliers: Vec<u64>,
 }
 
-/// Cratères, ponts touchés et voies ferrées coupées d'une tile (B-05) ; trois listes vides : il n'y en a plus.
+/// Épaves dégagées et épaves qui barrent une route, au plus, d'une tile dans un [`CoupuresTile`].
+pub const MAX_EPAVES_TILE: usize = 4_096;
+
+/// Cratères, ponts touchés, voies ferrées coupées et épaves d'une tile (B-05) ; des listes vides : il n'y en a plus.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CoupuresTile {
     /// Tile.
@@ -506,13 +509,23 @@ pub struct CoupuresTile {
     pub ponts: Vec<PontVue>,
     /// Voies ferrées coupées (D-03) : où, en position locale de la tile ; [`MAX_VOIES_COUPEES`] au plus.
     pub voies: Vec<[f32; 2]>,
+    /// Épaves dégagées : leur rang dans celles que sème [`crate::epaves::semer`], strictement croissants ;
+    /// [`MAX_EPAVES_TILE`] au plus.
+    pub epaves_degagees: Vec<u32>,
+    /// Où des épaves barrent une route, dans une tile où des unités sont passées, en position locale ;
+    /// [`MAX_EPAVES_TILE`] au plus.
+    pub barrages: Vec<[f32; 2]>,
 }
 
 impl CoupuresTile {
     /// Taille encodée (octets), au plus.
     pub fn taille(&self) -> usize {
         let ponts: usize = self.ponts.iter().map(|p| 10 + 8 * p.tabliers.len()).sum();
-        8 + 9 + self.crateres.len() * 13 + ponts + self.voies.len() * 8
+        8 + 15
+            + self.crateres.len() * 13
+            + ponts
+            + (self.voies.len() + self.barrages.len()) * 8
+            + self.epaves_degagees.len() * 5
     }
 }
 
@@ -535,7 +548,9 @@ codec_struct!(CoupuresTile {
     crateres: Liste<Lui, MAX_CRATERES_TILE>,
     ponts: Liste<Lui, MAX_PONTS_TILE>,
     voies: Liste<Paire<F32>, MAX_VOIES_COUPEES>,
-} si voies.iter().all(dans_la_tile));
+    epaves_degagees: Suite<MAX_EPAVES_TILE>,
+    barrages: Liste<Paire<F32>, MAX_EPAVES_TILE>,
+} si voies.iter().chain(&barrages).all(dans_la_tile));
 
 /// Portée des logements de colons envoyés autour de la vue du client (m).
 pub const RAYON_HABITANTS: f32 = 3_000.0;

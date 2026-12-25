@@ -175,6 +175,9 @@ pub enum Remise {
     Mairie = 4,
     /// Voie : les coupures des voies ferrées sous son emprise sont réparées, et leurs cratères comblés.
     Voie = 5,
+    /// Déblaiement d'itinéraire : les épaves dont le centre est sous son emprise sont dégagées, et laissent leurs pièces
+    /// sur place ([`crate::epaves`]).
+    Epaves = 6,
 }
 
 impl Remise {
@@ -185,6 +188,7 @@ impl Remise {
             3 => Ok(Remise::Gravats),
             4 => Ok(Remise::Mairie),
             5 => Ok(Remise::Voie),
+            6 => Ok(Remise::Epaves),
             _ => Err(Invalid),
         }
     }
