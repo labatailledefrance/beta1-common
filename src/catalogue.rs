@@ -55,7 +55,7 @@ pub use emballages::{Colis, Emballages, TypeConteneur, TypeEmballage};
 pub use feu::{Ecopage, Extinction, LargageEau, RAYON_MOUILLE_MAX, ReglesFeu};
 pub use formations::*;
 pub use gravats::ReglesGravats;
-pub use inventaire::{Contenance, Inventaire, Provisions};
+pub use inventaire::{Contenance, Inventaire, Provisions, Repas};
 pub use navires::*;
 pub use ouvrages::TypeOuvrage;
 pub use sante::*;
@@ -64,7 +64,7 @@ pub use unites::*;
 pub use vue::VueDeNuit;
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 46;
+pub const FORMAT: u8 = 47;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Identifiant d'objet ou de mod : minuscules ASCII, chiffres, tirets, commence par une lettre.
@@ -1000,6 +1000,10 @@ fn decode(b: &[u8]) -> Result<Contenu> {
     c.gravats = feu::lire_option(&mut r, ReglesGravats::lire)?;
     c.crateres = feu::lire_option(&mut r, ReglesCrateres::lire)?;
     c.colons = feu::lire_option(&mut r, |r| ReglesColons::lire(r, &c))?;
+    // Un civil mange les vivres des colons.
+    if c.colons.is_none() && c.unites.iter().any(|u| u.civil) {
+        return Err(Invalid);
+    }
     // Inventaires des soldats : leur plein y tient.
     if !inventaire::pleins_valides(&c) {
         return Err(Invalid);

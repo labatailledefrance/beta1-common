@@ -115,6 +115,9 @@ pub enum Remise {
     Pont = 2,
     /// Déblaiement : les gravats des bâtiments effondrés sont dégagés sous son emprise (B-02).
     Gravats = 3,
+    /// Reconstruction : la mairie en ruine dont la porte est sous son emprise est rebâtie à l'identique
+    /// (mairies.md), la seule exception à l'effondrement définitif d'un bâtiment.
+    Mairie = 4,
 }
 
 /// Ce qu'un site de traitement des corps a de plus qu'une autre construction (A-16) : bâti, il est
@@ -402,6 +405,7 @@ impl TypeConstruction {
                 1 => Remise::Cratere,
                 2 => Remise::Pont,
                 3 => Remise::Gravats,
+                4 => Remise::Mairie,
                 _ => return Err(Invalid),
             }),
         };

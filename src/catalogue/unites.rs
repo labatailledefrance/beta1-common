@@ -65,6 +65,9 @@ pub struct TypeUnite {
     pub abri: Abri,
     /// Équipe sanitaire (A-16) : elle manipule les corps sans risque de tomber malade.
     pub sanitaire: bool,
+    /// Civil (A-18), un fantassin : un colon mobilisé, ouvrier ou milicien. Il mange les vivres des
+    /// colons, pas des rations ([`Catalogue::repas`]).
+    pub civil: bool,
     /// Poste à l'arrière d'un amputé de ce type, pertinent pour son métier (A-18) : un autre
     /// type d'unité, non combattant ; sans poste, l'amputé devient blessé de guerre.
     pub reaffectation: Option<IdUnite>,
@@ -283,8 +286,10 @@ impl TypeUnite {
                 w.f32(v.reparation.duree);
             }
         }
-        let drapeaux =
-            u8::from(self.sanitaire) | u8::from(self.reaffectation.is_some()) << 1 | u8::from(self.infirmier) << 2;
+        let drapeaux = u8::from(self.sanitaire)
+            | u8::from(self.reaffectation.is_some()) << 1
+            | u8::from(self.infirmier) << 2
+            | u8::from(self.civil) << 3;
         w.u8(drapeaux);
         if let Some(x) = self.reaffectation {
             w.u16(x.0);
@@ -376,17 +381,18 @@ impl TypeUnite {
             return Err(Invalid);
         }
         let drapeaux = r.u8()?;
-        if drapeaux & !7 != 0 {
+        if drapeaux & !15 != 0 {
             return Err(Invalid);
         }
         // Vérifiée une fois tous les types lus : elle peut viser un type d'après.
         let reaffectation = if drapeaux & 2 != 0 { Some(IdUnite(r.u16()?)) } else { None };
-        let infirmier = drapeaux & 4 != 0;
+        let (infirmier, civil) = (drapeaux & 4 != 0, drapeaux & 8 != 0);
         let (guidage, reconnaissance, experience) = (fini(r)?, fini(r)?, fini(r)?);
         let inventaire = inventaire::lire(r)?;
         let vue_de_nuit = vue::lire(r)?;
-        // Un infirmier est un fantassin, un inventaire est celui d'un fantassin ; drones et guidage à portée bornée.
-        let valide = !((infirmier || inventaire.is_some()) && vehicule.is_some())
+        // Un infirmier, un civil est un fantassin, un inventaire est celui d'un fantassin ; drones et guidage à
+        // portée bornée.
+        let valide = !((infirmier || civil || inventaire.is_some()) && vehicule.is_some())
             && (0.0..=GUIDAGE_MAX).contains(&guidage)
             && (0.0..=RECONNAISSANCE_MAX).contains(&reconnaissance)
             && (0.0..=1.0).contains(&experience);
@@ -403,6 +409,7 @@ impl TypeUnite {
             seuil_alerte,
             abri,
             sanitaire: drapeaux & 1 != 0,
+            civil,
             reaffectation,
             infirmier,
             guidage,

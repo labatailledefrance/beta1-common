@@ -2,7 +2,7 @@
 //! et ce qu'il emporte au plein : les munitions de ses armes, des vivres, de l'eau et des soins.
 //! Son plein tient toujours dans son inventaire : le catalogue refuse le contraire.
 
-use super::{IdRessource, ReglesSante, TypeArme, TypeRessource, TypeUnite, fini};
+use super::{Catalogue, IdRessource, ReglesColons, ReglesSante, TypeArme, TypeRessource, TypeUnite, fini};
 use crate::codec::{Invalid, Reader, Result, Writer};
 
 /// Masse (kg) et volume (L) : ce que porte un contenant, ou ce qu'il a dedans.
@@ -30,10 +30,38 @@ impl Contenance {
     }
 }
 
-/// Vivres, eau et soins d'un soldat, dans l'unité de compte de chaque ressource ([`ReglesSante`]).
+/// Ce qu'une personne prend à chaque repas.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Repas {
+    /// Ressource : la ration d'un soldat, les vivres d'un civil.
+    pub ressource: IdRessource,
+    /// Quantité, dans son unité de compte ; plus de 0.
+    pub quantite: f32,
+}
+
+impl Repas {
+    /// Celui d'un soldat, ou d'un `civil` (A-18), qui mange comme les colons ; `None` : le catalogue n'a
+    /// pas les règles qu'il faut.
+    fn de(sante: Option<&ReglesSante>, colons: Option<&ReglesColons>, civil: bool) -> Option<Repas> {
+        if civil {
+            colons.map(|c| Repas { ressource: c.vivres, quantite: c.repas })
+        } else {
+            sante.map(|s| Repas { ressource: s.ration, quantite: 1.0 })
+        }
+    }
+}
+
+impl Catalogue {
+    /// Ce que mange une unité du type `u` à chaque repas.
+    pub fn repas(&self, u: &TypeUnite) -> Option<Repas> {
+        Repas::de(self.sante(), self.colons(), u.civil)
+    }
+}
+
+/// Vivres, eau et soins d'une personne, dans l'unité de compte de chaque ressource ([`ReglesSante`]).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Provisions {
-    /// Rations de combat.
+    /// Repas ([`Repas`]) : une ration de combat chacun pour un soldat.
     pub rations: f32,
     /// Eau potable.
     pub eau: f32,
@@ -44,9 +72,14 @@ pub struct Provisions {
 }
 
 impl Provisions {
-    /// Chaque ressource et sa quantité, dans l'ordre des champs.
-    pub fn par_ressource(&self, r: &ReglesSante) -> [(IdRessource, f32); 4] {
-        [(r.ration, self.rations), (r.eau, self.eau), (r.medicaments, self.medicaments), (r.materiel, self.materiel)]
+    /// Chaque ressource et sa quantité, dans l'ordre des champs, pour qui mange des `repas`.
+    pub fn par_ressource(&self, r: &ReglesSante, repas: Repas) -> [(IdRessource, f32); 4] {
+        [
+            (repas.ressource, self.rations * repas.quantite),
+            (r.eau, self.eau),
+            (r.medicaments, self.medicaments),
+            (r.materiel, self.materiel),
+        ]
     }
 }
 
@@ -70,12 +103,12 @@ impl Inventaire {
 
 impl TypeUnite {
     /// Masse et volume de son plein : munitions de ses armes à leur dotation, et `provisions`
-    /// (sans règles de santé, elles ne comptent pas).
+    /// (sans règles de santé, ou pour un civil sans règles des colons, elles ne comptent pas).
     pub fn charge(
         &self,
         ressources: &[TypeRessource],
         armes: &[TypeArme],
-        sante: Option<&ReglesSante>,
+        (sante, colons): (Option<&ReglesSante>, Option<&ReglesColons>),
         provisions: &Provisions,
     ) -> Contenance {
         let munitions = self
@@ -83,7 +116,8 @@ impl TypeUnite {
             .iter()
             .filter_map(|d| Some((armes.get(usize::from(d.arme.0))?, d)))
             .flat_map(|(a, d)| a.munitions.iter().zip(d.coups).map(|(m, coups)| (m.ressource, coups as f32)));
-        let vivres = sante.map(|s| provisions.par_ressource(s)).into_iter().flatten();
+        let repas = Repas::de(sante, colons, self.civil);
+        let vivres = sante.zip(repas).map(|(s, repas)| provisions.par_ressource(s, repas)).into_iter().flatten();
         munitions
             .chain(vivres)
             .filter_map(|(r, q)| Some((ressources.get(usize::from(r.0))?, q)))
@@ -133,8 +167,8 @@ pub(super) fn lire(r: &mut Reader<'_>) -> Result<Option<Inventaire>> {
 
 /// Le plein de chaque type de soldat tient dans son inventaire.
 pub(super) fn pleins_valides(c: &super::Contenu) -> bool {
-    c.unites
-        .iter()
-        .filter_map(|u| Some((u, u.inventaire.as_ref()?)))
-        .all(|(u, i)| u.charge(&c.ressources, &c.armes, c.sante.as_ref(), &i.provisions).tient_dans(i.place()))
+    c.unites.iter().filter_map(|u| Some((u, u.inventaire.as_ref()?))).all(|(u, i)| {
+        let regles = (c.sante.as_ref(), c.colons.as_ref());
+        u.charge(&c.ressources, &c.armes, regles, &i.provisions).tient_dans(i.place())
+    })
 }

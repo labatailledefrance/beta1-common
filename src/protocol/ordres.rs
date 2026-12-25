@@ -525,13 +525,25 @@ pub enum Consigne {
         /// Où les loger.
         zone: Pos,
     },
+    /// Lever une formation parmi les colons logés autour de `zone` (A-18) : les colons valides les plus
+    /// proches de ce point sortent de chez eux, devant leur porte, et s'y rassemblent, sans armes
+    /// chargées ni provisions. S'ils ne sont pas assez nombreux, personne ne sort. Comme
+    /// [`Consigne::Construire`], un ordre qu'on peut donner sans unité : celles qui le reçoivent
+    /// l'ignorent.
+    Mobiliser {
+        /// Où ils se rassemblent.
+        zone: Pos,
+        /// Modèle de la formation (indice dans les formations du catalogue) : civile
+        /// ([`Catalogue::civile`](crate::catalogue::Catalogue::civile)).
+        modele: u16,
+    },
 }
 
 impl Consigne {
     /// Un ordre qu'on peut donner sans unité : il porte sur des constructions, que des bâtisseurs
-    /// bâtiront ou démonteront ensuite.
+    /// bâtiront ou démonteront ensuite, ou sur des colons, qui deviennent des unités.
     pub fn sans_unite(&self) -> bool {
-        matches!(self, Consigne::Construire { .. } | Consigne::Demonter { .. })
+        matches!(self, Consigne::Construire { .. } | Consigne::Demonter { .. } | Consigne::Mobiliser { .. })
     }
 
     /// Genre de la consigne : l'octet `CONSIGNE_*` qui l'ouvre dans l'encodage.
@@ -568,6 +580,7 @@ impl Consigne {
             Consigne::Deteler => CONSIGNE_DETELER,
             Consigne::Eteindre { .. } => CONSIGNE_ETEINDRE,
             Consigne::Installer { .. } => CONSIGNE_INSTALLER,
+            Consigne::Mobiliser { .. } => CONSIGNE_MOBILISER,
         }
     }
 
@@ -579,7 +592,8 @@ impl Consigne {
             | Consigne::Decontaminer { zone }
             | Consigne::Approvisionner { zone }
             | Consigne::Eteindre { zone }
-            | Consigne::Installer { zone } => Some(*zone),
+            | Consigne::Installer { zone }
+            | Consigne::Mobiliser { zone, .. } => Some(*zone),
             Consigne::Patrouiller(p) => Some(p.centre),
             Consigne::Parcourir(p) => p.points.first().copied(),
             Consigne::MissionDeFeu { centre, .. } => Some(*centre),
@@ -679,8 +693,11 @@ pub const CONSIGNE_DETELER: u8 = 28;
 /// Genre de [`Consigne::Eteindre`].
 pub const CONSIGNE_ETEINDRE: u8 = 29;
 
-/// Genre de [`Consigne::Installer`] (le plus grand).
+/// Genre de [`Consigne::Installer`].
 pub const CONSIGNE_INSTALLER: u8 = 30;
+
+/// Genre de [`Consigne::Mobiliser`] (le plus grand).
+pub const CONSIGNE_MOBILISER: u8 = 31;
 
 pub(super) const VERS_DEPOT: u8 = 0;
 
@@ -835,6 +852,10 @@ impl Codec for Consigne {
                 w.varint(u64::from(*construction));
                 w.u8(u8::from(*annuler));
             }
+            Consigne::Mobiliser { zone, modele } => {
+                w.pos(*zone);
+                w.u16(*modele);
+            }
         }
     }
 
@@ -922,6 +943,7 @@ impl Codec for Consigne {
                 };
                 Consigne::Demonter { construction, annuler }
             }
+            CONSIGNE_MOBILISER => Consigne::Mobiliser { zone: r.pos()?, modele: r.u16()? },
             _ => return Err(Invalid),
         })
     }
@@ -974,7 +996,7 @@ impl FormationVue {
         let but = Peut::<Position>::lire(r)?;
         let navire = peut_numero(r)?;
         if parent == Some(numero)
-            || consigne > CONSIGNE_INSTALLER
+            || consigne > CONSIGNE_MOBILISER
             || (dissoute
                 && (!membres.is_empty() || consigne != CONSIGNE_TENIR || but.is_some() || propre || navire.is_some()))
         {

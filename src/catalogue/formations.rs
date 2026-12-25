@@ -88,6 +88,17 @@ pub(super) fn effectifs(formations: &[TypeFormation]) -> Option<Vec<u32>> {
     Some(v)
 }
 
+impl Catalogue {
+    /// La formation `id` se lève parmi les colons (A-18) : ses membres sont tous des civils, ceux de ses
+    /// subordonnées compris.
+    pub fn civile(&self, id: IdFormation) -> bool {
+        self.formation(id).is_some_and(|f| {
+            f.membres.iter().all(|u| self.unite(*u).is_some_and(|t| t.civil))
+                && f.elements.iter().all(|e| self.civile(e.modele))
+        })
+    }
+}
+
 impl Regiment {
     /// Écrit l'objet, après son identifiant.
     pub(super) fn ecrire(&self, w: &mut Writer, _: &Contenu) {

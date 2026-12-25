@@ -8,9 +8,9 @@ use beta1_common::catalogue::{
     IdConstruction, IdFormation, IdItineraire, IdNavire, IdRegiment, IdRessource, IdUnite, IdZombie, Inventaire,
     LargageEau, LargageFret, Logement, MAX_EFFECTIF_FORMATION, MAX_POCHES, Motorisation, MunitionArme, NavireInitial,
     Obstacle, PartEssence, Plan, PocheInitiale, PontEnvol, Provisions, Regiment, ReglesColons, ReglesCrateres,
-    ReglesCtm, ReglesFeu, ReglesGravats, ReglesSante, Remise, Reparation, Scenario, SiteInitial, SnleInitial, Solidite,
-    SousEtage, StocksLieux, SurchargeMaree, Textes, TirIndirect, Traitement, TypeAeronef, TypeArme, TypeBombe,
-    TypeCombustible, TypeConstruction, TypeConteneur, TypeEmballage, TypeEssence, TypeFormation, TypeNavire,
+    ReglesCtm, ReglesFeu, ReglesGravats, ReglesSante, Remise, Reparation, Repas, Scenario, SiteInitial, SnleInitial,
+    Solidite, SousEtage, StocksLieux, SurchargeMaree, Textes, TirIndirect, Traitement, TypeAeronef, TypeArme,
+    TypeBombe, TypeCombustible, TypeConstruction, TypeConteneur, TypeEmballage, TypeEssence, TypeFormation, TypeNavire,
     TypeOuvrage, TypePeuplement, TypeRessource, TypeUnite, TypeZombie, UniteCompte, VoilureFixe, VueDeNuit,
 };
 use beta1_common::emprise::{Emprise, genent};
@@ -383,6 +383,7 @@ fn contenu() -> Contenu {
                 armes: vec![Dotation { arme: IdArme(0), coups: [300, 0, 0, 0] }],
                 vehicule: None,
                 sanitaire: false,
+                civil: false,
                 reaffectation: Some(IdUnite(1)),
                 infirmier: false,
                 guidage: 3000.0,
@@ -405,6 +406,7 @@ fn contenu() -> Contenu {
                 armes: vec![],
                 vehicule: None,
                 sanitaire: true,
+                civil: false,
                 reaffectation: None,
                 infirmier: true,
                 guidage: 0.0,
@@ -450,6 +452,7 @@ fn contenu() -> Contenu {
                     },
                 }),
                 sanitaire: false,
+                civil: false,
                 reaffectation: None,
                 infirmier: false,
                 guidage: 0.0,
@@ -787,6 +790,30 @@ fn contenu() -> Contenu {
 }
 
 #[test]
+fn civils_et_leurs_repas() {
+    let civils = |rangs: &[usize]| {
+        let mut c = Contenu { colons: Some(ReglesColons { vivres: IdRessource(5), ..COLONS }), ..contenu() };
+        rangs.iter().for_each(|&k| c.unites[k].civil = true);
+        Catalogue::decode(Catalogue::new(c).unwrap().octets()).unwrap()
+    };
+    let c = civils(&[]);
+    let [groupe, section] = ["groupe-de-combat", "section"].map(|id| c.id_formation(id).unwrap());
+    assert_eq!(c.repas(&c.unites()[1]), Some(Repas { ressource: IdRessource(5), quantite: 1.0 }));
+    assert!(!c.civile(section));
+    // Un seul militaire, et la formation ne se lève pas parmi les colons.
+    let c = civils(&[1]);
+    assert!(!c.civile(groupe) && !c.civile(section) && !c.civile(IdFormation(99)));
+    let c = civils(&[0, 1]);
+    assert!(c.civile(groupe) && c.civile(section));
+    // Un civil mange les vivres des colons, par leur repas.
+    let repas = c.repas(&c.unites()[1]).unwrap();
+    assert_eq!(repas, Repas { ressource: IdRessource(5), quantite: COLONS.repas });
+    let provisions = Provisions { rations: 3.0, eau: 1.0, ..Provisions::default() };
+    let [vivres, eau, ..] = provisions.par_ressource(c.sante().unwrap(), repas);
+    assert_eq!((vivres, eau), ((IdRessource(5), 3.0 * COLONS.repas), (IdRessource(2), 1.0)));
+}
+
+#[test]
 fn aller_retour() {
     let c = Catalogue::new(contenu()).unwrap();
     let d = Catalogue::decode(c.octets()).unwrap();
@@ -864,9 +891,9 @@ fn aller_retour() {
     let u = d.unite(IdUnite(0)).unwrap();
     let i = u.inventaire.unwrap();
     assert_eq!(i.place(), Contenance { masse: 40.0, volume: 72.0 });
-    let plein = u.charge(d.ressources(), d.armes(), d.sante(), &i.provisions);
+    let plein = u.charge(d.ressources(), d.armes(), (d.sante(), d.colons()), &i.provisions);
     assert!((plein.masse - (3.6 + 2.2 * 1.5 + 4.0 * 0.8)).abs() < 1e-3, "{plein:?}");
-    let munitions = u.charge(d.ressources(), d.armes(), None, &i.provisions);
+    let munitions = u.charge(d.ressources(), d.armes(), (None, None), &i.provisions);
     assert!((munitions.masse - 3.6).abs() < 1e-3 && munitions.tient_dans(i.porte), "{munitions:?}");
 }
 
@@ -1165,6 +1192,9 @@ fn refus() {
         |c| c.armes[1].groupe_min = 0,
         |c| c.bombes[0].ecart_sans_guidage = 5.0,
         |c| c.unites[2].infirmier = true,
+        // Civil en véhicule, ou sans les règles des colons.
+        |c| c.unites[2].civil = true,
+        |c| (c.unites[1].civil, c.colons) = (true, None),
         |c| c.unites[0].guidage = -1.0,
         |c| c.unites[0].guidage = 50_000.0,
         |c| c.unites[1].reconnaissance = 9_000.0,
