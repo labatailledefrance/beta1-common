@@ -9,13 +9,13 @@ use beta1_common::catalogue::{
     IdItineraire, IdNavire, IdRecette, IdRegiment, IdRessource, IdTrain, IdUnite, IdZombie, Instruction, Inventaire,
     LONGUEUR_VOITURE_MAX, LargageEau, LargageFret, LienMer, Logement, MAX_EFFECTIF_FORMATION, MAX_POCHES, ModeleEpave,
     Motorisation, MunitionArme, NavireInitial, Obstacle, Oceans, Ouvert, PartEssence, Passage, Plan, PocheInitiale,
-    PontDuGenie, PontEnvol, Porte, Poste, Propulsion, Provisions, Ravitailleur, Recette, Redemarrage, Regiment,
-    ReglesColons, ReglesCrateres, ReglesEaux, ReglesEpaves, ReglesFeu, ReglesGravats, ReglesSante, Remise,
-    RemiseEnRoute, Reparation, Repas, RoleConstruction, Scenario, SiteInitial, SnleInitial, Solidite, SousEtage,
-    StocksLieux, SurchargeMaree, Terrassement, Textes, TirIndirect, Traitement, TraitementEau, Travaux, TronconDePiste,
-    TypeAeronef, TypeArme, TypeBombe, TypeCombustible, TypeConstruction, TypeConteneur, TypeEmballage, TypeEssence,
-    TypeFormation, TypeLieu, TypeNavire, TypeOuvrage, TypePeuplement, TypeRessource, TypeTrain, TypeUnite, TypeZombie,
-    UniteCompte, VoilureFixe, Voiture, VueDeNuit,
+    PontDuGenie, PontEnvol, Porte, Poste, Propulsion, Provisions, Ravitailleur, RavitailleurEnVol, Recette,
+    Redemarrage, Regiment, ReglesColons, ReglesCrateres, ReglesEaux, ReglesEpaves, ReglesFeu, ReglesGravats,
+    ReglesSante, Remise, RemiseEnRoute, Reparation, Repas, RoleConstruction, Saut, Scenario, SiteInitial, SnleInitial,
+    Solidite, SousEtage, SouteVehicules, StocksLieux, SurchargeMaree, Terrassement, Textes, TirIndirect, Traitement,
+    TraitementEau, Travaux, TronconDePiste, TypeAeronef, TypeArme, TypeBombe, TypeCombustible, TypeConstruction,
+    TypeConteneur, TypeEmballage, TypeEssence, TypeFormation, TypeLieu, TypeNavire, TypeOuvrage, TypePeuplement,
+    TypeRessource, TypeTrain, TypeUnite, TypeZombie, UniteCompte, VoilureFixe, Voiture, VueDeNuit,
 };
 use beta1_common::emprise::{Emprise, genent};
 use beta1_common::geo::{Pos, TileId};
@@ -495,6 +495,7 @@ fn contenu() -> Contenu {
                     ecart: 10.0,
                     longueur: 7.6,
                     largeur: 3.0,
+                    masse: 28_000.0,
                     vitesse_tourelle: 0.8,
                     seuil_alerte: 0.25,
                     souffle: [15.0, 40.0],
@@ -638,6 +639,10 @@ fn contenu() -> Contenu {
                     intervalle: 60.0,
                 }),
                 ecopage: None,
+                soute: Some(SouteVehicules { masse: 37_000.0, longueur: 17.7, largeur: 4.0 }),
+                saut: Some(Saut { hauteur: 300.0, descente: 6.0, intervalle: 25.0 }),
+                ravitailleur: None,
+                perche: true,
                 guidage: 0.0,
                 reconnaissance: 0.0,
                 armes: [1.57, -1.57]
@@ -679,6 +684,10 @@ fn contenu() -> Contenu {
                 fret: None,
                 largage: None,
                 ecopage: None,
+                soute: None,
+                saut: None,
+                ravitailleur: Some(RavitailleurEnVol { tuyaux: 2, debit: 20.0 }),
+                perche: false,
                 guidage: 8000.0,
                 reconnaissance: 3000.0,
                 armes: vec![],
@@ -1664,6 +1673,12 @@ fn refus() {
         |c| c.armes[2].indirect.as_mut().unwrap().portee_min = 50_000.0,
         // Largage sans fret, plateforme inconnue ; fret au départ d'un aéronef qui n'en a pas.
         |c| c.aeronefs[0].fret = None,
+        |c| c.aeronefs[0].soute.as_mut().unwrap().longueur = 0.0,
+        |c| c.aeronefs[0].saut.as_mut().unwrap().descente = -6.0,
+        |c| c.aeronefs[1].saut = c.aeronefs[0].saut,
+        |c| c.aeronefs[1].ravitailleur.as_mut().unwrap().tuyaux = 0,
+        |c| c.aeronefs[0].ravitailleur = c.aeronefs[1].ravitailleur,
+        |c| c.unites[2].vehicule.as_mut().unwrap().masse = 0.0,
         |c| c.aeronefs[0].largage.as_mut().unwrap().plateforme = IdConstruction(9),
         |c| c.scenarios[0].aeronefs[0].genre = IdAeronef(1),
         // Nouvelles unités : obus incendiaire, groupe nul, écart sans guidage sous la précision,
@@ -1953,4 +1968,18 @@ fn essences_et_peuplements() {
         casser(&mut c);
         assert!(Catalogue::new(c).is_err(), "cas {k}");
     }
+}
+
+#[test]
+fn une_soute_prend_des_vehicules_a_sa_mesure() {
+    let c = contenu();
+    let vbci = c.unites.iter().find_map(|t| t.vehicule.clone()).unwrap();
+    let soute = SouteVehicules { masse: 37_000.0, longueur: 17.7, largeur: 4.0 };
+    assert!(soute.accueille([], &vbci));
+    // Deux tiendraient sur le plancher, mais pèsent trop.
+    assert!(!soute.accueille([&vbci], &vbci));
+    let leger = Motorisation { masse: 3500.0, longueur: 3.8, largeur: 2.0, ..vbci.clone() };
+    assert!(soute.accueille([&leger, &leger, &leger], &leger));
+    assert!(!soute.accueille([&leger, &leger, &leger, &leger], &leger));
+    assert!(!soute.accueille([], &Motorisation { largeur: 4.1, ..leger }));
 }

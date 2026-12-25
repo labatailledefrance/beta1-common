@@ -226,6 +226,17 @@ pub enum Obus {
     Eclairant = 1,
 }
 
+/// Ce qu'un aéronef largue ([`Consigne::Larguer`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[repr(u8)]
+pub enum Largage {
+    /// Sa cargaison, en plateformes sous voile.
+    #[default]
+    Fret = 0,
+    /// Ses passagers aptes, en parachute ; ceux des véhicules en soute y restent.
+    Passagers = 1,
+}
+
 /// Un élément à poser en chantier ([`Consigne::Construire`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ElementPose {
@@ -410,15 +421,17 @@ pub enum Consigne {
         /// Genre des obus.
         obus: Obus,
     },
-    /// Largage de fret (D-05) : un aéronef qui en est capable vole le long de la droite de
-    /// `de` à `a` à sa hauteur de largage et y largue toute sa cargaison en plateformes sous
-    /// voile, réparties régulièrement, puis rentre se poser d'où il est parti. Les autres
+    /// Largage (D-05) : un aéronef qui en est capable vole le long de la droite de `de` à `a` à sa
+    /// hauteur de largage et y largue, à intervalle régulier, toute sa cargaison en plateformes sous
+    /// voile ou tous ses passagers en parachute, puis rentre se poser d'où il est parti. Les autres
     /// l'ignorent.
     Larguer {
         /// Début de l'axe.
         de: Pos,
         /// Fin de l'axe.
         a: Pos,
+        /// Ce qu'il largue.
+        quoi: Largage,
     },
     /// Décontaminer la zone autour de `zone` (A-16) : les fantassins y ramassent les corps et
     /// les rassemblent en un tas au centre (un dépôt au sol de corps), à charger ensuite. Les
@@ -909,9 +922,14 @@ impl Codec for Consigne {
             }
             Consigne::Patrouiller(p) => p.ecrire(w),
             Consigne::Parcourir(p) => p.ecrire(w),
-            Consigne::Frapper { de, a } | Consigne::Larguer { de, a } => {
+            Consigne::Frapper { de, a } => {
                 w.pos(*de);
                 w.pos(*a);
+            }
+            Consigne::Larguer { de, a, quoi } => {
+                w.pos(*de);
+                w.pos(*a);
+                w.u8(*quoi as u8);
             }
             Consigne::Construire { elements, zone, jeton } => {
                 w.u16(*jeton);
@@ -1015,7 +1033,15 @@ impl Codec for Consigne {
                 }
                 Consigne::MissionDeFeu { centre, rayon, coups, obus }
             }
-            CONSIGNE_LARGUER => Consigne::Larguer { de: r.pos()?, a: r.pos()? },
+            CONSIGNE_LARGUER => {
+                let (de, a) = (r.pos()?, r.pos()?);
+                let quoi = match r.u8()? {
+                    0 => Largage::Fret,
+                    1 => Largage::Passagers,
+                    _ => return Err(Invalid),
+                };
+                Consigne::Larguer { de, a, quoi }
+            }
             CONSIGNE_RAVITAILLER => Consigne::Ravitailler { unite: Varint::lire(r)?, depot: Varint::lire(r)? },
             c @ (CONSIGNE_CHARGER | CONSIGNE_NAVETTE) => {
                 let (depot, ressource, quantite) = (Varint::lire(r)?, r.u16()?, Quantite::lire(r)?);

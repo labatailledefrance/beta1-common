@@ -155,8 +155,8 @@ pub const MAX_NAVIRES_VUS: usize = 256;
 pub const MAX_EXPLOSIONS_VUES: usize = 64;
 /// Munitions en vol au plus dans un [`ServerMessage::Unites`].
 pub const MAX_MUNITIONS_VUES: usize = 64;
-/// Plateformes de largage sous voile au plus dans un [`ServerMessage::Unites`].
-pub const MAX_PLATEFORMES_VUES: usize = 64;
+/// Plateformes de largage et parachutistes sous voile au plus dans un [`ServerMessage::Unites`] : deux avions pleins.
+pub const MAX_PLATEFORMES_VUES: usize = 256;
 /// Vitesse du temps au plus ([`ServerMessage::Welcome`]).
 pub const VITESSE_MAX: u8 = 16;
 /// Cadence du temps quand le serveur suit (A-02) : 100 % du temps réel.

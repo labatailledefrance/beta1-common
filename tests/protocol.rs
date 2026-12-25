@@ -484,7 +484,7 @@ fn zombies_au_depart() {
 
 #[test]
 fn ordres() {
-    use beta1_common::protocol::{Consigne, MAX_UNITES_ORDRE, Obus};
+    use beta1_common::protocol::{Consigne, Largage, MAX_UNITES_ORDRE, Obus};
     let rejoindre = Consigne::Rejoindre { but: BREST };
     for c in [
         ClientMessage::Ordre { unites: vec![0], consigne: Consigne::Tenir },
@@ -623,7 +623,7 @@ fn ordres() {
         },
         ClientMessage::Ordre {
             unites: vec![12],
-            consigne: Consigne::Larguer { de: BREST, a: BREST.offset([800.0, 0.0]) },
+            consigne: Consigne::Larguer { de: BREST, a: BREST.offset([800.0, 0.0]), quoi: Largage::Passagers },
         },
     ] {
         let b = c.encode();
@@ -1643,7 +1643,7 @@ fn cargaisons_et_alertes() {
 
 #[test]
 fn munitions_en_vol() {
-    use beta1_common::protocol::{MAX_MUNITIONS_VUES, MAX_PLATEFORMES_VUES, MunitionVue, PlateformeVue};
+    use beta1_common::protocol::{MAX_MUNITIONS_VUES, MAX_PLATEFORMES_VUES, MunitionVue, PlateformeVue, SousVoile};
     let m = |numero| MunitionVue {
         numero,
         bombe: 1,
@@ -1664,8 +1664,14 @@ fn munitions_en_vol() {
         explosions: vec![],
         munitions: vec![m(20), m(21), MunitionVue { tireur: u32::MAX, reste: 0, hauteur: 0, ..m(4000) }],
         plateformes: vec![
-            PlateformeVue { numero: 30, pos: BREST, hauteur: 3000, ressource: 4, cap: 200 },
-            PlateformeVue { numero: 4001, pos: BREST.offset([-20.0, 5.0]), hauteur: 0, ressource: 65_535, cap: 0 },
+            PlateformeVue { numero: 30, pos: BREST, hauteur: 3000, charge: SousVoile::Fret(4), cap: 200 },
+            PlateformeVue {
+                numero: 4001,
+                pos: BREST.offset([-20.0, 5.0]),
+                hauteur: 0,
+                charge: SousVoile::Parachutiste(70_000),
+                cap: 0,
+            },
         ],
         batiments: vec![],
     };
@@ -1689,7 +1695,7 @@ fn munitions_en_vol() {
     };
     assert!(ServerMessage::decode(&trop.encode()).is_err());
     // Trop de plateformes : refusé.
-    let p = |numero| PlateformeVue { numero, pos: BREST, hauteur: 10, ressource: 0, cap: 0 };
+    let p = |numero| PlateformeVue { numero, pos: BREST, hauteur: 10, charge: SousVoile::Fret(0), cap: 0 };
     let trop = ServerMessage::Unites {
         tick: 1,
         unites: vec![],

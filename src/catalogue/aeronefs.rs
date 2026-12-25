@@ -1,4 +1,5 @@
-//! Aéronefs : voilure fixe et gabarits (B-07), chargements, largage de fret, armes de bord.
+//! Aéronefs : voilure fixe et gabarits (B-07), chargements, largage de fret, armes de bord ; ce que porte et sert un avion
+//! de transport est dans `transport`.
 
 #[allow(unused_imports)]
 use super::*;
@@ -62,6 +63,14 @@ pub struct TypeAeronef {
     /// Fret : des lots de ressources, comme un véhicule logistique (un avion de transport) ;
     /// chargés et déchargés posé, à un dépôt à portée.
     pub fret: Option<Fret>,
+    /// Soute à véhicules : ils y montent posé, par la rampe.
+    pub soute: Option<SouteVehicules>,
+    /// Ses passagers sautent en parachute (ordre Larguer).
+    pub saut: Option<Saut>,
+    /// Il ravitaille en vol ceux qui ont une [`Self::perche`].
+    pub ravitailleur: Option<RavitailleurEnVol>,
+    /// Perche de ravitaillement en vol : il prend du carburant à un [`Self::ravitailleur`].
+    pub perche: bool,
     /// Portée (m) de sa désignation laser (drone MALE, nacelle, viseur ; D-02) : en vol à cette distance du point visé, il
     /// rend une frappe aussi précise qu'un JTAC ; 0 : il ne guide pas.
     pub guidage: f32,
@@ -198,6 +207,10 @@ impl TypeAeronef {
             }
         }
         feu::ecrire_option(w, self.ecopage.as_ref(), Ecopage::ecrire);
+        feu::ecrire_option(w, self.soute.as_ref(), SouteVehicules::ecrire);
+        feu::ecrire_option(w, self.saut.as_ref(), Saut::ecrire);
+        feu::ecrire_option(w, self.ravitailleur.as_ref(), RavitailleurEnVol::ecrire);
+        w.u8(u8::from(self.perche));
         w.f32(self.guidage);
         w.f32(self.reconnaissance);
         w.u8(self.armes.len() as u8);
@@ -294,6 +307,12 @@ impl TypeAeronef {
         if ecopage.is_some() && !ecope {
             return Err(Invalid);
         }
+        let (soute, saut) = (feu::lire_option(r, SouteVehicules::lire)?, feu::lire_option(r, Saut::lire)?);
+        let (ravitailleur, perche) = (feu::lire_option(r, RavitailleurEnVol::lire)?, feu::booleen(r)?);
+        // On saute quand on a des passagers, on ravitaille depuis un avion.
+        if saut.is_some() && places == 0 || ravitailleur.is_some() && voilure_fixe.is_none() {
+            return Err(Invalid);
+        }
         let (guidage, reconnaissance) = (fini(r)?, fini(r)?);
         if !(0.0..=GUIDAGE_MAX).contains(&guidage) || !(0.0..=RECONNAISSANCE_MAX).contains(&reconnaissance) {
             return Err(Invalid);
@@ -335,6 +354,10 @@ impl TypeAeronef {
             fret,
             largage,
             ecopage,
+            soute,
+            saut,
+            ravitailleur,
+            perche,
             guidage,
             reconnaissance,
             armes,
