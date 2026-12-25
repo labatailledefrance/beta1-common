@@ -1,9 +1,33 @@
-//! Types de lieux (LOCATIONS, règles communes) : qui tient un lieu de la carte, et ce qu'il y faut ; leur
-//! encodage dans le catalogue. Un lieu sans type s'utilise sans garnison.
+//! Types de lieux (LOCATIONS, règles communes) : qui tient un lieu de la carte, ce qu'il faut pour le
+//! redémarrer et le courant qu'il consomme (G-04) ; leur encodage dans le catalogue. Un lieu sans type
+//! s'utilise sans garnison.
 
-use super::{Catalogue, Contenu, IdRegiment, IdUnite, ecrire_types, fini, lire_types};
+use super::feu::{ecrire_option, lire_option};
+use super::{Catalogue, Contenu, IdRegiment, IdRessource, IdUnite, ecrire_types, fini, lire_types, ressource};
 use crate::codec::{Invalid, Reader, Result, Writer};
+use crate::communes::categorie_de_centrale;
 use crate::lieux::{CATEGORIES, Lieu, MAX_NOM};
+
+/// Redémarrage d'une centrale (G-04) : du carburant pour ses groupes de secours, brûlé tant que sa garnison la
+/// tient. Achevé, elle marche pour toujours, sans personne.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Redemarrage {
+    /// Ressource, prise aux dépôts de son emprise.
+    pub ressource: IdRessource,
+    /// Ce qu'il en faut en tout, plus de 0.
+    pub quantite: f32,
+    /// Durée, si rien ne manque (s), plus de 0.
+    pub duree: f32,
+}
+
+/// Groupes électrogènes d'un lieu qui ne sert pas sans courant (G-04) : ils tournent quand sa région est éteinte.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Groupes {
+    /// Ressource, prise aux dépôts de son emprise.
+    pub ressource: IdRessource,
+    /// Ce qu'ils en brûlent par heure, plus de 0.
+    pub par_heure: f32,
+}
 
 /// Type de lieu : la garnison sans laquelle les lieux qui en sont ne s'utilisent pas.
 #[derive(Debug, Clone, PartialEq)]
@@ -26,6 +50,10 @@ pub struct TypeLieu {
     pub regiments: Vec<IdRegiment>,
     /// C'est un camp d'entraînement : on s'y instruit (A-18).
     pub instruction: bool,
+    /// Une centrale : ce qu'il faut pour la redémarrer (G-04).
+    pub redemarrage: Option<Redemarrage>,
+    /// Il ne sert pas sans courant : celui de sa région, sinon celui de ses groupes (G-04).
+    pub groupes: Option<Groupes>,
 }
 
 impl TypeLieu {
@@ -48,6 +76,15 @@ impl TypeLieu {
             w.u16(r.0);
         }
         w.u8(u8::from(self.instruction));
+        ecrire_option(w, self.redemarrage.as_ref(), |x, w| {
+            w.u16(x.ressource.0);
+            w.f32(x.quantite);
+            w.f32(x.duree);
+        });
+        ecrire_option(w, self.groupes.as_ref(), |x, w| {
+            w.u16(x.ressource.0);
+            w.f32(x.par_heure);
+        });
     }
 
     /// Lit l'objet d'identifiant `id`, après son identifiant ; `avant` : les types déjà lus. Deux types d'une
@@ -77,12 +114,21 @@ impl TypeLieu {
             1 => true,
             _ => return Err(Invalid),
         };
+        let positif = |r: &mut Reader| fini(r).and_then(|x| if x > 0.0 { Ok(x) } else { Err(Invalid) });
+        let redemarrage = lire_option(r, |r| {
+            Ok(Redemarrage { ressource: ressource(r, c)?, quantite: positif(r)?, duree: positif(r)? })
+        })?;
+        let groupes = lire_option(r, |r| Ok(Groupes { ressource: ressource(r, c)?, par_heure: positif(r)? }))?;
+        if redemarrage.is_some() && !categorie_de_centrale(categorie) {
+            return Err(Invalid);
+        }
         let a_pied = |u: &IdUnite| c.unites.get(usize::from(u.0)).is_some_and(|t| t.vehicule.is_none());
         let en_double = noms.is_empty() && avant.iter().any(|x| x.categorie == categorie && x.noms.is_empty());
         if usize::from(categorie) >= CATEGORIES.len() || rayon <= 0.0 || !unites.iter().all(a_pied) || en_double {
             return Err(Invalid);
         }
-        Ok(TypeLieu { id, categorie, noms, rayon, garnison, unites, regiments, instruction })
+        let t = TypeLieu { id, categorie, noms, rayon, garnison, unites, regiments, instruction, redemarrage, groupes };
+        Ok(t)
     }
 }
 

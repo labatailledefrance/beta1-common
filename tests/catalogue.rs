@@ -4,15 +4,15 @@ use beta1_common::catalogue::{
     Abri, AeronefInitial, ArmeDeBord, ArmeNucleaire, Atelier, Balistique, Catalogue, Categorie, Charge, ChargePont,
     Chargement, Chute, ClasseItineraire, ConstructionInitiale, Contenance, Contenu, Depannage, DepotInitial, Dotation,
     Echelon, Eclats, Ecopage, ElementFormation, ElementPlan, Emballages, Emplacement, Essence, Extinction,
-    FormationInitiale, Fret, Gabarit, GroupeInitial, Hopital, IdAeronef, IdArme, IdBombe, IdCombustible,
+    FormationInitiale, Fret, Gabarit, GroupeInitial, Groupes, Hopital, IdAeronef, IdArme, IdBombe, IdCombustible,
     IdConstruction, IdFormation, IdItineraire, IdNavire, IdRegiment, IdRessource, IdUnite, IdZombie, Instruction,
     Inventaire, LargageEau, LargageFret, Logement, MAX_EFFECTIF_FORMATION, MAX_POCHES, Motorisation, MunitionArme,
-    NavireInitial, Obstacle, PartEssence, Plan, PocheInitiale, PontEnvol, Provisions, Regiment, ReglesColons,
-    ReglesCrateres, ReglesCtm, ReglesFeu, ReglesGravats, ReglesSante, Remise, Reparation, Repas, Scenario, SiteInitial,
-    SnleInitial, Solidite, SousEtage, StocksLieux, SurchargeMaree, Textes, TirIndirect, Traitement, TypeAeronef,
-    TypeArme, TypeBombe, TypeCombustible, TypeConstruction, TypeConteneur, TypeEmballage, TypeEssence, TypeFormation,
-    TypeLieu, TypeNavire, TypeOuvrage, TypePeuplement, TypeRessource, TypeUnite, TypeZombie, UniteCompte, VoilureFixe,
-    VueDeNuit,
+    NavireInitial, Obstacle, PartEssence, Plan, PocheInitiale, PontEnvol, Provisions, Redemarrage, Regiment,
+    ReglesColons, ReglesCrateres, ReglesFeu, ReglesGravats, ReglesSante, Remise, Reparation, Repas, Scenario,
+    SiteInitial, SnleInitial, Solidite, SousEtage, StocksLieux, SurchargeMaree, Textes, TirIndirect, Traitement,
+    TypeAeronef, TypeArme, TypeBombe, TypeCombustible, TypeConstruction, TypeConteneur, TypeEmballage, TypeEssence,
+    TypeFormation, TypeLieu, TypeNavire, TypeOuvrage, TypePeuplement, TypeRessource, TypeUnite, TypeZombie,
+    UniteCompte, VoilureFixe, VueDeNuit,
 };
 use beta1_common::emprise::{Emprise, genent};
 use beta1_common::geo::{Pos, TileId};
@@ -522,12 +522,7 @@ fn contenu() -> Contenu {
                 },
                 nucleaire: Some(ArmeNucleaire {
                     tetes: 10,
-                    balistique: Some(Balistique {
-                        transmission: 300.0,
-                        vol: 1200.0,
-                        ecart_tetes: 2.0,
-                        ctm: ReglesCtm { carburant: IdRessource(2), consommation: 100.0 },
-                    }),
+                    balistique: Some(Balistique { transmission: 300.0, vol: 1200.0, ecart_tetes: 2.0 }),
                 }),
                 eau: None,
             },
@@ -798,6 +793,21 @@ fn contenu() -> Contenu {
                 unites: vec![IdUnite(1)],
                 regiments: vec![],
                 instruction: true,
+                redemarrage: None,
+                groupes: Some(Groupes { ressource: IdRessource(2), par_heure: 20.0 }),
+            },
+            // Une centrale, à redémarrer.
+            TypeLieu {
+                id: "cnpe".into(),
+                categorie: 2,
+                noms: vec![],
+                rayon: 1000.0,
+                garnison: 100,
+                unites: vec![IdUnite(1)],
+                regiments: vec![],
+                instruction: false,
+                redemarrage: Some(Redemarrage { ressource: IdRessource(2), quantite: 4e4, duree: 7200.0 }),
+                groupes: None,
             },
             TypeLieu {
                 id: "grand-port".into(),
@@ -808,6 +818,8 @@ fn contenu() -> Contenu {
                 unites: vec![],
                 regiments: vec![IdRegiment(0)],
                 instruction: false,
+                redemarrage: None,
+                groupes: None,
             },
             TypeLieu {
                 id: "port".into(),
@@ -818,6 +830,8 @@ fn contenu() -> Contenu {
                 unites: vec![],
                 regiments: vec![IdRegiment(0)],
                 instruction: false,
+                redemarrage: None,
+                groupes: None,
             },
         ],
         sante: Some(ReglesSante { eau: IdRessource(2), ..ReglesSante::uniformes(IdRessource(5), 0.5) }),
@@ -869,12 +883,29 @@ fn types_de_lieux_et_leurs_gardes() {
     assert_eq!((type_de(6, "Porspaul"), type_de(6, "")), (Some("port"), Some("port")));
     assert_eq!((type_de(9, "Camp de Canjuers"), type_de(12, "Hôpital")), (Some("camp"), None));
     // Un port : son régiment, de tout métier, à pied. Ce régiment ne compte dans aucun autre lieu.
-    let [camp, port] = [&c.lieux()[0], &c.lieux()[2]];
+    let [camp, port] = [&c.lieux()[0], &c.lieux()[3]];
     let (chef, fusilier, vbci) = (IdUnite(0), IdUnite(1), IdUnite(2));
     let legion = Some(IdRegiment(0));
     assert!(c.garde(port, chef, legion) && c.garde(port, fusilier, legion));
     assert!(!c.garde(port, fusilier, None) && !c.garde(port, vbci, legion));
     assert!(c.garde(camp, fusilier, None) && !c.garde(camp, chef, None) && !c.garde(camp, fusilier, legion));
+}
+
+#[test]
+fn seule_une_centrale_se_redemarre() {
+    let avec = |k: usize, f: &dyn Fn(&mut TypeLieu)| {
+        let mut c = contenu();
+        f(&mut c.lieux[k]);
+        Catalogue::new(c).is_ok()
+    };
+    let r = Redemarrage { ressource: IdRessource(2), quantite: 1.0, duree: 1.0 };
+    assert!(avec(1, &|t| t.redemarrage = Some(r)));
+    // Pas un port ; ni sans carburant, ni en un instant ; une ressource du catalogue.
+    assert!(!avec(3, &|t| t.redemarrage = Some(r)));
+    assert!(!avec(1, &|t| t.redemarrage = Some(Redemarrage { quantite: 0.0, ..r })));
+    assert!(!avec(1, &|t| t.redemarrage = Some(Redemarrage { duree: f32::NAN, ..r })));
+    assert!(!avec(1, &|t| t.redemarrage = Some(Redemarrage { ressource: IdRessource(99), ..r })));
+    assert!(!avec(0, &|t| t.groupes = Some(Groupes { ressource: IdRessource(2), par_heure: -1.0 })));
 }
 
 #[test]
@@ -1140,11 +1171,11 @@ fn refus() {
         |c| c.aeronefs[1].chargements[0].bombe = IdBombe(2),
         |c| c.aeronefs[1].chargements[1].id = "aasm".into(),
         |c| c.aeronefs[1].chargements[0].nombre = 0,
-        // Plusieurs têtes sans être balistique ; une charge hors bornes ; un CTM au carburant inconnu.
+        // Plusieurs têtes sans être balistique ; une charge hors bornes ; un vol instantané.
         |c| c.bombes[1].nucleaire.as_mut().unwrap().tetes = 2,
         |c| c.bombes[0].nucleaire = Some(ArmeNucleaire { tetes: 1, balistique: None }),
         |c| c.bombes[1].nucleaire.as_mut().unwrap().tetes = 17,
-        |c| c.bombes[2].nucleaire.as_mut().unwrap().balistique.as_mut().unwrap().ctm.carburant = IdRessource(99),
+        |c| c.bombes[2].nucleaire.as_mut().unwrap().balistique.as_mut().unwrap().vol = 0.0,
         |c| c.combustibles[0].seuils_allumage = [0.0, 5.0],
         // Cratère négatif ; ouvrages de même charge, seuils inversés, non triés.
         |c| c.bombes[0].charge.cratere = Some(-1.0),
@@ -1312,13 +1343,13 @@ fn refus() {
         // Types de lieux : catégorie inconnue, noms dans le désordre, vides ou en capitales, sans emprise,
         // gardé par un véhicule ou un régiment inconnu, deux sans nom dans la même catégorie.
         |c| c.lieux[0].categorie = 14,
-        |c| c.lieux[1].noms.reverse(),
-        |c| c.lieux[1].noms[0].clear(),
-        |c| c.lieux[1].noms[1] = "Naval".into(),
+        |c| c.lieux[2].noms.reverse(),
+        |c| c.lieux[2].noms[0].clear(),
+        |c| c.lieux[2].noms[1] = "Naval".into(),
         |c| c.lieux[0].rayon = 0.0,
         |c| c.lieux[0].unites = vec![IdUnite(9)],
-        |c| c.lieux[2].regiments = vec![IdRegiment(9)],
-        |c| c.lieux[1].noms.clear(),
+        |c| c.lieux[3].regiments = vec![IdRegiment(9)],
+        |c| c.lieux[2].noms.clear(),
         |c| c.scenarios[0].formations[0].modele = IdFormation(3),
         |c| c.scenarios[0].formations[0].regiment = Some(IdRegiment(1)),
         |c| c.scenarios[0].formations[0].navire = Some(2),

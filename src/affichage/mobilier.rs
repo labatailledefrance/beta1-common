@@ -17,6 +17,9 @@ pub const LONGUEUR_MAX: u32 = 1_000_000;
 /// Plus grand recul depuis le bord de la chaussée (mm).
 pub const RECUL_MAX: u32 = 20_000;
 
+/// Plus grande hauteur d'une lampe (mm).
+pub const HAUTEUR_MAX: u32 = 50_000;
+
 /// Feu tricolore, à la ligne d'effet des feux.
 pub const FEUX: u8 = 0;
 /// Panneau de STOP.
@@ -60,6 +63,19 @@ pub enum Place {
     },
 }
 
+/// Lumière d'un élément (G-04) : allumée la nuit, là où la commune a le courant.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Lumiere {
+    /// Hauteur de la lampe au-dessus du sol.
+    pub hauteur: u32,
+    /// De l'élément à la lampe, du côté qu'il tourne vers la rue.
+    pub avance: u32,
+    /// Rayon du sol qu'elle éclaire.
+    pub rayon: u32,
+    /// Rouge, vert, bleu.
+    pub couleur: [u8; 3],
+}
+
 /// Un élément du mobilier ou de la signalisation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Element {
@@ -75,6 +91,8 @@ pub struct Element {
     pub part: u8,
     /// Où il se pose.
     pub place: Place,
+    /// Sa lumière, s'il en a une.
+    pub lumiere: Option<Lumiere>,
 }
 
 impl Element {
@@ -89,7 +107,11 @@ impl Element {
             }
             Place::Signal { signal, avance } => usize::from(signal) < SIGNAUX.len() && avance <= LONGUEUR_MAX,
         };
+        let lumiere = |l: Lumiere| {
+            l.hauteur <= HAUTEUR_MAX && l.avance <= RECUL_MAX && (ECART_MIN..=LONGUEUR_MAX).contains(&l.rayon)
+        };
         place
+            && self.lumiere.is_none_or(lumiere)
             && identifiant_valide(&self.id)
             && identifiant_valide(&self.modele)
             && self.face < 360
@@ -117,6 +139,13 @@ impl Element {
                 w.varint(u64::from(avance));
             }
         }
+        w.u8(u8::from(self.lumiere.is_some()));
+        if let Some(l) = self.lumiere {
+            for v in [l.hauteur, l.avance, l.rayon] {
+                w.varint(u64::from(v));
+            }
+            l.couleur.iter().for_each(|c| w.u8(*c));
+        }
     }
 
     fn lire(r: &mut Reader<'_>) -> Result<Element> {
@@ -130,7 +159,17 @@ impl Element {
             1 => Place::Signal { signal: r.u8()?, avance: entier(r)? },
             _ => return Err(Invalid),
         };
-        let e = Element { id, modele, face, recul, part, place };
+        let lumiere = match r.u8()? {
+            0 => None,
+            1 => Some(Lumiere {
+                hauteur: entier(r)?,
+                avance: entier(r)?,
+                rayon: entier(r)?,
+                couleur: [r.u8()?, r.u8()?, r.u8()?],
+            }),
+            _ => return Err(Invalid),
+        };
+        let e = Element { id, modele, face, recul, part, place, lumiere };
         if e.valide() { Ok(e) } else { Err(Invalid) }
     }
 }
@@ -170,6 +209,8 @@ pub(super) fn lire(r: &mut Reader<'_>) -> Result<Vec<Element>> {
 mod tests {
     use super::*;
 
+    const LUMIERE: Lumiere = Lumiere { hauteur: 8_000, avance: 1_600, rayon: 12_000, couleur: [255, 210, 150] };
+
     fn lampadaire() -> Element {
         Element {
             id: "lampadaire".into(),
@@ -178,12 +219,21 @@ mod tests {
             recul: 600,
             part: 100,
             place: Place::Rue { ecart: 28_000, largeur_min: 4_000, deux_cotes: 9_000, importance: 5 },
+            lumiere: Some(LUMIERE),
         }
     }
 
     fn stop() -> Element {
         let place = Place::Signal { signal: STOP, avance: 500 };
-        Element { id: "panneau-stop".into(), modele: "panneau-stop".into(), face: 270, part: 40, place, ..lampadaire() }
+        Element {
+            id: "panneau-stop".into(),
+            modele: "panneau-stop".into(),
+            face: 270,
+            part: 40,
+            place,
+            lumiere: None,
+            ..lampadaire()
+        }
     }
 
     fn relire(elements: &[Element]) -> Result<Vec<Element>> {
@@ -220,6 +270,8 @@ mod tests {
             vec![Element { place: rue(ECART_MIN, 0), ..lampadaire() }],
             vec![Element { place: rue(ECART_MIN, 7), ..lampadaire() }],
             vec![Element { place: Place::Signal { signal: 6, avance: 0 }, ..lampadaire() }],
+            vec![Element { lumiere: Some(Lumiere { hauteur: HAUTEUR_MAX + 1, ..LUMIERE }), ..lampadaire() }],
+            vec![Element { lumiere: Some(Lumiere { rayon: 0, ..LUMIERE }), ..lampadaire() }],
             vec![Element { place: Place::Signal { signal: 0, avance: LONGUEUR_MAX + 1 }, ..lampadaire() }],
         ] {
             assert_eq!(relire(&faux), Err(Invalid), "{faux:?}");
