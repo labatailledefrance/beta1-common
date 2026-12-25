@@ -1,9 +1,9 @@
 //! Épaves des routes (B-05, SYSTEMES.md, véhicules) : les véhicules civils abandonnés quand le pays est tombé.
 //!
 //! Aucune liste n'en est gardée ni envoyée : elles se sèment par hachage, tronçon par tronçon, d'après les routes de la
-//! tile et les règles du catalogue. La plupart sont au bord, et laissent passer ; quelques-unes sont en travers, et
-//! barrent la chaussée. Le serveur ferme leurs cases et le client les dessine : même code, mêmes épaves, au même rang.
-//! Seules celles que le génie a dégagées sont retenues.
+//! tile et les règles du catalogue. La plupart sont au bord, et laissent passer ; quelques-unes, assez longues pour elle,
+//! sont en travers de la chaussée et la barrent. Le serveur ferme leurs cases et le client les dessine : même code, mêmes
+//! épaves, au même rang. Seules celles que le génie a dégagées sont retenues.
 
 use std::f32::consts::TAU;
 
@@ -102,7 +102,9 @@ fn du_troncon<'a>(r: &'a ReglesEpaves, t: TileId, x: &'a Road) -> impl Iterator<
         }
         let (p, d) = axe(&x.points, s - debut)?;
         let (modele, m) = choisir(r, tirage(n, 2))?;
-        let barre = tirage(n, 3) < r.travers;
+        // De quoi passer d'un côté ou de l'autre : elle ne barrerait rien, elle reste au bord.
+        let contournable = (metres(x.width_dm) - m.longueur) / 2.0 >= 2.0 * r.libre;
+        let barre = tirage(n, 3) < r.travers && !contournable;
         let ecart = 2.0 * tirage(n, 4) - 1.0;
         // Au bord : ce qui reste libre autour de l'axe d'abord, puis le plus loin qu'elle puisse être de lui.
         let bord = (metres(x.width_dm) / 2.0 - r.empiete).max(r.libre) + m.largeur / 2.0;
@@ -226,6 +228,15 @@ mod tests {
             assert!(epaves[..k].iter().all(|b| !emprise(a).recouvre(&emprise(b))), "l'une dans l'autre");
         }
         assert_eq!(epaves, semer(&r, T, &routes, &[0; CELLS], None));
+    }
+
+    #[test]
+    fn une_voiture_ne_barre_pas_un_boulevard() {
+        let r = regles();
+        let routes: Vec<Road> = (0..20).map(|k| route(k, k as f32 * 45.0 - 430.0, 120)).collect();
+        let epaves = semer(&r, T, &routes, &[0; CELLS], None);
+        let barrent: Vec<u8> = epaves.iter().filter(|e| e.barre).map(|e| e.modele).collect();
+        assert!(!barrent.is_empty() && barrent.iter().all(|&m| m == 1), "les seuls bus : {barrent:?}");
     }
 
     #[test]

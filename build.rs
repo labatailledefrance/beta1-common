@@ -1,5 +1,6 @@
 //! Fingerprint du protocole : hash BLAKE3 des sources qui définissent les
-//! messages, et le catalogue et l'affichage envoyés au handshake. Toute
+//! messages, et le catalogue et l'affichage envoyés au handshake ; et de celle
+//! qui sème les épaves, qu'un message désigne par leur rang. Toute
 //! modification du protocole change le fingerprint ; un client et
 //! un serveur de fingerprints différents refusent de se parler (H-01 : même
 //! version partout).
@@ -10,8 +11,15 @@
 use std::fs;
 use std::path::Path;
 
-const SOURCES: [&str; 6] =
-    ["src/affichage.rs", "src/catalogue.rs", "src/codec.rs", "src/geo.rs", "src/geodesie.rs", "src/protocol.rs"];
+const SOURCES: [&str; 7] = [
+    "src/affichage.rs",
+    "src/catalogue.rs",
+    "src/codec.rs",
+    "src/epaves.rs",
+    "src/geo.rs",
+    "src/geodesie.rs",
+    "src/protocol.rs",
+];
 /// Dossiers des sous-modules de l'affichage, du catalogue et du protocole : tous leurs fichiers
 /// comptent.
 const DOSSIERS: [&str; 3] = ["src/affichage", "src/catalogue", "src/protocol"];
