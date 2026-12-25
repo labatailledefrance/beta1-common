@@ -37,6 +37,7 @@ mod instruction;
 mod inventaire;
 mod lieux;
 mod navires;
+mod oceans;
 mod ouvrages;
 mod recettes;
 mod sante;
@@ -62,6 +63,7 @@ pub use instruction::Instruction;
 pub use inventaire::{Contenance, Inventaire, Provisions, Repas};
 pub use lieux::{Groupes, Redemarrage, TypeLieu};
 pub use navires::*;
+pub use oceans::{Jambe, LienMer, MAX_PASSAGES, Oceans, Passage, Porte};
 pub use ouvrages::TypeOuvrage;
 pub use recettes::{Arrivages, IdRecette, Recette};
 pub use sante::*;
@@ -70,7 +72,7 @@ pub use unites::*;
 pub use vue::VueDeNuit;
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 51;
+pub const FORMAT: u8 = 52;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Identifiant d'objet ou de mod : minuscules ASCII, chiffres, tirets, commence par une lettre.
@@ -326,6 +328,8 @@ pub struct Contenu {
     pub crateres: Option<ReglesCrateres>,
     /// Règles des colons (le serveur les exige d'un scénario qui en embarque).
     pub colons: Option<ReglesColons>,
+    /// Passages de la haute mer (G-01) ; sans eux, un navire ne quitte pas son territoire.
+    pub oceans: Option<Oceans>,
     /// Textes, dans l'ordre des mods.
     pub textes: Vec<Textes>,
 }
@@ -581,6 +585,10 @@ impl Catalogue {
     pub fn colons(&self) -> Option<&ReglesColons> {
         self.contenu.colons.as_ref()
     }
+    /// Passages de la haute mer, si un mod les donne.
+    pub fn oceans(&self) -> Option<&Oceans> {
+        self.contenu.oceans.as_ref()
+    }
     /// Surcharges de marée (A-11).
     pub fn surcharges_marees(&self) -> &[SurchargeMaree] {
         &self.contenu.surcharges_marees
@@ -830,6 +838,7 @@ fn encode(c: &Contenu) -> Vec<u8> {
     feu::ecrire_option(&mut w, c.gravats.as_ref(), ReglesGravats::ecrire);
     feu::ecrire_option(&mut w, c.crateres.as_ref(), ReglesCrateres::ecrire);
     feu::ecrire_option(&mut w, c.colons.as_ref(), ReglesColons::ecrire);
+    feu::ecrire_option(&mut w, c.oceans.as_ref(), Oceans::ecrire);
     w.varint(c.textes.len() as u64);
     for t in &c.textes {
         w.string(&t.module);
@@ -1013,6 +1022,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
     c.gravats = feu::lire_option(&mut r, ReglesGravats::lire)?;
     c.crateres = feu::lire_option(&mut r, ReglesCrateres::lire)?;
     c.colons = feu::lire_option(&mut r, |r| ReglesColons::lire(r, &c))?;
+    c.oceans = feu::lire_option(&mut r, Oceans::lire)?;
     // Un civil mange les vivres des colons.
     if c.colons.is_none() && c.unites.iter().any(|u| u.civil) {
         return Err(Invalid);

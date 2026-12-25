@@ -6,16 +6,17 @@ use beta1_common::catalogue::{
     DepotInitial, Dotation, Echelon, Eclats, Ecopage, ElementFormation, ElementPlan, Emballages, Emplacement, Essence,
     Extinction, FormationInitiale, Fret, Gabarit, GroupeInitial, Groupes, Hopital, IdAeronef, IdArme, IdBombe,
     IdCombustible, IdConstruction, IdFormation, IdItineraire, IdNavire, IdRecette, IdRegiment, IdRessource, IdUnite,
-    IdZombie, Instruction, Inventaire, LargageEau, LargageFret, Logement, MAX_EFFECTIF_FORMATION, MAX_POCHES,
-    Motorisation, MunitionArme, NavireInitial, Obstacle, PartEssence, Plan, PocheInitiale, PontEnvol, Provisions,
-    Recette, Redemarrage, Regiment, ReglesColons, ReglesCrateres, ReglesFeu, ReglesGravats, ReglesSante, Remise,
-    Reparation, Repas, Scenario, SiteInitial, SnleInitial, Solidite, SousEtage, StocksLieux, SurchargeMaree, Textes,
-    TirIndirect, Traitement, TypeAeronef, TypeArme, TypeBombe, TypeCombustible, TypeConstruction, TypeConteneur,
-    TypeEmballage, TypeEssence, TypeFormation, TypeLieu, TypeNavire, TypeOuvrage, TypePeuplement, TypeRessource,
-    TypeUnite, TypeZombie, UniteCompte, VoilureFixe, VueDeNuit,
+    IdZombie, Instruction, Inventaire, LargageEau, LargageFret, LienMer, Logement, MAX_EFFECTIF_FORMATION, MAX_POCHES,
+    Motorisation, MunitionArme, NavireInitial, Obstacle, Oceans, PartEssence, Passage, Plan, PocheInitiale, PontEnvol,
+    Porte, Provisions, Recette, Redemarrage, Regiment, ReglesColons, ReglesCrateres, ReglesFeu, ReglesGravats,
+    ReglesSante, Remise, Reparation, Repas, Scenario, SiteInitial, SnleInitial, Solidite, SousEtage, StocksLieux,
+    SurchargeMaree, Textes, TirIndirect, Traitement, TypeAeronef, TypeArme, TypeBombe, TypeCombustible,
+    TypeConstruction, TypeConteneur, TypeEmballage, TypeEssence, TypeFormation, TypeLieu, TypeNavire, TypeOuvrage,
+    TypePeuplement, TypeRessource, TypeUnite, TypeZombie, UniteCompte, VoilureFixe, VueDeNuit,
 };
 use beta1_common::emprise::{Emprise, genent};
 use beta1_common::geo::{Pos, TileId};
+use beta1_common::geodesie::Geo;
 use beta1_common::lieux::Lieu;
 
 const YEUX: VueDeNuit = VueDeNuit { noire: 50.0, pleine_lune: 150.0 };
@@ -782,6 +783,7 @@ fn contenu() -> Contenu {
         gravats: Some(GRAVATS),
         crateres: Some(CRATERES),
         colons: Some(COLONS),
+        oceans: Some(oceans()),
         // Un port, plus gardé s'il est de commerce, tenu par la légion seule ; un camp d'entraînement.
         // Une raffinerie, une cartoucherie.
         recettes: vec![
@@ -875,6 +877,18 @@ fn contenu() -> Contenu {
         sante: Some(ReglesSante { eau: IdRessource(2), ..ReglesSante::uniformes(IdRessource(5), 0.5) }),
         textes: vec![Textes { module: "base".into(), chemin: "locales/fr/base.ftl".into(), source: "a = b\n".into() }],
     }
+}
+
+/// L'Iroise, les Antilles, et le cap entre elles.
+fn oceans() -> Oceans {
+    let passage = |id: &str, lat, lon, porte| Passage { id: id.into(), geo: Geo { lat, lon }, porte };
+    let passages = vec![
+        passage("antilles", 16.7, -60.4, Some(Porte { zone: 1, bassin: 0 })),
+        passage("cap", 36.0, -9.5, None),
+        passage("iroise", 48.35, -5.9, Some(Porte { zone: 0, bassin: 0 })),
+    ];
+    let lien = |a, b, vitesse| LienMer { entre: [a, b], vitesse };
+    Oceans::new(passages, vec![lien(0, 1, None), lien(1, 2, Some(4.0))]).unwrap()
 }
 
 #[test]

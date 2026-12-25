@@ -101,6 +101,8 @@ mod ordres;
 pub use ordres::*;
 mod production;
 pub use production::*;
+mod haute_mer;
+pub use haute_mer::*;
 mod zombies;
 pub use zombies::*;
 
@@ -440,6 +442,15 @@ pub enum ServerMessage {
         /// Sites dont la production est choisie, [`MAX_GARNISONS`] au plus.
         sites: Vec<ProductionVue>,
     },
+    /// Navires qui passent par la haute mer (G-01), à la connexion puis quand l'un part, arrive, s'arrête ou
+    /// change de route : remplace les précédents. D'ici là, le client les fait avancer lui-même
+    /// ([`TraverseeVue::apres`]).
+    Traversees {
+        /// Tick où ils en sont là.
+        tick: u64,
+        /// Navires, numéros strictement croissants, [`MAX_TRAVERSEES`] au plus.
+        navires: Vec<TraverseeVue>,
+    },
     /// Météo au centre de la vue, envoyée quand elle change (et après chaque
     /// nouvelle vue lointaine) ; à défaut, le client garde [`MeteoLocale::CALME`].
     Meteo {
@@ -638,6 +649,7 @@ const S_POCHES: u8 = 32;
 const S_GARNISONS: u8 = 33;
 const S_ENERGIE: u8 = 34;
 const S_PRODUCTION: u8 = 35;
+const S_TRAVERSEES: u8 = 36;
 /// Zones de projection valides (bits de [`Depart::zones`]).
 const ZONES_VALIDES: u8 = (1 << crate::geo::ZONES.len()) - 1;
 
@@ -763,6 +775,7 @@ codec_enum!(ServerMessage {
         tick: U64, centrales: Liste<U8, { crate::communes::MAX_CENTRALES }>, secours: Croissants<Lui, MAX_GARNISONS>
     },
     S_PRODUCTION => Production { tick: U64, sites: Croissants<Lui, MAX_GARNISONS> },
+    S_TRAVERSEES => Traversees { tick: U64, navires: Croissants<Lui, MAX_TRAVERSEES> },
 });
 
 /// Réponse du serveur au premier message d'un client ; `heure` : heure UTC du
