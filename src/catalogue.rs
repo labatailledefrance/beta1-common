@@ -35,6 +35,7 @@ mod formations;
 mod gravats;
 mod instruction;
 mod inventaire;
+mod lieux;
 mod navires;
 mod ouvrages;
 mod sante;
@@ -56,8 +57,9 @@ pub use emballages::{Colis, Emballages, TypeConteneur, TypeEmballage};
 pub use feu::{Ecopage, Extinction, LargageEau, RAYON_MOUILLE_MAX, ReglesFeu};
 pub use formations::*;
 pub use gravats::ReglesGravats;
-pub use instruction::{Instruction, ReglesCamps};
+pub use instruction::Instruction;
 pub use inventaire::{Contenance, Inventaire, Provisions, Repas};
+pub use lieux::TypeLieu;
 pub use navires::*;
 pub use ouvrages::TypeOuvrage;
 pub use sante::*;
@@ -66,7 +68,7 @@ pub use unites::*;
 pub use vue::VueDeNuit;
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 48;
+pub const FORMAT: u8 = 49;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Identifiant d'objet ou de mod : minuscules ASCII, chiffres, tirets, commence par une lettre.
@@ -308,6 +310,8 @@ pub struct Contenu {
     pub regiments: Vec<Regiment>,
     /// Modèles de formation, triés par identifiant ; l'indice est un [`IdFormation`].
     pub formations: Vec<TypeFormation>,
+    /// Types de lieux, triés par identifiant.
+    pub lieux: Vec<TypeLieu>,
     /// Règles de santé (le serveur exige qu'un mod les donne).
     pub sante: Option<ReglesSante>,
     /// Règles du feu (le serveur exige qu'un mod les donne).
@@ -318,8 +322,6 @@ pub struct Contenu {
     pub crateres: Option<ReglesCrateres>,
     /// Règles des colons (le serveur les exige d'un scénario qui en embarque).
     pub colons: Option<ReglesColons>,
-    /// Camps d'entraînement (le serveur les exige d'un mod dont une formation s'instruit).
-    pub camps: Option<ReglesCamps>,
     /// Textes, dans l'ordre des mods.
     pub textes: Vec<Textes>,
 }
@@ -575,10 +577,6 @@ impl Catalogue {
     pub fn colons(&self) -> Option<&ReglesColons> {
         self.contenu.colons.as_ref()
     }
-    /// Camps d'entraînement, si un mod en donne les règles.
-    pub fn camps(&self) -> Option<&ReglesCamps> {
-        self.contenu.camps.as_ref()
-    }
     /// Surcharges de marée (A-11).
     pub fn surcharges_marees(&self) -> &[SurchargeMaree] {
         &self.contenu.surcharges_marees
@@ -808,6 +806,7 @@ fn encode(c: &Contenu) -> Vec<u8> {
     ecrire_objets(&mut w, &c.plans, |x: &Plan| &x.id, |w, x| x.ecrire(w, c));
     ecrire_objets(&mut w, &c.regiments, |x: &Regiment| &x.id, |w, x| x.ecrire(w, c));
     ecrire_objets(&mut w, &c.formations, |x: &TypeFormation| &x.id, |w, x| x.ecrire(w, c));
+    ecrire_objets(&mut w, &c.lieux, |x: &TypeLieu| &x.id, |w, x| x.ecrire(w, c));
     ecrire_objets(&mut w, &c.scenarios, |x: &Scenario| &x.id, |w, x| x.ecrire(w, c));
     ecrire_objets(&mut w, &c.surcharges_marees, |x: &SurchargeMaree| &x.id, |w, x| x.ecrire(w, c));
     w.varint(c.charges_ponts.len() as u64);
@@ -826,7 +825,6 @@ fn encode(c: &Contenu) -> Vec<u8> {
     feu::ecrire_option(&mut w, c.gravats.as_ref(), ReglesGravats::ecrire);
     feu::ecrire_option(&mut w, c.crateres.as_ref(), ReglesCrateres::ecrire);
     feu::ecrire_option(&mut w, c.colons.as_ref(), ReglesColons::ecrire);
-    feu::ecrire_option(&mut w, c.camps.as_ref(), ReglesCamps::ecrire);
     w.varint(c.textes.len() as u64);
     for t in &c.textes {
         w.string(&t.module);
@@ -961,11 +959,6 @@ fn decode(b: &[u8]) -> Result<Contenu> {
             return Err(Invalid);
         }
     }
-    // Garnison du CTM : des unités du catalogue.
-    let garnisons = c.bombes.iter().filter_map(|b| b.nucleaire.as_ref()?.balistique.as_ref());
-    if garnisons.flat_map(|x| &x.ctm.unites).any(|u| u.0 as usize >= c.unites.len()) {
-        return Err(Invalid);
-    }
     c.aeronefs = liste(&mut r, u16::MAX as usize, |x: &TypeAeronef| &x.id, |r, _, id| TypeAeronef::lire(r, &c, id))?;
     c.navires = liste(&mut r, u16::MAX as usize, |x: &TypeNavire| &x.id, |r, _, id| TypeNavire::lire(r, &c, id))?;
     c.constructions =
@@ -984,6 +977,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
     if !c.formations.iter().enumerate().filter_map(instruite).all(|id| tous(&c, id, TypeUnite::a_pied)) {
         return Err(Invalid);
     }
+    c.lieux = liste(&mut r, u8::MAX as usize, |x: &TypeLieu| &x.id, |r, avant, id| TypeLieu::lire(r, &c, avant, id))?;
     c.scenarios = liste(&mut r, usize::MAX, |x: &Scenario| &x.id, |r, _, id| Scenario::lire(r, &c, id))?;
     // Surcharges de marée : une tile surchargée une seule fois, jamais source d'elle-même.
     let mut surchargees = BTreeSet::new();
@@ -1013,7 +1007,6 @@ fn decode(b: &[u8]) -> Result<Contenu> {
     c.gravats = feu::lire_option(&mut r, ReglesGravats::lire)?;
     c.crateres = feu::lire_option(&mut r, ReglesCrateres::lire)?;
     c.colons = feu::lire_option(&mut r, |r| ReglesColons::lire(r, &c))?;
-    c.camps = feu::lire_option(&mut r, |r| ReglesCamps::lire(r, &c))?;
     // Un civil mange les vivres des colons.
     if c.colons.is_none() && c.unites.iter().any(|u| u.civil) {
         return Err(Invalid);

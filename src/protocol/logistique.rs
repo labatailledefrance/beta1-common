@@ -53,6 +53,8 @@ pub struct DepotVue {
     pub conteneurs: Vec<ConteneurVue>,
     /// Dépôt d'une mairie (LOCATIONS.md) : utilisable une fois la mairie reprise.
     pub mairie: bool,
+    /// Fermé : mairie pas reprise, ou lieu sans sa garnison. Rien n'y entre et rien n'en sort.
+    pub ferme: bool,
     /// Cette mairie a brûlé ou s'est effondrée : où poser le chantier de sa reconstruction. Rien n'y
     /// entre et rien n'en sort d'ici là.
     pub ruine: Option<Pos>,
@@ -398,6 +400,9 @@ type Conteneurs = Liste<Lui, MAX_CONTENEURS_VUS>;
 
 codec_struct!(FosseVue { corps: Varint, capacite: Varint } si capacite > 0);
 
+/// Bit d'un dépôt fermé ([`DepotVue::ferme`]), dans l'octet de son genre.
+const FERME: u8 = 0x80;
+
 impl Numerote for DepotVue {
     fn numero(&self) -> u32 {
         self.numero
@@ -406,20 +411,21 @@ impl Numerote for DepotVue {
         w.pos(self.pos);
         w.f32(self.rayon);
         // Soute d'aviation d'un navire, fosse commune, ou mairie, en ruine ou non : jamais deux à la fois.
+        let ferme = if self.ferme { FERME } else { 0 };
         match (self.navire, self.fosse, self.ruine) {
             (Some(n), ..) => {
-                w.u8(2);
+                w.u8(2 | ferme);
                 w.varint(u64::from(n));
             }
             (None, Some(f), _) => {
-                w.u8(3);
+                w.u8(3 | ferme);
                 f.ecrire(w);
             }
             (None, None, Some(p)) => {
-                w.u8(4);
+                w.u8(4 | ferme);
                 w.pos(p);
             }
-            (None, None, None) => w.u8(u8::from(self.mairie)),
+            (None, None, None) => w.u8(u8::from(self.mairie) | ferme),
         }
         Lots::<MAX_STOCKS_DEPOT>::ecrire(w, &self.stocks);
         Croissants::<Lui, MAX_STOCKS_DEPOT>::ecrire(w, &self.emballes);
@@ -428,7 +434,8 @@ impl Numerote for DepotVue {
     fn lire_reste(r: &mut Reader<'_>, numero: u32) -> Result<DepotVue> {
         let (pos, rayon) = (r.pos()?, Quantite::lire(r)?);
         let (mut mairie, mut ruine, mut navire, mut fosse) = (false, None, None, None);
-        match r.u8()? {
+        let genre = r.u8()?;
+        match genre & !FERME {
             0 => {}
             1 => mairie = true,
             2 => navire = Some(Varint::lire(r)?),
@@ -444,6 +451,7 @@ impl Numerote for DepotVue {
             emballes: Croissants::<Lui, MAX_STOCKS_DEPOT>::lire(r)?,
             conteneurs: Conteneurs::lire(r)?,
             mairie,
+            ferme: genre & FERME != 0,
             ruine,
             navire,
             fosse,

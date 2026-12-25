@@ -9,7 +9,7 @@
 //! mouille son point d'impact ([`TypeBombe::eau`]).
 
 use super::feu::{LargageEau, ecrire_option, lire_option};
-use super::{IdRessource, IdUnite, ecrire_types, fini, lire_types, ressource};
+use super::{IdRessource, fini, ressource};
 use crate::codec::{Invalid, Reader, Result, Writer};
 
 /// Indice d'une bombe dans le catalogue.
@@ -112,17 +112,11 @@ pub struct Balistique {
     pub ctm: ReglesCtm,
 }
 
-/// Ce qu'il faut au CTM (lieu de catégorie `ctm`) pour transmettre un ordre de tir : une
-/// garnison du génie dans son emprise, et du carburant pour ses groupes électrogènes, pris à
-/// un dépôt de l'emprise (l'électricité régionale n'est pas simulée).
+/// Ce qu'il faut au CTM (lieu de catégorie `ctm`), une fois tenu ([`TypeLieu`](super::TypeLieu)), pour
+/// transmettre un ordre de tir : du carburant pour ses groupes électrogènes, pris à un dépôt de son
+/// emprise (l'électricité régionale n'est pas simulée).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ReglesCtm {
-    /// Rayon de l'emprise autour du lieu (m).
-    pub rayon: f32,
-    /// Garnison : au moins ce nombre d'unités de `unites` dans l'emprise.
-    pub garnison: u16,
-    /// Types d'unités qui comptent pour la garnison (le génie), strictement croissants.
-    pub unites: Vec<IdUnite>,
     /// Carburant des groupes électrogènes.
     pub carburant: IdRessource,
     /// Carburant consommé par une transmission (unité de la ressource).
@@ -149,12 +143,10 @@ pub(super) fn ecrire(w: &mut Writer, b: &TypeBombe) {
                 None => w.u8(0),
                 Some(x) => {
                     w.u8(1);
-                    for v in [x.transmission, x.vol, x.ecart_tetes, x.ctm.rayon, x.ctm.consommation] {
+                    for v in [x.transmission, x.vol, x.ecart_tetes, x.ctm.consommation] {
                         w.f32(v);
                     }
-                    w.u16(x.ctm.garnison);
                     w.u16(x.ctm.carburant.0);
-                    ecrire_types(w, &x.ctm.unites);
                 }
             }
         }
@@ -188,23 +180,12 @@ pub(super) fn lire(r: &mut Reader<'_>, c: &super::Contenu, id: String) -> Result
                 0 => None,
                 1 => {
                     let (transmission, vol, ecart_tetes) = (fini(r)?, fini(r)?, fini(r)?);
-                    let (rayon, consommation) = (fini(r)?, fini(r)?);
-                    let garnison = r.u16()?;
+                    let consommation = fini(r)?;
                     let carburant = ressource(r, c)?;
-                    // Bornes vérifiées une fois les unités lues.
-                    let unites = lire_types(r)?;
-                    if [transmission, ecart_tetes, consommation].iter().any(|&x| x < 0.0)
-                        || vol.min(rayon) <= 0.0
-                        || (garnison > 0 && unites.is_empty())
-                    {
+                    if [transmission, ecart_tetes, consommation].iter().any(|&x| x < 0.0) || vol <= 0.0 {
                         return Err(Invalid);
                     }
-                    Some(Balistique {
-                        transmission,
-                        vol,
-                        ecart_tetes,
-                        ctm: ReglesCtm { rayon, garnison, unites, carburant, consommation },
-                    })
+                    Some(Balistique { transmission, vol, ecart_tetes, ctm: ReglesCtm { carburant, consommation } })
                 }
                 _ => return Err(Invalid),
             };

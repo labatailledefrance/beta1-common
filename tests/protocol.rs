@@ -1318,6 +1318,7 @@ fn constructions_et_depots() {
         emballes: vec![EmballeVue { ressource: 3, caisses: 500.0, palettes: 20_000.0 }],
         conteneurs: vec![k(&[(3, 9000.0), (12, 40.0)]), k(&[(3, 9000.0)])],
         mairie: false,
+        ferme: false,
         ruine: None,
         navire: None,
         fosse: None,
@@ -1330,7 +1331,8 @@ fn constructions_et_depots() {
             DepotVue { stocks: vec![], emballes: vec![], conteneurs: vec![], mairie: true, ..d(8) },
             DepotVue { navire: Some(70_000), ..d(9) },
             DepotVue { fosse: Some(FosseVue { corps: 312, capacite: 800 }), ..d(10) },
-            DepotVue { mairie: true, ruine: Some(BREST.offset([12.0, -4.0])), ..d(11) },
+            DepotVue { mairie: true, ruine: Some(BREST.offset([12.0, -4.0])), ferme: true, ..d(11) },
+            DepotVue { ferme: true, ..d(12) },
         ],
     };
     let b = m.encode();
@@ -1986,6 +1988,27 @@ fn coupures_par_tile() {
     refuse(seul(0, 1));
     refuse(seul(3, 1));
     refuse(seul(PONT_DETRUIT, MAX_TABLIERS_PONT + 1));
+}
+
+#[test]
+fn garnisons_des_lieux() {
+    use beta1_common::protocol::{GarnisonVue, MAX_GARNISONS};
+    let g = |categorie, rang, nombre| GarnisonVue { categorie, rang, nombre };
+    let m = |lieux: Vec<GarnisonVue>| ServerMessage::Garnisons { tick: 9, lieux };
+    for x in [m(vec![]), m(vec![g(4, 0, 12), g(4, 700, 1), g(6, 3, 100)])] {
+        let b = x.encode();
+        assert_eq!(ServerMessage::decode(&b), Ok(x));
+        for n in 0..b.len() {
+            assert!(ServerMessage::decode(&b[..n]).is_err());
+        }
+    }
+    // Personne, catégorie inconnue, désordre, double, trop.
+    let refuse = |x: Vec<GarnisonVue>| assert!(ServerMessage::decode(&m(x).encode()).is_err());
+    refuse(vec![g(4, 0, 0)]);
+    refuse(vec![g(14, 0, 1)]);
+    refuse(vec![g(6, 0, 1), g(4, 0, 1)]);
+    refuse(vec![g(4, 5, 1), g(4, 5, 1)]);
+    refuse((0..=MAX_GARNISONS as u32).map(|k| g(4, k, 1)).collect());
 }
 
 #[test]
