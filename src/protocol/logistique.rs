@@ -111,11 +111,13 @@ pub enum GenreAction {
     Reparation = 14,
     /// Elle s'instruit dans un camp d'entraînement.
     Instruction = 15,
+    /// Elle remet en route un véhicule abandonné.
+    RemiseEnRoute = 16,
 }
 
 impl GenreAction {
     /// Toutes, dans l'ordre de leur code.
-    pub const TOUTES: [GenreAction; 16] = [
+    pub const TOUTES: [GenreAction; 17] = [
         GenreAction::Chargement,
         GenreAction::Dechargement,
         GenreAction::Carburant,
@@ -132,6 +134,7 @@ impl GenreAction {
         GenreAction::Attelage,
         GenreAction::Reparation,
         GenreAction::Instruction,
+        GenreAction::RemiseEnRoute,
     ];
 }
 

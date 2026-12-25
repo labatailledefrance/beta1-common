@@ -590,6 +590,7 @@ fn ordres() {
         ClientMessage::Ordre { unites: vec![7], consigne: Consigne::Transvaser { vers: 30 } },
         ClientMessage::Ordre { unites: vec![7], consigne: Consigne::Depanner { vehicule: 70_000 } },
         ClientMessage::Ordre { unites: vec![7], consigne: Consigne::Deteler },
+        ClientMessage::Ordre { unites: vec![7, 8], consigne: Consigne::RemettreEnRoute { pos: BREST, epave: 70_000 } },
         ClientMessage::Ordre { unites: vec![7, 8], consigne: Consigne::Eteindre { zone: BREST } },
         ClientMessage::Ordre { unites: vec![7], consigne: Consigne::Installer { zone: BREST } },
         ClientMessage::Ordre { unites: vec![], consigne: Consigne::Mobiliser { zone: BREST, modele: 12 } },
@@ -726,7 +727,8 @@ fn unites_et_tirs() {
         tourelle: None,
         sante: None,
     };
-    let vbci = EtatVehicule { carburant: 180, passagers: 9, perte: 40, attelage: Attelage::Libre };
+    let vbci =
+        EtatVehicule { carburant: 180, passagers: 9, perte: 40, attelage: Attelage::Libre, sans_conducteur: false };
     let depanneur = EtatVehicule { attelage: Attelage::Tracteur, ..vbci };
     let tir = TirVue::new(BREST, 150.2, BREST.offset([123.45, -67.8]), true, 3, 1).unwrap();
     assert!((tir.vers().distance(BREST.offset([123.45, -67.8]))) < 0.08);
@@ -742,7 +744,7 @@ fn unites_et_tirs() {
             UniteVue { munitions: [Some(87), None, None, None], ..u(9, None) },
             UniteVue {
                 munitions: [Some(0), None, None, None],
-                vehicule: Some(EtatVehicule { attelage: Attelage::Remorque, ..vbci }),
+                vehicule: Some(EtatVehicule { attelage: Attelage::Remorque, sans_conducteur: true, ..vbci }),
                 ..u(10, Some(BREST))
             },
             // Véhicule à tourelle et quatre armes.

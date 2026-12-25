@@ -7,7 +7,7 @@
 
 use std::f32::consts::TAU;
 
-use crate::catalogue::{ModeleEpave, ReglesEpaves};
+use crate::catalogue::{IdUnite, ModeleEpave, ReglesEpaves, RemiseEnRoute};
 use crate::emprise::Emprise;
 use crate::geo::{Pos, TileId};
 use crate::rng::{hash3, uniform};
@@ -38,7 +38,46 @@ pub struct Epave {
     pub barre: bool,
 }
 
+/// L'état où l'on trouve une épave qui peut repartir.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Trouvee {
+    /// Le véhicule qu'elle redevient.
+    pub unite: IdUnite,
+    /// Batterie à plat.
+    pub a_plat: bool,
+    /// Clés absentes.
+    pub sans_cles: bool,
+    /// Ce qui reste dans son réservoir, en part du plein.
+    pub reservoir: f32,
+    /// Barre de vie perdue, sur 255.
+    pub perte: u8,
+}
+
+impl Trouvee {
+    /// Ce qu'une personne met à la remettre en route (s).
+    pub fn duree(&self, r: &RemiseEnRoute) -> f32 {
+        let en_plus = |x: bool, duree: f32| if x { duree } else { 0.0 };
+        r.duree + en_plus(self.sans_cles, r.duree_cles) + en_plus(self.a_plat, r.duree_batterie)
+    }
+}
+
 impl Epave {
+    /// L'état où on la trouve, si elle peut repartir ; `rang` : le sien dans sa tile ([`semer`]). Le même au serveur et
+    /// au client.
+    pub fn trouvee(&self, r: &ReglesEpaves, rang: u32) -> Option<Trouvee> {
+        let (x, unite) = (r.remise?, self.modele(r)?.unite?);
+        let tile = u64::from(self.pos.tile.ix as u32) << 32 | u64::from(self.pos.tile.iy as u32);
+        let tirage = |quoi: u64| uniform(hash3(tile, u64::from(rang), quoi));
+        // Une épave en travers a été heurtée : elle ne repart pas.
+        (!self.barre && tirage(0) < x.part).then(|| Trouvee {
+            unite,
+            a_plat: tirage(1) < x.batterie,
+            sans_cles: tirage(2) < x.cles,
+            reservoir: if tirage(3) < x.a_sec { 0.0 } else { tirage(4) * x.reste },
+            perte: (tirage(5) * x.degats * 255.0) as u8,
+        })
+    }
+
     /// Son modèle.
     pub fn modele<'a>(&self, r: &'a ReglesEpaves) -> Option<&'a ModeleEpave> {
         r.modeles.get(usize::from(self.modele))
@@ -178,6 +217,7 @@ mod tests {
             hauteur: 1.5,
             poids,
             pieces: 1,
+            unite: (modele == "citadine").then_some(IdUnite(3)),
         };
         ReglesEpaves {
             ecart: 20.0,
@@ -189,6 +229,18 @@ mod tests {
             cout: 3,
             ressource: IdRessource(0),
             modeles: vec![m("citadine", 4.0, 1.75, 9), m("bus", 12.0, 2.55, 1)],
+            remise: Some(RemiseEnRoute {
+                part: 0.25,
+                batterie: 0.5,
+                cles: 0.5,
+                a_sec: 0.5,
+                reste: 0.5,
+                degats: 0.5,
+                duree: 60.0,
+                duree_cles: 120.0,
+                duree_batterie: 30.0,
+                cables: 15.0,
+            }),
         }
     }
 
@@ -229,6 +281,30 @@ mod tests {
             assert!(epaves[..k].iter().all(|b| !emprise(a).recouvre(&emprise(b))), "l'une dans l'autre");
         }
         assert_eq!(epaves, semer(&r, T, &routes, &[0; CELLS], None));
+    }
+
+    #[test]
+    fn quelques_unes_peuvent_repartir() {
+        let r = regles();
+        let routes: Vec<Road> = (0..20).map(|k| route(k, k as f32 * 45.0 - 430.0, 60)).collect();
+        let epaves = semer(&r, T, &routes, &[0; CELLS], None);
+        let trouvees: Vec<(&Epave, Trouvee)> =
+            (0..).zip(&epaves).filter_map(|(k, x)| Some((x, x.trouvee(&r, k)?))).collect();
+        // Un quart des citadines au bord : ni un bus, sans unité, ni celles en travers.
+        assert!((50..150).contains(&trouvees.len()), "{}", trouvees.len());
+        assert!(trouvees.iter().all(|(x, e)| x.modele == 0 && !x.barre && e.unite == IdUnite(3)));
+        assert!(trouvees.iter().all(|(_, e)| (0.0..0.5).contains(&e.reservoir) && e.perte < 128));
+        // De tous les états.
+        for f in [|e: &Trouvee| e.a_plat, |e: &Trouvee| e.sans_cles, |e: &Trouvee| e.reservoir == 0.0] {
+            let n = trouvees.iter().filter(|(_, e)| f(e)).count();
+            assert!(n > 0 && n < trouvees.len(), "{n}");
+        }
+        let remise = r.remise.unwrap();
+        let e = Trouvee { unite: IdUnite(3), a_plat: true, sans_cles: false, reservoir: 0.0, perte: 0 };
+        assert_eq!((e.duree(&remise), Trouvee { sans_cles: true, ..e }.duree(&remise)), (90.0, 210.0));
+        // Sans règle, aucune ne repart.
+        let sans = ReglesEpaves { remise: None, ..r };
+        assert!((0..).zip(&epaves).all(|(k, x)| x.trouvee(&sans, k).is_none()));
     }
 
     #[test]
