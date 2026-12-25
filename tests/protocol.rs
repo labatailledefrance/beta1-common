@@ -1,11 +1,11 @@
 //! Tests du protocole et du codec.
 
-use beta1_common::codec::{Reader, Writer};
+use beta1_common::codec::{Invalid, Reader, Writer};
 use beta1_common::geo::{Pos, TileId};
 use beta1_common::protocol::{
     BatimentVue, CADENCE_PLEINE, ClientMessage, Correction, Depart, Destination, ElementPose, Estime, FINGERPRINT,
-    MeteoLocale, Pose, RAYON_MAX, RAYON_POSE_MAX, RAYON_ZONE, RejectReason, ServerMessage, VITESSE_MAX, ZonePose,
-    cap_octet, handshake, vitesse_etat,
+    Liaison, MeteoLocale, Port, Pose, RAYON_MAX, RAYON_POSE_MAX, RAYON_ZONE, RejectReason, ServerMessage, VITESSE_MAX,
+    ZonePose, cap_octet, handshake, vitesse_etat,
 };
 
 /// Brest, position exacte au 1/64 m.
@@ -596,6 +596,15 @@ fn ordres() {
             consigne: Consigne::Produire { categorie: 11, rang: 300, recette: Some(4) },
         },
         ClientMessage::Ordre { unites: vec![], consigne: Consigne::Produire { categorie: 10, rang: 0, recette: None } },
+        ClientMessage::Ordre {
+            unites: vec![7, 9],
+            consigne: Consigne::Fret(Liaison {
+                de: Some(Port { categorie: 6, rang: 3_000 }),
+                vers: Some(Port { categorie: 9, rang: 4 }),
+                ressources: vec![1, 40],
+                navette: true,
+            }),
+        },
         ClientMessage::Ordre { unites: vec![], consigne: Consigne::Demonter { construction: 70_000, annuler: false } },
         ClientMessage::Ordre { unites: vec![7], consigne: Consigne::Demonter { construction: 4, annuler: true } },
         ClientMessage::Ordre { unites: vec![8, 9, 31], consigne: Consigne::TraiterCorps { site: 70_000 } },
@@ -2067,6 +2076,51 @@ fn production_des_sites() {
         let b = ClientMessage::Ordre { unites: vec![], consigne }.encode();
         assert_eq!(ClientMessage::decode(&b).is_ok(), valide);
     }
+}
+
+#[test]
+fn cales_et_liaisons() {
+    use beta1_common::protocol::{CaleVue, Consigne, EtatFret, LiaisonVue};
+    let port = |rang| Some(Port { categorie: 6, rang });
+    let liaison = |de, vers, navette| Liaison { de, vers, ressources: vec![], navette };
+    // Charger, décharger, l'un puis l'autre, sans fin.
+    let ordres = [
+        (liaison(port(1), None, false), true),
+        (liaison(None, port(1), false), true),
+        (liaison(port(1), port(2), false), true),
+        (liaison(port(1), port(2), true), true),
+        // Aucun port, deux fois le même, une navette à un seul port, une catégorie inconnue.
+        (liaison(None, None, false), false),
+        (liaison(port(1), port(1), false), false),
+        (liaison(port(1), None, true), false),
+        (liaison(Some(Port { categorie: 14, rang: 0 }), None, false), false),
+        // Les ressources, chacune une fois, dans l'ordre.
+        (Liaison { ressources: vec![2, 7], ..liaison(port(1), None, false) }, true),
+        (Liaison { ressources: vec![7, 7], ..liaison(port(1), None, false) }, false),
+        (Liaison { ressources: vec![7, 2], ..liaison(port(1), None, false) }, false),
+    ];
+    for (l, valide) in ordres {
+        let m = ClientMessage::Ordre { unites: vec![7], consigne: Consigne::Fret(l) };
+        assert_eq!(ClientMessage::decode(&m.encode()), if valide { Ok(m) } else { Err(Invalid) });
+    }
+    let fret = |decharge, etat| LiaisonVue { liaison: liaison(port(1), port(2), true), decharge, etat };
+    let cale = |numero, liaison| CaleVue { numero, lots: vec![(3, 1.5e6), (9, 20.0)], liaison };
+    let complete = liaison(port(1), port(2), true);
+    assert_eq!((complete.port(false), complete.port(true)), (port(1), port(2)));
+    let m = |navires| ServerMessage::Cales { tick: 9, navires };
+    let mut navires = vec![cale(7, None)];
+    navires.extend(EtatFret::TOUS.iter().zip(8..).map(|(&e, n)| cale(n, Some(fret(n % 2 == 0, e)))));
+    let complet = m(navires);
+    let b = complet.encode();
+    assert_eq!(ServerMessage::decode(&b), Ok(complet));
+    for n in 0..b.len() {
+        assert!(ServerMessage::decode(&b[..n]).is_err());
+    }
+    let refuse = |navires| assert!(ServerMessage::decode(&m(navires).encode()).is_err());
+    // Désordre ; il décharge, sans port où décharger.
+    refuse(vec![cale(8, None), cale(7, None)]);
+    let sans_port = LiaisonVue { liaison: liaison(port(1), None, false), decharge: true, etat: EtatFret::EnRoute };
+    refuse(vec![cale(7, Some(sans_port))]);
 }
 
 #[test]

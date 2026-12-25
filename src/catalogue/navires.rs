@@ -37,7 +37,8 @@ pub struct TypeNavire {
     pub portee_bruit: f32,
     /// Engin de débarquement : durée d'un chargement bord à bord d'un navire (s).
     pub chargement: f32,
-    /// Engin de débarquement : stocks qu'il porte d'un navire à la grève (kg).
+    /// Stocks qu'il porte au plus dans ses cales (kg) : d'un port à l'autre (D-03) ou, pour un engin de débarquement,
+    /// d'un navire à la grève ; 0 : aucun.
     pub charge: f32,
     /// Pont d'envol, s'il en a un : des hélicoptères s'y posent et s'y ravitaillent.
     pub pont: Option<PontEnvol>,
@@ -113,7 +114,7 @@ impl TypeNavire {
             || portee_bruit < 0.0
             || chargement < 0.0
             || charge < 0.0
-            || (!embarcation && (chargement > 0.0 || charge > 0.0))
+            || (!embarcation && chargement > 0.0)
         {
             return Err(Invalid);
         }
