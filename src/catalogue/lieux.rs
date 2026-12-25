@@ -1,9 +1,12 @@
 //! Types de lieux (LOCATIONS, règles communes) : qui tient un lieu de la carte, ce qu'il faut pour le
-//! redémarrer et le courant qu'il consomme (G-04) ; leur encodage dans le catalogue. Un lieu sans type
+//! redémarrer, le courant qu'il consomme (G-04) et ce qu'il produit (A-09) ; leur encodage dans le catalogue. Un lieu sans type
 //! s'utilise sans garnison.
 
 use super::feu::{ecrire_option, lire_option};
-use super::{Catalogue, Contenu, IdRegiment, IdRessource, IdUnite, ecrire_types, fini, lire_types, ressource};
+use super::{
+    Arrivages, Catalogue, Contenu, IdRecette, IdRegiment, IdRessource, IdUnite, Recette, ecrire_types, fini,
+    lire_types, ressource,
+};
 use crate::codec::{Invalid, Reader, Result, Writer};
 use crate::communes::categorie_de_centrale;
 use crate::lieux::{CATEGORIES, Lieu, MAX_NOM};
@@ -54,12 +57,17 @@ pub struct TypeLieu {
     pub redemarrage: Option<Redemarrage>,
     /// Il ne sert pas sans courant : celui de sa région, sinon celui de ses groupes (G-04).
     pub groupes: Option<Groupes>,
+    /// Ce qu'il peut produire (A-09), une recette à la fois, strictement croissantes ; aucune : il ne produit
+    /// rien.
+    pub recettes: Vec<IdRecette>,
+    /// Un port : ce qu'il reçoit s'il est en outre-mer (G-03).
+    pub arrivages: Option<Arrivages>,
 }
 
 impl TypeLieu {
-    /// Un de ses morceaux de nom est dans `nom`, en minuscules.
-    fn reconnait(&self, nom: &str) -> bool {
-        self.noms.iter().any(|n| nom.contains(n.as_str()))
+    /// Taille du plus long de ses morceaux de nom qui est dans `nom`, en minuscules ; `None` : aucun.
+    fn reconnait(&self, nom: &str) -> Option<usize> {
+        self.noms.iter().filter(|n| nom.contains(n.as_str())).map(String::len).max()
     }
 
     pub(super) fn ecrire(&self, w: &mut Writer, _: &Contenu) {
@@ -85,6 +93,11 @@ impl TypeLieu {
             w.u16(x.ressource.0);
             w.f32(x.par_heure);
         });
+        w.varint(self.recettes.len() as u64);
+        for x in &self.recettes {
+            w.u16(x.0);
+        }
+        ecrire_option(w, self.arrivages.as_ref(), Arrivages::ecrire);
     }
 
     /// Lit l'objet d'identifiant `id`, après son identifiant ; `avant` : les types déjà lus. Deux types d'une
@@ -119,6 +132,15 @@ impl TypeLieu {
             Ok(Redemarrage { ressource: ressource(r, c)?, quantite: positif(r)?, duree: positif(r)? })
         })?;
         let groupes = lire_option(r, |r| Ok(Groupes { ressource: ressource(r, c)?, par_heure: positif(r)? }))?;
+        let mut recettes: Vec<IdRecette> = Vec::new();
+        for _ in 0..r.count()? {
+            let x = IdRecette(r.u16()?);
+            if usize::from(x.0) >= c.recettes.len() || recettes.last().is_some_and(|p| *p >= x) {
+                return Err(Invalid);
+            }
+            recettes.push(x);
+        }
+        let arrivages = lire_option(r, |r| Arrivages::lire(r, c))?;
         if redemarrage.is_some() && !categorie_de_centrale(categorie) {
             return Err(Invalid);
         }
@@ -127,8 +149,20 @@ impl TypeLieu {
         if usize::from(categorie) >= CATEGORIES.len() || rayon <= 0.0 || !unites.iter().all(a_pied) || en_double {
             return Err(Invalid);
         }
-        let t = TypeLieu { id, categorie, noms, rayon, garnison, unites, regiments, instruction, redemarrage, groupes };
-        Ok(t)
+        Ok(TypeLieu {
+            id,
+            categorie,
+            noms,
+            rayon,
+            garnison,
+            unites,
+            regiments,
+            instruction,
+            redemarrage,
+            groupes,
+            recettes,
+            arrivages,
+        })
     }
 }
 
@@ -138,14 +172,26 @@ impl Catalogue {
         &self.contenu.lieux
     }
 
+    /// Recettes de la production.
+    pub fn recettes(&self) -> &[Recette] {
+        &self.contenu.recettes
+    }
+
+    /// Une recette par son indice.
+    pub fn recette(&self, id: IdRecette) -> Option<&Recette> {
+        self.contenu.recettes.get(usize::from(id.0))
+    }
+
     /// Type d'un lieu, d'après sa catégorie et son nom : le même au serveur et au client. De plusieurs qui le
-    /// reconnaissent, celui de la garnison la plus forte (une base navale est aussi un port).
+    /// reconnaissent, celui de la garnison la plus forte (une base navale est aussi un port), puis celui qui en
+    /// reconnaît le plus long morceau (un port précis plutôt que « port de commerce »).
     pub fn type_lieu(&self, l: &Lieu) -> Option<&TypeLieu> {
         let nom = l.nom.to_lowercase();
         let ici = || self.contenu.lieux.iter().filter(|t| t.categorie == l.categorie);
         // Le premier par identifiant, à garnisons égales.
-        let nommes = ici().filter(|t| t.reconnait(&nom)).min_by_key(|t| std::cmp::Reverse(t.garnison));
-        nommes.or_else(|| ici().find(|t| t.noms.is_empty()))
+        let nommes = ici().filter_map(|t| Some((std::cmp::Reverse((t.garnison, t.reconnait(&nom)?)), t)));
+        let nomme = nommes.min_by_key(|(cle, _)| *cle).map(|(_, t)| t);
+        nomme.or_else(|| ici().find(|t| t.noms.is_empty()))
     }
 
     /// Une unité de ce type et de ce régiment compte dans la garnison d'un lieu de type `t`.

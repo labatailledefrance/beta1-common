@@ -545,13 +545,31 @@ pub enum Consigne {
         /// Modèle de la formation (indice dans les formations du catalogue).
         modele: u16,
     },
+    /// Choisir ce que produit une usine ou une raffinerie (A-09) : elle s'y met dès qu'elle est tenue, qu'elle a
+    /// du courant et de quoi, et recommence lot après lot. Changer de recette perd le lot entamé. Comme
+    /// [`Consigne::Construire`], un ordre qu'on peut donner sans unité : celles qui le reçoivent l'ignorent.
+    Produire {
+        /// Catégorie du site (indice dans [`crate::lieux::CATEGORIES`]).
+        categorie: u8,
+        /// Son rang dans sa catégorie ([`crate::lieux::Lieux::rang`]).
+        rang: u32,
+        /// Une des recettes de son type (indice dans celles du catalogue) ; `None` : s'arrêter.
+        recette: Option<u16>,
+    },
 }
 
 impl Consigne {
     /// Un ordre qu'on peut donner sans unité : il porte sur des constructions, que des bâtisseurs
-    /// bâtiront ou démonteront ensuite, ou sur des colons, qui deviennent des unités.
+    /// bâtiront ou démonteront ensuite, sur des colons, qui deviennent des unités, ou sur une usine, que sa
+    /// garnison fait marcher.
     pub fn sans_unite(&self) -> bool {
-        matches!(self, Consigne::Construire { .. } | Consigne::Demonter { .. } | Consigne::Mobiliser { .. })
+        matches!(
+            self,
+            Consigne::Construire { .. }
+                | Consigne::Demonter { .. }
+                | Consigne::Mobiliser { .. }
+                | Consigne::Produire { .. }
+        )
     }
 
     /// Genre de la consigne : l'octet `CONSIGNE_*` qui l'ouvre dans l'encodage.
@@ -590,6 +608,7 @@ impl Consigne {
             Consigne::Installer { .. } => CONSIGNE_INSTALLER,
             Consigne::Mobiliser { .. } => CONSIGNE_MOBILISER,
             Consigne::Instruire { .. } => CONSIGNE_INSTRUIRE,
+            Consigne::Produire { .. } => CONSIGNE_PRODUIRE,
         }
     }
 
@@ -708,8 +727,11 @@ pub const CONSIGNE_INSTALLER: u8 = 30;
 /// Genre de [`Consigne::Mobiliser`].
 pub const CONSIGNE_MOBILISER: u8 = 31;
 
-/// Genre de [`Consigne::Instruire`] (le plus grand).
+/// Genre de [`Consigne::Instruire`].
 pub const CONSIGNE_INSTRUIRE: u8 = 32;
+
+/// Genre de [`Consigne::Produire`] (le plus grand).
+pub const CONSIGNE_PRODUIRE: u8 = 33;
 
 pub(super) const VERS_DEPOT: u8 = 0;
 
@@ -869,6 +891,11 @@ impl Codec for Consigne {
                 w.u16(*modele);
             }
             Consigne::Instruire { modele } => w.u16(*modele),
+            Consigne::Produire { categorie, rang, recette } => {
+                w.u8(*categorie);
+                w.varint(u64::from(*rang));
+                Peut::<U16>::ecrire(w, recette);
+            }
         }
     }
 
@@ -958,6 +985,13 @@ impl Codec for Consigne {
             }
             CONSIGNE_MOBILISER => Consigne::Mobiliser { zone: r.pos()?, modele: r.u16()? },
             CONSIGNE_INSTRUIRE => Consigne::Instruire { modele: r.u16()? },
+            CONSIGNE_PRODUIRE => {
+                let categorie = r.u8()?;
+                if usize::from(categorie) >= crate::lieux::CATEGORIES.len() {
+                    return Err(Invalid);
+                }
+                Consigne::Produire { categorie, rang: Varint::lire(r)?, recette: Peut::<U16>::lire(r)? }
+            }
             _ => return Err(Invalid),
         })
     }
@@ -1010,7 +1044,7 @@ impl FormationVue {
         let but = Peut::<Position>::lire(r)?;
         let navire = peut_numero(r)?;
         if parent == Some(numero)
-            || consigne > CONSIGNE_INSTRUIRE
+            || consigne > CONSIGNE_PRODUIRE
             || (dissoute
                 && (!membres.is_empty() || consigne != CONSIGNE_TENIR || but.is_some() || propre || navire.is_some()))
         {
