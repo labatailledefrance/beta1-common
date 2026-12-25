@@ -290,6 +290,75 @@ pub struct EtatVehicule {
     pub attelage: Attelage,
 }
 
+/// Ce que fait une unité (D-01) : l'ordre qu'elle suit, à l'étape où elle en est.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Tache {
+    /// Tient sa position.
+    #[default]
+    Tenir = 0,
+    /// Rejoint un point.
+    Rejoindre = 1,
+    /// Va embarquer.
+    Embarquer = 2,
+    /// Va entrer dans un bâtiment.
+    Entrer = 3,
+    /// Bâtit une zone.
+    Batir = 4,
+    /// Va charger au dépôt, ou y charge.
+    Charger = 5,
+    /// Chargée, va livrer, ou décharge.
+    Livrer = 6,
+    /// Va se décontaminer.
+    Decontaminer = 7,
+    /// Mission de feu.
+    MissionDeFeu = 8,
+    /// Traite les corps.
+    TraiterCorps = 9,
+    /// Approvisionne les chantiers d'une zone.
+    Approvisionner = 10,
+    /// Tient un groupe ravitaillé.
+    Ravitailler = 11,
+    /// Emballe ou déballe.
+    Emballer = 12,
+    /// Transvase d'un dépôt à un autre.
+    Transvaser = 13,
+    /// Dépanne un véhicule.
+    Depanner = 14,
+    /// Éteint un feu.
+    Eteindre = 15,
+}
+
+impl Tache {
+    /// Toutes, dans l'ordre de leur octet.
+    pub const TOUTES: [Tache; 16] = [
+        Tache::Tenir,
+        Tache::Rejoindre,
+        Tache::Embarquer,
+        Tache::Entrer,
+        Tache::Batir,
+        Tache::Charger,
+        Tache::Livrer,
+        Tache::Decontaminer,
+        Tache::MissionDeFeu,
+        Tache::TraiterCorps,
+        Tache::Approvisionner,
+        Tache::Ravitailler,
+        Tache::Emballer,
+        Tache::Transvaser,
+        Tache::Depanner,
+        Tache::Eteindre,
+    ];
+}
+
+impl Codec for Tache {
+    fn ecrire(&self, w: &mut Writer) {
+        w.u8(*self as u8);
+    }
+    fn lire(r: &mut Reader<'_>) -> Result<Tache> {
+        Tache::TOUTES.get(usize::from(r.u8()?)).copied().ok_or(Invalid)
+    }
+}
+
 /// Une unité vue par le client.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct UniteVue {
@@ -303,6 +372,8 @@ pub struct UniteVue {
     pub cap: u8,
     /// Drapeaux `U_*`.
     pub drapeaux: u8,
+    /// Ce qu'elle fait.
+    pub tache: Tache,
     /// But de son ordre, si elle en a un.
     pub but: Option<Pos>,
     /// Carburant et passagers, si c'est un véhicule.
@@ -460,6 +531,7 @@ impl Numerote for UniteVue {
         let tourelle = if self.tourelle.is_some() { U_TOURELLE } else { 0 };
         let sante = if self.sante.is_some() { U_SANTE } else { 0 };
         w.u8(self.drapeaux | but | vehicule | munitions | tourelle | sante);
+        self.tache.ecrire(w);
         if let Some(b) = self.but {
             w.pos(b);
         }
@@ -484,6 +556,7 @@ impl Numerote for UniteVue {
         if d & 0x3F & !(U_TOUS | U_MUNITIONS | U_TOURELLE | U_SANTE) != 0 {
             return Err(Invalid);
         }
+        let tache = Tache::lire(r)?;
         let but = if d & 0x80 != 0 { Some(r.pos()?) } else { None };
         let vehicule = if d & 0x40 != 0 {
             let (carburant, passagers, perte) = (r.u8()?, r.u8()?, r.u8()?);
@@ -509,7 +582,8 @@ impl Numerote for UniteVue {
         }
         let tourelle = if d & U_TOURELLE != 0 { Some(r.u8()?) } else { None };
         let sante = if d & U_SANTE != 0 { Some(SanteVue::lire(r)?) } else { None };
-        Ok(UniteVue { numero, genre, pos, cap, drapeaux: d & U_TOUS, but, vehicule, munitions, tourelle, sante })
+        let drapeaux = d & U_TOUS;
+        Ok(UniteVue { numero, genre, pos, cap, drapeaux, tache, but, vehicule, munitions, tourelle, sante })
     }
 }
 

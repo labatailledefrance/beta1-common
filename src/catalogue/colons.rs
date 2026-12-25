@@ -26,6 +26,10 @@ pub struct ReglesColons {
     pub detour: f32,
     /// Ce que la faim ou la soif, à son comble, ajoute au risque de tomber malade.
     pub privation: f32,
+    /// Distance où une unité secourt une poche de survivants, d'elle à leur porte (m), plus de 0 (A-10).
+    pub secours: f32,
+    /// Une poche alerte quand son stock ne dure plus que cela (s).
+    pub preavis: f32,
 }
 
 /// Rayon d'installation au plus (m) : le serveur lit les tiles qu'il touche.
@@ -43,6 +47,8 @@ impl ReglesColons {
             self.marche,
             self.detour,
             self.privation,
+            self.secours,
+            self.preavis,
         ] {
             w.f32(x);
         }
@@ -59,9 +65,12 @@ impl ReglesColons {
             marche: fini(r)?,
             detour: fini(r)?,
             privation: fini(r)?,
+            secours: fini(r)?,
+            preavis: fini(r)?,
         };
-        let positifs = [x.repas, x.surface, x.rayon, x.debit, x.rayon_port, x.marche].iter().all(|v| *v > 0.0);
-        let valide = positifs && x.rayon <= RAYON_MAX && x.detour >= 1.0 && x.privation >= 0.0;
+        let positifs =
+            [x.repas, x.surface, x.rayon, x.debit, x.rayon_port, x.marche, x.secours].iter().all(|v| *v > 0.0);
+        let valide = positifs && x.rayon <= RAYON_MAX && x.detour >= 1.0 && x.privation >= 0.0 && x.preavis >= 0.0;
         if valide { Ok(x) } else { Err(Invalid) }
     }
 }

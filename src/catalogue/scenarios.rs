@@ -2,6 +2,8 @@
 
 #[allow(unused_imports)]
 use super::*;
+use crate::codec::format::lire_n;
+use crate::lieux::{CATEGORIES, FOB, Lieu, MAX_NOM, SURVIVANTS};
 
 /// Cap d'un objet du scénario, du fichier (degrés, 0 = nord, sens horaire, comme une
 /// boussole) au jeu (1/256 de tour depuis l'est, sens direct, comme [`crate::emprise`] et
@@ -95,6 +97,33 @@ pub struct SnleInitial {
 /// SNLE au plus d'un scénario.
 pub const MAX_SNLE: usize = 8;
 
+/// Poches de survivants au plus d'un scénario ; autant de sites.
+pub const MAX_POCHES: usize = 64;
+
+/// Un site du scénario, montré sur la carte : la FOB (G-06). La chaîne de données, qui ignore les mods, ne le
+/// connaît pas (C-02).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SiteInitial {
+    /// Nom affiché ([`crate::lieux::MAX_NOM`] octets au plus).
+    pub nom: String,
+    /// Où.
+    pub position: Pos,
+}
+
+/// Une poche de survivants (A-10) : des gens retranchés dans un bâtiment, sur leur stock. Ils tiennent tant
+/// qu'il dure, puis tentent une sortie.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PocheInitiale {
+    /// Nom et position, comme un site.
+    pub site: SiteInitial,
+    /// Le bâtiment où ils sont (identifiant de la BD TOPO).
+    pub batiment: u64,
+    /// Combien ils sont, au moins un.
+    pub survivants: u16,
+    /// Leur stock : (ressource, quantité), ressources strictement croissantes.
+    pub stocks: Vec<(IdRessource, f32)>,
+}
+
 /// Construction déjà bâtie au départ (G-06), sans coût ni chantier ; le serveur la refuse
 /// au démarrage si elle ne tient pas (case occupée, rien dessous).
 #[derive(Debug, Clone, PartialEq)]
@@ -154,6 +183,10 @@ pub struct Scenario {
     pub stocks_lieux: Vec<StocksLieux>,
     /// SNLE en patrouille, de 0 à [`MAX_SNLE`].
     pub snle: Vec<SnleInitial>,
+    /// Bases avancées (FOB Ouessant), de 0 à [`MAX_POCHES`].
+    pub fob: Vec<SiteInitial>,
+    /// Poches de survivants, de 0 à [`MAX_POCHES`] ; le serveur les désigne par leur rang.
+    pub poches: Vec<PocheInitiale>,
 }
 
 /// Stocks partiels des lieux d'une catégorie (bases militaires, dépôts pétroliers, hôpitaux…) :
@@ -248,16 +281,8 @@ impl Scenario {
             w.u8(n.cap);
             ecrire_navire(w, n.porteur);
             w.string(&n.nom);
-            w.varint(n.stocks.len() as u64);
-            for (x, q) in &n.stocks {
-                w.u16(x.0);
-                w.f32(*q);
-            }
-            w.varint(n.aviation.len() as u64);
-            for (x, q) in &n.aviation {
-                w.u16(x.0);
-                w.f32(*q);
-            }
+            ecrire_lots(w, &n.stocks);
+            ecrire_lots(w, &n.aviation);
             w.u16(n.colons);
         }
         w.varint(self.formations.len() as u64);
@@ -281,11 +306,7 @@ impl Scenario {
             w.pos(a.position);
             w.u8(a.cap);
             w.f32(a.carburant);
-            w.varint(a.cargaison.len() as u64);
-            for (x, q) in &a.cargaison {
-                w.u16(x.0);
-                w.f32(*q);
-            }
+            ecrire_lots(w, &a.cargaison);
             w.u8(a.chargement);
             ecrire_navire(w, a.pont);
         }
@@ -293,11 +314,7 @@ impl Scenario {
         for d in &self.depots {
             w.pos(d.position);
             w.f32(d.rayon);
-            w.varint(d.stocks.len() as u64);
-            for (ressource, quantite) in &d.stocks {
-                w.u16(ressource.0);
-                w.f32(*quantite);
-            }
+            ecrire_lots(w, &d.stocks);
         }
         w.varint(self.constructions.len() as u64);
         for x in &self.constructions {
@@ -310,11 +327,7 @@ impl Scenario {
         for x in &self.stocks_lieux {
             w.u8(x.categorie);
             w.f32(x.rayon);
-            w.varint(x.stocks.len() as u64);
-            for (ressource, quantite) in &x.stocks {
-                w.u16(ressource.0);
-                w.f32(*quantite);
-            }
+            ecrire_lots(w, &x.stocks);
         }
         w.u8(self.snle.len() as u8);
         for x in &self.snle {
@@ -322,6 +335,27 @@ impl Scenario {
             w.u16(x.missile.0);
             w.u16(x.nombre);
         }
+        w.u8(self.fob.len() as u8);
+        for x in &self.fob {
+            x.ecrire(w);
+        }
+        w.u8(self.poches.len() as u8);
+        for x in &self.poches {
+            x.site.ecrire(w);
+            w.u64(x.batiment);
+            w.u16(x.survivants);
+            ecrire_lots(w, &x.stocks);
+        }
+    }
+
+    /// Les lieux que le scénario pose lui-même sur la carte : ses bases avancées et ses poches.
+    pub fn lieux(&self) -> Vec<Lieu> {
+        let lieu = |categorie: &str, x: &SiteInitial| {
+            let categorie = CATEGORIES.iter().position(|c| *c == categorie)? as u8;
+            Some(Lieu { categorie, pos: x.position, nom: x.nom.clone() })
+        };
+        let poches = self.poches.iter().filter_map(|p| lieu(SURVIVANTS, &p.site));
+        self.fob.iter().filter_map(|x| lieu(FOB, x)).chain(poches).collect()
     }
 
     /// Lit l'objet d'identifiant `id`, après son identifiant ; il désigne des objets déjà lus.
@@ -384,6 +418,10 @@ impl Scenario {
             }
             snle.push(SnleInitial { nom, missile, nombre });
         }
+        let n = compte_court(r)?;
+        let fob = lire_n(r, n, SiteInitial::lire)?;
+        let n = compte_court(r)?;
+        let poches = lire_n(r, n, |r| lire_poche(r, c))?;
         Ok(Scenario {
             id,
             graine,
@@ -400,8 +438,41 @@ impl Scenario {
             constructions,
             stocks_lieux,
             snle,
+            fob,
+            poches,
         })
     }
+}
+
+impl SiteInitial {
+    fn ecrire(&self, w: &mut Writer) {
+        w.string(&self.nom);
+        w.pos(self.position);
+    }
+
+    fn lire(r: &mut Reader<'_>) -> Result<SiteInitial> {
+        let (nom, position) = (r.string()?, r.pos()?);
+        if nom.is_empty() || nom.len() > MAX_NOM {
+            return Err(Invalid);
+        }
+        Ok(SiteInitial { nom, position })
+    }
+}
+
+/// Lit une poche de survivants.
+fn lire_poche(r: &mut Reader<'_>, c: &Contenu) -> Result<PocheInitiale> {
+    let site = SiteInitial::lire(r)?;
+    let (batiment, survivants) = (r.u64()?, r.u16()?);
+    let stocks = lire_lots(r, c)?;
+    if survivants == 0 {
+        return Err(Invalid);
+    }
+    Ok(PocheInitiale { site, batiment, survivants, stocks })
+}
+
+/// Compte d'une liste de [`MAX_POCHES`] éléments au plus, sur un octet.
+fn compte_court(r: &mut Reader<'_>) -> Result<usize> {
+    Some(usize::from(r.u8()?)).filter(|n| *n <= MAX_POCHES).ok_or(Invalid)
 }
 
 /// Lit les groupes d'un scénario.
@@ -466,18 +537,7 @@ fn lire_navires(r: &mut Reader<'_>, c: &Contenu) -> Result<Vec<NavireInitial>> {
         if nom.len() > MAX_NOM_NAVIRE {
             return Err(Invalid);
         }
-        let mut listes: [Vec<(IdRessource, f32)>; 2] = Default::default();
-        for liste in &mut listes {
-            for _ in 0..r.count()? {
-                let x = ressource(r, c)?;
-                let q = fini(r)?;
-                if q <= 0.0 || liste.last().is_some_and(|p| p.0 >= x) {
-                    return Err(Invalid);
-                }
-                liste.push((x, q));
-            }
-        }
-        let [stocks, aviation] = listes;
+        let (stocks, aviation) = (lire_lots(r, c)?, lire_lots(r, c)?);
         // Une soute d'aviation sur un navire qui a un pont d'envol seulement.
         if !aviation.is_empty() && c.navires[genre.0 as usize].pont.is_none() {
             return Err(Invalid);
@@ -533,16 +593,7 @@ fn lire_aeronefs(r: &mut Reader<'_>, c: &Contenu, navires: &[NavireInitial]) -> 
         if genre.0 as usize >= c.aeronefs.len() || !(0.0..=1.0).contains(&carburant) {
             return Err(Invalid);
         }
-        let k = r.count()?;
-        let mut cargaison: Vec<(IdRessource, f32)> = Vec::with_capacity(k / 8);
-        for _ in 0..k {
-            let x = ressource(r, c)?;
-            let q = fini(r)?;
-            if q <= 0.0 || cargaison.last().is_some_and(|p| p.0 >= x) {
-                return Err(Invalid);
-            }
-            cargaison.push((x, q));
-        }
+        let cargaison = lire_lots(r, c)?;
         // Du fret seulement à bord d'un aéronef qui en a.
         let t = &c.aeronefs[genre.0 as usize];
         if !cargaison.is_empty() && t.fret.is_none() {
@@ -580,16 +631,7 @@ fn lire_depots(r: &mut Reader<'_>, c: &Contenu) -> Result<Vec<DepotInitial>> {
         if rayon < 0.0 {
             return Err(Invalid);
         }
-        let k = r.count()?;
-        let mut stocks: Vec<(IdRessource, f32)> = Vec::with_capacity(k / 8);
-        for _ in 0..k {
-            let x = ressource(r, c)?;
-            let quantite = fini(r)?;
-            if quantite < 0.0 || stocks.last().is_some_and(|(p, _)| *p >= x) {
-                return Err(Invalid);
-            }
-            stocks.push((x, quantite));
-        }
+        let stocks = lire_stocks(r, c)?;
         depots.push(DepotInitial { position, rayon, stocks });
     }
     Ok(depots)
@@ -622,16 +664,7 @@ fn lire_stocks_lieux(r: &mut Reader<'_>, c: &Contenu) -> Result<Vec<StocksLieux>
         {
             return Err(Invalid);
         }
-        let k = r.count()?;
-        let mut stocks: Vec<(IdRessource, f32)> = Vec::with_capacity(k / 8);
-        for _ in 0..k {
-            let x = ressource(r, c)?;
-            let quantite = fini(r)?;
-            if quantite < 0.0 || stocks.last().is_some_and(|(p, _)| *p >= x) {
-                return Err(Invalid);
-            }
-            stocks.push((x, quantite));
-        }
+        let stocks = lire_stocks(r, c)?;
         stocks_lieux.push(StocksLieux { categorie, rayon, stocks });
     }
     Ok(stocks_lieux)

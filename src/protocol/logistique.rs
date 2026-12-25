@@ -247,6 +247,9 @@ pub enum GenreAlerte {
     /// Des colons ont faim ou soif : la mairie de leur commune n'a plus de quoi (A-15) ; `unite` est le
     /// code de la commune, la position sa mairie.
     ColonieAffamee = 21,
+    /// Une poche de survivants (A-10) arrive au bout de son stock : ils vont tenter une sortie ; `unite` est
+    /// son rang dans le scénario, la position son bâtiment.
+    PocheABout = 22,
 }
 
 /// Priorité d'une alerte (D-04) : la plus haute se montre d'abord, et s'envoie quand elles sont trop.
@@ -262,7 +265,7 @@ pub enum Priorite {
 
 impl GenreAlerte {
     /// Tous les genres, dans l'ordre de leur code.
-    pub const TOUS: [GenreAlerte; 22] = [
+    pub const TOUS: [GenreAlerte; 23] = [
         GenreAlerte::MunitionsBasses,
         GenreAlerte::CarburantBas,
         GenreAlerte::PisteBloquee,
@@ -285,6 +288,7 @@ impl GenreAlerte {
         GenreAlerte::Incendie,
         GenreAlerte::ColonieMenacee,
         GenreAlerte::ColonieAffamee,
+        GenreAlerte::PocheABout,
     ];
 
     /// Elle concerne une construction : [`AlerteVue::unite`] en est le numéro.
@@ -307,6 +311,7 @@ impl GenreAlerte {
                 | GenreAlerte::ExplosionNucleaire
                 | GenreAlerte::ColonieMenacee
                 | GenreAlerte::ColonieAffamee
+                | GenreAlerte::PocheABout
         );
         !lieu && !self.de_construction()
     }
@@ -327,6 +332,7 @@ impl GenreAlerte {
             | GenreAlerte::PisteBloquee
             | GenreAlerte::Vivres
             | GenreAlerte::ColonieAffamee
+            | GenreAlerte::PocheABout
             | GenreAlerte::ConstructionAttaquee
             | GenreAlerte::ConstructionDetruite
             | GenreAlerte::PontDetruit => Priorite::Haute,
