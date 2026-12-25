@@ -14,7 +14,9 @@
 use crate::catalogue::Gabarit;
 use crate::geo::{Pos, TileId};
 use crate::tile::codes::PLACE_KINDS;
-use crate::tile::sections::{Geometry, Place};
+use crate::tile::sections::{Geometry, Place, Ring};
+
+mod axe;
 
 /// Une piste en dur plus courte que cela n'en est pas une (m) : bretelle, aire.
 pub const LONGUEUR_MIN: f32 = 100.0;
@@ -45,24 +47,10 @@ pub struct RefPiste {
 }
 
 impl Piste {
-    /// Axe d'une emprise : ses deux sommets les plus éloignés (le polygone de la BD TOPO
-    /// comprend parfois des bretelles, plus courtes que la piste) ; `None` sous [`LONGUEUR_MIN`].
-    pub fn de_polygone(points: &[[f32; 2]]) -> Option<Piste> {
-        let mut meilleur: Option<(f32, [f32; 2], [f32; 2])> = None;
-        for (k, a) in points.iter().enumerate() {
-            for b in &points[k + 1..] {
-                let d = (b[0] - a[0]).hypot(b[1] - a[1]);
-                if meilleur.is_none_or(|(m, ..)| d > m) {
-                    meilleur = Some((d, *a, *b));
-                }
-            }
-        }
-        let (longueur, a, b) = meilleur?;
-        (longueur > LONGUEUR_MIN).then(|| Piste {
-            centre: [(a[0] + b[0]) / 2.0, (a[1] + b[1]) / 2.0],
-            axe: [(b[0] - a[0]) / longueur, (b[1] - a[1]) / longueur],
-            longueur,
-        })
+    /// La piste d'une emprise de la BD TOPO : anneau extérieur, puis trous. `None` sans deux
+    /// grands côtés droits et parallèles, ou sous [`LONGUEUR_MIN`].
+    pub fn de_emprise(anneaux: &[Ring]) -> Option<Piste> {
+        axe::piste(anneaux).filter(|p| p.longueur > LONGUEUR_MIN)
     }
 
     /// Milieu, dans le monde, la piste étant rangée dans `tile`.
@@ -147,7 +135,7 @@ pub fn pistes(lieux: &[Place]) -> Vec<Piste> {
         .iter()
         .filter(|l| usize::from(l.kind) == piste && l.detail.starts_with("Piste en dur"))
         .filter_map(|l| match &l.geometry {
-            Geometry::Polygons(p) => p.first().and_then(|p| p.first()).and_then(|r| Piste::de_polygone(r)),
+            Geometry::Polygons(p) => p.first().and_then(|p| Piste::de_emprise(p)),
             _ => None,
         })
         .collect()
@@ -226,16 +214,17 @@ mod tests {
     fn piste() -> Piste {
         let points =
             [[-500.0, -15.0], [500.0, -15.0], [500.0, 15.0], [20.0, 15.0], [20.0, 80.0], [0.0, 80.0], [-500.0, 15.0]];
-        Piste::de_polygone(&points).unwrap()
+        Piste::de_emprise(&[points.to_vec()]).unwrap()
     }
 
     #[test]
-    fn axe_par_les_sommets_les_plus_eloignes() {
+    fn axe_au_milieu_des_grands_cotes() {
         let p = piste();
-        assert!((p.longueur - 1000.0f32.hypot(30.0)).abs() < 0.01);
-        assert!(p.axe[0].abs() > 0.999, "axe est-ouest : {:?}", p.axe);
+        assert!((p.longueur - 1000.0).abs() < 0.01);
+        assert!(p.axe[0].abs() > 0.9999, "axe est-ouest : {:?}", p.axe);
         assert!(p.centre[0].abs() < 0.01 && p.centre[1].abs() < 0.01);
-        assert!(Piste::de_polygone(&[[0.0, 0.0], [90.0, 0.0], [90.0, 10.0]]).is_none(), "trop courte");
+        let courte = vec![[0.0, 0.0], [90.0, 0.0], [90.0, 20.0], [0.0, 20.0]];
+        assert!(Piste::de_emprise(&[courte]).is_none(), "trop courte");
     }
 
     #[test]
@@ -243,12 +232,11 @@ mod tests {
         let p = piste();
         let t = tile();
         let parking = Pos { tile: t, local: [200.0, 150.0] };
-        // L'axe passe par deux coins opposés : il penche de 1,7°.
         let e = p.entree(t, parking);
-        assert!((e.local[0] - 200.0).abs() < 10.0 && e.local[1].abs() < 10.0, "{:?}", e.local);
-        assert!((p.distance(t, parking) - 150.0).abs() < 10.0);
+        assert!((e.local[0] - 200.0).abs() < 0.01 && e.local[1].abs() < 0.01, "{:?}", e.local);
+        assert!((p.distance(t, parking) - 150.0).abs() < 0.01);
         // Au-delà du bout : l'entrée est le bout (au bord de la tile, il passe dans la voisine).
-        let bout_est = Pos { tile: t, local: [500.0, 15.0] };
+        let bout_est = Pos { tile: t, local: [500.0, 0.0] };
         let loin = Pos { tile: t, local: [900.0, 0.0] };
         assert!(p.entree(t, loin).distance(bout_est) < 1.0);
         // Vent d'ouest (l'air va vers l'est) : on décolle vers l'ouest, le seuil est à l'est.
