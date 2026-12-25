@@ -274,15 +274,18 @@ pub enum Consigne {
         but: Pos,
     },
     /// Monter à bord d'un aéronef posé ou d'un véhicule terrestre (son numéro) ; les véhicules
-    /// l'ignorent. Un hélicoptère va se poser sur le pont d'envol de ce **navire**, sur un spot
+    /// l'ignorent. Monter à bord d'un **navire** arrêté devant un port tenu : les unités vont au port, véhicules
+    /// compris avec qui est dedans, et y passent à son débit, tant qu'il a de la place. Un hélicoptère va se poser sur le pont d'envol de ce **navire**, sur un spot
     /// libre, l'y suit et s'y ravitaille ; il ignore le reste.
     Embarquer {
         /// Numéro de l'aéronef, du véhicule ou du navire.
         vehicule: u32,
     },
     /// Un aéronef posé, ou un véhicule, fait descendre tous ses passagers autour de lui ;
-    /// donné à un passager, il descend seul (le véhicule à l'arrêt, l'aéronef posé). Une embarcation échouée débarque ses unités devant elle, sur les cases découvertes
-    /// seulement ; un navire à radier met ses embarcations à l'eau derrière lui.
+    /// donné à un passager, il descend seul (le véhicule à l'arrêt, l'aéronef posé). Une embarcation
+    /// échouée débarque ses unités devant elle, sur les cases découvertes seulement. Un navire arrêté
+    /// devant un port tenu les met à terre dans le port, au débit de celui-ci ; ailleurs, un navire à radier
+    /// met ses embarcations à l'eau derrière lui.
     Debarquer,
     /// Entrer dans un bâtiment par sa porte, et y rester (B-02) : les unités à pied seulement,
     /// jusqu'à sa capacité ; les autres attendent devant. Un autre ordre que `Tenir` les en fait

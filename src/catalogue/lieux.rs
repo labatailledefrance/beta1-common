@@ -32,13 +32,15 @@ pub struct Groupes {
     pub par_heure: f32,
 }
 
-/// Escale d'un port : ce qu'un navire peut y faire, mouillé devant (D-03, A-15).
+/// Escale d'un port : ce qu'un navire peut y faire, mouillé devant (D-03, A-15, A-18).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Escale {
     /// Distance du lieu où un navire mouille au plus (m), plus de 0.
     pub portee: f32,
     /// Fret que ses dockers chargent ou déchargent par navire (kg/s), plus de 0.
     pub debit: f32,
+    /// Unités, à pied ou véhicules, qui montent à bord d'un navire ou en descendent par minute, plus de 0.
+    pub passages: f32,
 }
 
 /// Type de lieu : la garnison sans laquelle les lieux qui en sont ne s'utilisent pas.
@@ -112,6 +114,7 @@ impl TypeLieu {
         ecrire_option(w, self.escale.as_ref(), |x, w| {
             w.f32(x.portee);
             w.f32(x.debit);
+            w.f32(x.passages);
         });
     }
 
@@ -156,7 +159,7 @@ impl TypeLieu {
             recettes.push(x);
         }
         let arrivages = lire_option(r, |r| Arrivages::lire(r, c))?;
-        let escale = lire_option(r, |r| Ok(Escale { portee: positif(r)?, debit: positif(r)? }))?;
+        let escale = lire_option(r, |r| Ok(Escale { portee: positif(r)?, debit: positif(r)?, passages: positif(r)? }))?;
         if redemarrage.is_some() && !categorie_de_centrale(categorie) {
             return Err(Invalid);
         }

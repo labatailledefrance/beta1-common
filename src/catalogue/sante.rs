@@ -62,6 +62,8 @@ regles_sante! {
         bois,
         /// Corps : ce que ramasse la décontamination.
         corps,
+        /// Sang et produits sanguins : chirurgie.
+        sang,
     }
     reels {
         /// Faim gagnée par heure.
@@ -154,6 +156,10 @@ regles_sante! {
         medicaments_chirurgie,
         /// Matériel médical d'une opération.
         materiel_chirurgie,
+        /// Sang d'une opération.
+        sang_chirurgie,
+        /// Eau d'une opération, que l'hôpital n'ait pas au robinet (L).
+        eau_chirurgie,
         /// Matériel médical d'une blessure légère.
         materiel_legere,
         /// Facteur de vitesse d'un blessé grave (porté par ses camarades).
