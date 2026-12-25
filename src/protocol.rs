@@ -453,8 +453,8 @@ pub enum ServerMessage {
         /// Navires, numéros strictement croissants, [`MAX_TRAVERSEES`] au plus.
         navires: Vec<TraverseeVue>,
     },
-    /// Cales et liaisons de fret de tous les navires (D-03), à la connexion puis quand elles changent : remplace
-    /// les précédentes. Un navire qui n'y est pas a les cales vides, et pas de liaison.
+    /// Ce que les navires ont à bord (D-03) : cales, liaison de fret, carburant, obus ; à la connexion puis quand
+    /// l'un d'eux change : remplace les précédents. Un navire qui n'y est pas n'a rien de tout cela.
     Cales {
         /// Tick.
         tick: u64,

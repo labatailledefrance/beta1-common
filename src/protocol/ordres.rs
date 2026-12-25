@@ -362,8 +362,8 @@ pub enum Consigne {
         depot: u32,
     },
     /// Mission de feu sur zone (D-02, ordonnée par le joueur) : les unités qui ont une arme à
-    /// tir indirect (artillerie) se mettent en batterie là où elles sont et tirent `coups`
-    /// coups chacune, répartis au hasard dans le disque de centre `centre` et de rayon
+    /// tir indirect (artillerie), et les navires qui ont un canon, se mettent en batterie là où ils sont et tirent
+    /// `coups` coups chacun, répartis au hasard dans le disque de centre `centre` et de rayon
     /// `rayon`, puis tiennent. Une unité dont la portée ne couvre pas le centre l'ignore,
     /// comme les autres.
     MissionDeFeu {
