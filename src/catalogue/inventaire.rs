@@ -1,5 +1,5 @@
 //! Inventaire individuel des soldats (D-05) : ce qu'un fantassin peut porter, sac à dos compris,
-//! et ce qu'il emporte au plein : les munitions de ses armes, des vivres, de l'eau et des soins.
+//! et ce qu'il emporte au plein : les munitions de ses armes, des vivres, de l'eau, des soins et des piles.
 //! Son plein tient toujours dans son inventaire : le catalogue refuse le contraire.
 
 use super::{Catalogue, IdRessource, ReglesColons, ReglesSante, TypeArme, TypeRessource, TypeUnite, fini};
@@ -58,7 +58,7 @@ impl Catalogue {
     }
 }
 
-/// Vivres, eau et soins d'une personne, dans l'unité de compte de chaque ressource ([`ReglesSante`]).
+/// Vivres, eau, soins et piles d'une personne, dans l'unité de compte de chaque ressource ([`ReglesSante`]).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Provisions {
     /// Repas ([`Repas`]) : une ration de combat chacun pour un soldat.
@@ -69,16 +69,19 @@ pub struct Provisions {
     pub medicaments: f32,
     /// Matériel médical : son pansement, la trousse d'un infirmier.
     pub materiel: f32,
+    /// Batteries et piles de son optique de nuit (A-11).
+    pub piles: f32,
 }
 
 impl Provisions {
     /// Chaque ressource et sa quantité, dans l'ordre des champs, pour qui mange des `repas`.
-    pub fn par_ressource(&self, r: &ReglesSante, repas: Repas) -> [(IdRessource, f32); 4] {
+    pub fn par_ressource(&self, r: &ReglesSante, repas: Repas) -> [(IdRessource, f32); 5] {
         [
             (repas.ressource, self.rations * repas.quantite),
             (r.eau, self.eau),
             (r.medicaments, self.medicaments),
             (r.materiel, self.materiel),
+            (r.piles, self.piles),
         ]
     }
 }
@@ -137,7 +140,7 @@ pub(super) fn ecrire(w: &mut Writer, inventaire: &Option<Inventaire>) {
         contenance(w, s);
     }
     let p = x.provisions;
-    for v in [p.rations, p.eau, p.medicaments, p.materiel] {
+    for v in [p.rations, p.eau, p.medicaments, p.materiel, p.piles] {
         w.f32(v);
     }
 }
@@ -157,9 +160,10 @@ pub(super) fn lire(r: &mut Reader<'_>) -> Result<Option<Inventaire>> {
     };
     let porte = contenance(r)?;
     let sac = if sac { Some(contenance(r)?) } else { None };
-    let provisions = Provisions { rations: fini(r)?, eau: fini(r)?, medicaments: fini(r)?, materiel: fini(r)? };
+    let provisions =
+        Provisions { rations: fini(r)?, eau: fini(r)?, medicaments: fini(r)?, materiel: fini(r)?, piles: fini(r)? };
     let p = provisions;
-    if [p.rations, p.eau, p.medicaments, p.materiel].iter().any(|v| *v < 0.0) {
+    if [p.rations, p.eau, p.medicaments, p.materiel, p.piles].iter().any(|v| *v < 0.0) {
         return Err(Invalid);
     }
     Ok(Some(Inventaire { porte, sac, provisions }))

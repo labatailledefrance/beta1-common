@@ -212,6 +212,17 @@ impl ZonePose {
     }
 }
 
+/// Genre des obus d'une mission de feu ([`Consigne::MissionDeFeu`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[repr(u8)]
+pub enum Obus {
+    /// Ils explosent.
+    #[default]
+    Explosif = 0,
+    /// Ils éclairent la zone la nuit (A-11) : [`crate::catalogue::Fusee`].
+    Eclairant = 1,
+}
+
 /// Un élément à poser en chantier ([`Consigne::Construire`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ElementPose {
@@ -378,11 +389,11 @@ pub enum Consigne {
         /// Dépôt où charger.
         depot: u32,
     },
-    /// Mission de feu sur zone (D-02, ordonnée par le joueur) : les unités qui ont une arme à
+    /// Mission de feu sur zone (D-02, ordonnée par le joueur), d'un genre d'obus au choix : les unités qui ont une arme à
     /// tir indirect (artillerie), et les navires qui ont un canon, se mettent en batterie là où ils sont et tirent
     /// `coups` coups chacun, répartis au hasard dans le disque de centre `centre` et de rayon
-    /// `rayon`, puis tiennent. Une unité dont la portée ne couvre pas le centre l'ignore,
-    /// comme les autres.
+    /// `rayon`, puis tiennent. Une unité dont la portée ne couvre pas le centre ou dont l'arme
+    /// ne tire pas ce genre d'obus l'ignore, comme les autres.
     MissionDeFeu {
         /// Centre de la zone.
         centre: Pos,
@@ -390,6 +401,8 @@ pub enum Consigne {
         rayon: u16,
         /// Coups par pièce, au moins 1.
         coups: u16,
+        /// Genre des obus.
+        obus: Obus,
     },
     /// Largage de fret (D-05) : un aéronef qui en est capable vole le long de la droite de
     /// `de` à `a` à sa hauteur de largage et y largue toute sa cargaison en plateformes sous
@@ -900,10 +913,11 @@ impl Codec for Consigne {
                 w.varint(u64::from(*unite));
                 w.varint(u64::from(*depot));
             }
-            Consigne::MissionDeFeu { centre, rayon, coups } => {
+            Consigne::MissionDeFeu { centre, rayon, coups, obus } => {
                 w.pos(*centre);
                 w.u16(*rayon);
                 w.u16(*coups);
+                w.u8(*obus as u8);
             }
             Consigne::Charger { depot, ressource, quantite, vers, navette: _ } => {
                 w.varint(u64::from(*depot));
@@ -982,10 +996,15 @@ impl Codec for Consigne {
             CONSIGNE_TRAITER_CORPS => Consigne::TraiterCorps { site: Varint::lire(r)? },
             CONSIGNE_MISSION_DE_FEU => {
                 let (centre, rayon, coups) = (r.pos()?, r.u16()?, r.u16()?);
+                let obus = match r.u8()? {
+                    0 => Obus::Explosif,
+                    1 => Obus::Eclairant,
+                    _ => return Err(Invalid),
+                };
                 if rayon > RAYON_MISSION_MAX || coups == 0 {
                     return Err(Invalid);
                 }
-                Consigne::MissionDeFeu { centre, rayon, coups }
+                Consigne::MissionDeFeu { centre, rayon, coups, obus }
             }
             CONSIGNE_LARGUER => Consigne::Larguer { de: r.pos()?, a: r.pos()? },
             CONSIGNE_RAVITAILLER => Consigne::Ravitailler { unite: Varint::lire(r)?, depot: Varint::lire(r)? },

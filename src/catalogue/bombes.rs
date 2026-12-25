@@ -6,9 +6,11 @@
 //! part incendiaire, son éclair nucléaire, son cratère.
 //!
 //! Un largage d'eau ou de retardant (A-06) vole comme une bombe et n'explose pas : sans rendement, il
-//! mouille son point d'impact ([`TypeBombe::eau`]).
+//! mouille son point d'impact ([`TypeBombe::eau`]). Un obus éclairant (A-11) non plus : sa fusée brûle en l'air
+//! ([`TypeBombe::fusee`]).
 
 use super::feu::{LargageEau, ecrire_option, lire_option};
+use super::fusee::Fusee;
 use super::{IdRessource, fini, ressource};
 use crate::codec::{Invalid, Reader, Result, Writer};
 
@@ -39,9 +41,16 @@ pub struct TypeBombe {
     pub nucleaire: Option<ArmeNucleaire>,
     /// Eau ou retardant (A-06) : elle n'explose pas, sa charge est nulle.
     pub eau: Option<LargageEau>,
+    /// Fusée éclairante (A-11) : elle n'explose pas non plus, elle brûle en descendant sous son parachute.
+    pub fusee: Option<Fusee>,
 }
 
 impl TypeBombe {
+    /// Elle n'explose pas : de l'eau, ou une fusée éclairante.
+    pub fn inerte(&self) -> bool {
+        self.eau.is_some() || self.fusee.is_some()
+    }
+
     /// Quantité de munition qu'elle prend au dépôt (unité de la ressource) : une bombe, ou ses litres.
     pub fn quantite(&self) -> f32 {
         self.eau.map_or(1.0, |e| e.litres)
@@ -51,7 +60,7 @@ impl TypeBombe {
 /// Charge d'une arme (G-05) : ce que fait son explosion, pour chaque domaine qui la subit.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Charge {
-    /// Rendement (kg d'équivalent TNT), dans ]0, 10¹²] ; 0 pour de l'eau ([`TypeBombe::eau`]).
+    /// Rendement (kg d'équivalent TNT), dans ]0, 10¹²] ; 0 si elle n'explose pas ([`TypeBombe::inerte`]).
     pub rendement: f32,
     /// Hauteur de l'explosion au-dessus du sol (m), dans [0, 5000] ; 0 : au sol.
     pub hauteur: f32,
@@ -138,6 +147,7 @@ pub(super) fn ecrire(w: &mut Writer, b: &TypeBombe) {
         }
     }
     ecrire_option(w, b.eau.as_ref(), LargageEau::ecrire);
+    ecrire_option(w, b.fusee.as_ref(), Fusee::ecrire);
 }
 
 /// Lit une bombe d'identifiant `id`.
@@ -181,10 +191,11 @@ pub(super) fn lire(r: &mut Reader<'_>, c: &super::Contenu, id: String) -> Result
     if nucleaire.as_ref().is_some_and(|n| n.tetes > 1 && n.balistique.is_none()) {
         return Err(Invalid);
     }
-    let eau = lire_option(r, LargageEau::lire)?;
-    // De l'eau n'a aucun effet d'une explosion ; tout le reste a un rendement.
+    let (eau, fusee) = (lire_option(r, LargageEau::lire)?, lire_option(r, Fusee::lire)?);
+    // De l'eau, une fusée n'ont aucun effet d'une explosion ; tout le reste a un rendement.
     let inerte = rendement == 0.0 && hauteur == 0.0 && bruit == 0.0 && charge.sans_effet();
-    let rendement_valide = if eau.is_some() { inerte } else { rendement > 0.0 && rendement <= 1.0e12 };
+    let rendement_valide =
+        if eau.is_some() || fusee.is_some() { inerte } else { rendement > 0.0 && rendement <= 1.0e12 };
     let valide = portee_largage > 0.0
         && vitesse > 0.0
         && ecart_sans_guidage >= precision
@@ -192,9 +203,21 @@ pub(super) fn lire(r: &mut Reader<'_>, c: &super::Contenu, id: String) -> Result
         && (0.0..=5000.0).contains(&hauteur)
         && [precision, eclats, incendiaire, cratere, bruit].iter().all(|&x| x >= 0.0)
         && (0.0..=1.0).contains(&tete)
-        && charge.nucleaire == nucleaire.is_some();
+        && charge.nucleaire == nucleaire.is_some()
+        && !(eau.is_some() && fusee.is_some());
     if !valide {
         return Err(Invalid);
     }
-    Ok(TypeBombe { id, munition, portee_largage, vitesse, precision, ecart_sans_guidage, charge, nucleaire, eau })
+    Ok(TypeBombe {
+        id,
+        munition,
+        portee_largage,
+        vitesse,
+        precision,
+        ecart_sans_guidage,
+        charge,
+        nucleaire,
+        eau,
+        fusee,
+    })
 }

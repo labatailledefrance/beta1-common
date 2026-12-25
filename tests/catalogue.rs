@@ -4,18 +4,18 @@ use beta1_common::catalogue::{
     Abri, AeronefInitial, ArmeDeBord, ArmeNucleaire, Arrivages, Atelier, Balistique, CanonNaval, Catalogue, Categorie,
     Charge, ChargePont, Chargement, Chute, ClasseItineraire, ConstructionInitiale, Contenance, Contenu, Depannage,
     DepotInitial, Dotation, Echelon, Eclairage, Eclats, Ecopage, Electrique, ElementFormation, ElementPlan, Emballages,
-    Emplacement, Escale, Essence, Extinction, FormationInitiale, Fret, Gabarit, GroupeElectrogene, GroupeInitial,
-    Groupes, Hopital, IdAeronef, IdArme, IdBombe, IdCombustible, IdConstruction, IdFormation, IdItineraire, IdNavire,
-    IdRecette, IdRegiment, IdRessource, IdTrain, IdUnite, IdZombie, Instruction, Inventaire, LONGUEUR_VOITURE_MAX,
-    LargageEau, LargageFret, LienMer, Logement, MAX_EFFECTIF_FORMATION, MAX_POCHES, ModeleEpave, Motorisation,
-    MunitionArme, NavireInitial, Obstacle, Oceans, Ouvert, PartEssence, Passage, Plan, PocheInitiale, PontDuGenie,
-    PontEnvol, Porte, Poste, Propulsion, Provisions, Ravitailleur, Recette, Redemarrage, Regiment, ReglesColons,
-    ReglesCrateres, ReglesEaux, ReglesEpaves, ReglesFeu, ReglesGravats, ReglesSante, Remise, RemiseEnRoute, Reparation,
-    Repas, RoleConstruction, Scenario, SiteInitial, SnleInitial, Solidite, SousEtage, StocksLieux, SurchargeMaree,
-    Terrassement, Textes, TirIndirect, Traitement, TraitementEau, Travaux, TypeAeronef, TypeArme, TypeBombe,
-    TypeCombustible, TypeConstruction, TypeConteneur, TypeEmballage, TypeEssence, TypeFormation, TypeLieu, TypeNavire,
-    TypeOuvrage, TypePeuplement, TypeRessource, TypeTrain, TypeUnite, TypeZombie, UniteCompte, VoilureFixe, Voiture,
-    VueDeNuit,
+    Emplacement, Escale, Essence, Extinction, FormationInitiale, Fret, Fusee, Gabarit, GroupeElectrogene,
+    GroupeInitial, Groupes, Hopital, IdAeronef, IdArme, IdBombe, IdCombustible, IdConstruction, IdFormation,
+    IdItineraire, IdNavire, IdRecette, IdRegiment, IdRessource, IdTrain, IdUnite, IdZombie, Instruction, Inventaire,
+    LONGUEUR_VOITURE_MAX, LargageEau, LargageFret, LienMer, Logement, MAX_EFFECTIF_FORMATION, MAX_POCHES, ModeleEpave,
+    Motorisation, MunitionArme, NavireInitial, Obstacle, Oceans, Ouvert, PartEssence, Passage, Plan, PocheInitiale,
+    PontDuGenie, PontEnvol, Porte, Poste, Propulsion, Provisions, Ravitailleur, Recette, Redemarrage, Regiment,
+    ReglesColons, ReglesCrateres, ReglesEaux, ReglesEpaves, ReglesFeu, ReglesGravats, ReglesSante, Remise,
+    RemiseEnRoute, Reparation, Repas, RoleConstruction, Scenario, SiteInitial, SnleInitial, Solidite, SousEtage,
+    StocksLieux, SurchargeMaree, Terrassement, Textes, TirIndirect, Traitement, TraitementEau, Travaux, TypeAeronef,
+    TypeArme, TypeBombe, TypeCombustible, TypeConstruction, TypeConteneur, TypeEmballage, TypeEssence, TypeFormation,
+    TypeLieu, TypeNavire, TypeOuvrage, TypePeuplement, TypeRessource, TypeTrain, TypeUnite, TypeZombie, UniteCompte,
+    VoilureFixe, Voiture, VueDeNuit,
 };
 use beta1_common::emprise::{Emprise, genent};
 use beta1_common::geo::{Pos, TileId};
@@ -441,9 +441,10 @@ fn contenu() -> Contenu {
                 inventaire: Some(Inventaire {
                     porte: Contenance { masse: 10.0, volume: 12.0 },
                     sac: Some(Contenance { masse: 30.0, volume: 60.0 }),
-                    provisions: Provisions { rations: 2.0, eau: 4.0, medicaments: 0.0, materiel: 0.2 },
+                    provisions: Provisions { rations: 2.0, eau: 4.0, medicaments: 0.0, materiel: 0.2, piles: 0.0 },
                 }),
                 vue_de_nuit: None,
+                optique: false,
                 abri: ABRI,
             },
             TypeUnite {
@@ -464,9 +465,10 @@ fn contenu() -> Contenu {
                 inventaire: Some(Inventaire {
                     porte: Contenance { masse: 10.0, volume: 12.0 },
                     sac: None,
-                    provisions: Provisions { rations: 1.0, ..Provisions::default() },
+                    provisions: Provisions { rations: 1.0, piles: 1.0, ..Provisions::default() },
                 }),
                 vue_de_nuit: Some(YEUX),
+                optique: true,
                 abri: ABRI,
             },
             TypeUnite {
@@ -515,6 +517,7 @@ fn contenu() -> Contenu {
                 experience: 0.0,
                 inventaire: None,
                 vue_de_nuit: None,
+                optique: false,
                 abri: ABRI,
             },
         ],
@@ -537,6 +540,7 @@ fn contenu() -> Contenu {
                 },
                 nucleaire: None,
                 eau: None,
+                fusee: None,
             },
             TypeBombe {
                 id: "asmp-a".into(),
@@ -556,6 +560,7 @@ fn contenu() -> Contenu {
                 },
                 nucleaire: Some(ArmeNucleaire { tetes: 1, balistique: None }),
                 eau: None,
+                fusee: None,
             },
             TypeBombe {
                 id: "m51".into(),
@@ -578,6 +583,7 @@ fn contenu() -> Contenu {
                     balistique: Some(Balistique { transmission: 300.0, vol: 1200.0, ecart_tetes: 2.0 }),
                 }),
                 eau: None,
+                fusee: None,
             },
         ],
         combustibles: vec![
@@ -1492,6 +1498,10 @@ fn refus() {
         |c| c.zombies[0].vue_de_nuit.pleine_lune = 40.0,
         |c| c.unites[1].vue_de_nuit = Some(VueDeNuit { noire: f32::NAN, ..YEUX }),
         |c| c.aeronefs[0].vue_de_nuit = Some(VueDeNuit { noire: 200.0, ..YEUX }),
+        // Une optique sans piles, des piles sans optique, une optique sans la vue qui reste sans elles.
+        |c| c.unites[1].inventaire.as_mut().unwrap().provisions.piles = 0.0,
+        |c| c.unites[1].optique = false,
+        |c| c.unites[1].vue_de_nuit = None,
         |c| c.itineraires[0].pluie = 0.0,
         |c| c.itineraires[0].neige = 1.1,
         |c| c.constructions[0].obstacle.traversee = Some(1.5),
@@ -1661,6 +1671,7 @@ fn refus() {
         |c| c.unites[2].inventaire = c.unites[0].inventaire,
         |c| c.unites[0].inventaire.as_mut().unwrap().porte.volume = 0.0,
         |c| c.unites[0].inventaire.as_mut().unwrap().provisions.materiel = -1.0,
+        |c| c.unites[0].inventaire.as_mut().unwrap().provisions.piles = -1.0,
         |c| c.unites[0].inventaire.as_mut().unwrap().sac.as_mut().unwrap().masse = f32::NAN,
         |c| c.unites[0].inventaire.as_mut().unwrap().sac = None,
         |c| c.unites[0].inventaire.as_mut().unwrap().provisions.eau = 80.0,
@@ -1846,6 +1857,47 @@ fn eau_et_feu() {
         f(&mut c);
         assert!(Catalogue::new(c).is_err(), "cas {k}");
     }
+}
+
+#[test]
+fn obus_eclairant() {
+    let eclairant = || {
+        let mut c = contenu();
+        let charge =
+            Charge { rendement: 0.0, bruit: 0.0, eclats: None, incendiaire: None, cratere: None, ..c.bombes[0].charge };
+        let fusee = Fusee { rayon: 500.0, duree: 60.0, hauteur: 600.0, attirance: 2000.0 };
+        c.bombes.push(TypeBombe { id: "z-fusee".into(), charge, fusee: Some(fusee), ..c.bombes[0].clone() });
+        c
+    };
+    let c = Catalogue::new(eclairant()).unwrap();
+    assert_eq!(Catalogue::decode(c.octets()).unwrap(), c);
+    assert!(c.bombe(IdBombe(3)).unwrap().inerte() && !c.bombe(IdBombe(0)).unwrap().inerte());
+    let cas: &[fn(&mut Contenu)] = &[
+        // Une fusée qui explose, ou qui mouille ; sans rayon, sans durée, trop longue, au sol.
+        |c| c.bombes[3].charge.rendement = 1.0,
+        |c| {
+            let extinction = Extinction { rayon: 8.0, duree: 600.0, retardant: false };
+            c.bombes[3].eau = Some(LargageEau { extinction, litres: 500.0, hauteur: 40.0 });
+        },
+        |c| c.bombes[3].fusee.as_mut().unwrap().rayon = 0.0,
+        |c| c.bombes[3].fusee.as_mut().unwrap().duree = 0.0,
+        |c| c.bombes[3].fusee.as_mut().unwrap().duree = 1000.0,
+        |c| c.bombes[3].fusee.as_mut().unwrap().hauteur = 0.0,
+        |c| c.bombes[3].fusee.as_mut().unwrap().attirance = f32::NAN,
+    ];
+    for (k, f) in cas.iter().enumerate() {
+        let mut c = eclairant();
+        f(&mut c);
+        assert!(Catalogue::new(c).is_err(), "cas {k}");
+    }
+}
+
+#[test]
+fn vue_de_nuit_selon_les_piles() {
+    let c = Catalogue::new(contenu()).unwrap();
+    let [chef, optique] = [0, 1].map(|k| c.unite(IdUnite(k)).unwrap());
+    assert_eq!((optique.nuit(0.1), optique.nuit(0.0)), (None, Some(YEUX)));
+    assert_eq!(chef.nuit(0.0), None, "sa vision de nuit ne tient pas à des piles");
 }
 
 #[test]
