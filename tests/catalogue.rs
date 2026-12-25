@@ -638,6 +638,7 @@ fn contenu() -> Contenu {
                     intervalle: 60.0,
                 }),
                 ecopage: None,
+                guidage: 0.0,
                 reconnaissance: 0.0,
                 armes: [1.57, -1.57]
                     .map(|axe| ArmeDeBord {
@@ -678,6 +679,7 @@ fn contenu() -> Contenu {
                 fret: None,
                 largage: None,
                 ecopage: None,
+                guidage: 8000.0,
                 reconnaissance: 3000.0,
                 armes: vec![],
                 vue_de_nuit: None,
@@ -1689,7 +1691,9 @@ fn refus() {
         |c| c.unites[0].inventaire.as_mut().unwrap().sac.as_mut().unwrap().masse = f32::NAN,
         |c| c.unites[0].inventaire.as_mut().unwrap().sac = None,
         |c| c.unites[0].inventaire.as_mut().unwrap().provisions.eau = 80.0,
-        // Reconnaissance d'un aéronef hors bornes.
+        // Reconnaissance et guidage d'un aéronef hors bornes.
+        |c| c.aeronefs[1].guidage = -1.0,
+        |c| c.aeronefs[1].guidage = 50_000.0,
         |c| c.aeronefs[1].reconnaissance = -1.0,
         |c| c.aeronefs[1].reconnaissance = 9_000.0,
         // Formations (D-01) : subordonnée d'un échelon égal ou plus grand, inconnue ou en nombre

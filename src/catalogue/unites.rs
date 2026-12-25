@@ -99,7 +99,7 @@ pub const MAX_ARMES_UNITE: usize = 4;
 /// Hauteur de croisière au plus d'un aéronef armé (m) : celle d'un tir vu par le client.
 pub const HAUTEUR_TIR_MAX: f32 = 255.0;
 
-/// Portée de guidage d'un JTAC au plus (m).
+/// Portée de guidage au plus d'un JTAC ou d'un aéronef (m).
 pub const GUIDAGE_MAX: f32 = 20_000.0;
 
 /// Rayon des drones de reconnaissance au plus (m) : il active les tiles qu'il couvre.
