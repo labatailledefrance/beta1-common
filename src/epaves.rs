@@ -51,7 +51,8 @@ impl Epave {
 }
 
 /// Épaves de la tile `t`, dans un ordre fixe : le rang de chacune est son nom. `occupation` et `franchissable` : ce que
-/// la tile dit de ses cases ; une épave n'est ni dans l'eau, ni dans un mur, ni à cheval sur deux tiles.
+/// la tile dit de ses cases ; une épave n'est ni dans l'eau, ni dans un mur, ni à cheval sur deux tiles. À ne semer que
+/// là où le pays est tombé ([`Depart::tombee`](crate::protocol::Depart::tombee)).
 pub fn semer(
     r: &ReglesEpaves,
     t: TileId,

@@ -19,14 +19,17 @@ pub struct Depart {
 }
 
 impl Depart {
+    /// Le pays est tombé dans la tile `tile` : ni une zone restée debout (outre-mer), ni une tile tenue au départ.
+    /// Il n'y a de zombies, et d'épaves sur les routes ([`crate::epaves`]), que là.
+    pub fn tombee(&self, tile: TileId) -> bool {
+        let zone = tile.zone();
+        zone < 8 && self.zones & (1 << zone) != 0 && self.sans_zombie.binary_search(&tile).is_err()
+    }
+
     /// Zombies au départ de la tile `tile`, qui a `habitants` habitants ; le
     /// serveur et le client font le même calcul.
     pub fn zombies(&self, tile: TileId, habitants: u32) -> u32 {
-        let zone = tile.zone();
-        if zone >= 8 || self.zones & (1 << zone) == 0 || self.sans_zombie.binary_search(&tile).is_ok() {
-            return 0;
-        }
-        (habitants as f32 * self.densite).round() as u32
+        if self.tombee(tile) { (habitants as f32 * self.densite).round() as u32 } else { 0 }
     }
 }
 
