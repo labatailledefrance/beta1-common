@@ -63,6 +63,8 @@ pub struct TypeConstruction {
     /// Bâtie, elle ne ferme pas le passage et ne coupe pas la vue (filet de camouflage,
     /// emplacement d'avion).
     pub franchissable: bool,
+    /// Fossé ou talus (B-05) : bâti, il change le relief au lieu de se dresser dessus.
+    pub terrassement: Option<Terrassement>,
     /// Emplacement d'avion : où stationne un avion, rattaché à une piste (bases aériennes).
     pub emplacement: Option<Emplacement>,
     /// Hôpital de campagne : on y opère les blessés graves (A-18).
@@ -93,6 +95,35 @@ pub struct Obstacle {
     /// Allure d'un zombie qui la traverse, en part de sa vitesse, de 0 (exclu) à 1 (barbelés) ;
     /// `None` : elle l'arrête tant que le tas à son pied est trop bas ([`TypeZombie::tas_pour`]).
     pub traversee: Option<f32>,
+}
+
+/// Ce qu'un fossé ou un talus a de plus qu'une autre construction (B-05) : sa hauteur est sa profondeur, ou celle
+/// de sa crête ; sa forme est dans [`crate::terrassement`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Terrassement {
+    /// Creusé (un fossé) ; sinon, levé (un talus).
+    pub creuse: bool,
+    /// Largeur (m) de chacun de ses flancs, du sol intact au fond ou à la crête : au plus la moitié de la sienne.
+    pub flanc: f32,
+}
+
+impl Terrassement {
+    fn ecrire(self, w: &mut Writer) {
+        w.u8(u8::from(self.creuse));
+        w.f32(self.flanc);
+    }
+
+    fn lire(r: &mut Reader<'_>) -> Result<Terrassement> {
+        let creuse = match r.u8()? {
+            0 => false,
+            1 => true,
+            _ => return Err(Invalid),
+        };
+        match fini(r)? {
+            flanc if flanc > 0.0 => Ok(Terrassement { creuse, flanc }),
+            _ => Err(Invalid),
+        }
+    }
 }
 
 /// Barre de vie d'une construction (CONSTRUCTIONS.md) : ce qui l'entame, et son démontage.
@@ -154,6 +185,38 @@ impl Traitement {
     /// C'est une fosse commune ; sinon, un incinérateur.
     pub fn fosse(&self) -> bool {
         self.capacite.is_some()
+    }
+
+    fn ecrire(&self, w: &mut Writer) {
+        for v in [self.debit, self.portee, self.fumee, self.moral] {
+            w.f32(v);
+        }
+        w.u32(self.capacite.unwrap_or(0));
+        match self.combustible {
+            Some((r, q)) => {
+                w.u8(1);
+                w.u16(r.0);
+                w.f32(q);
+            }
+            None => w.u8(0),
+        }
+    }
+
+    fn lire(r: &mut Reader<'_>, c: &Contenu) -> Result<Traitement> {
+        let (debit, portee, fumee, moral) = (fini(r)?, fini(r)?, fini(r)?, fini(r)?);
+        let capacite = match r.u32()? {
+            0 => None,
+            n => Some(n),
+        };
+        let combustible = match r.u8()? {
+            0 => None,
+            1 => Some((ressource(r, c)?, fini(r)?)),
+            _ => return Err(Invalid),
+        };
+        if combustible.is_some_and(|x| x.1 <= 0.0) || debit <= 0.0 || portee <= 0.0 || fumee < 0.0 || moral < 0.0 {
+            return Err(Invalid);
+        }
+        Ok(Traitement { debit, portee, combustible, capacite, fumee, moral })
     }
 }
 
@@ -268,6 +331,18 @@ impl TypeConstruction {
         self.batisseurs.binary_search(&genre).is_ok() && (self.regiments.is_empty() || du_regiment())
     }
 
+    /// Bâtie, elle ferme le passage de ses cases aux piétons et aux véhicules, et arrête ou ralentit les zombies ; pas une
+    /// remise en état, qui disparaît.
+    pub fn ferme_le_passage(&self) -> bool {
+        !self.franchissable && self.remise.is_none()
+    }
+
+    /// Bâtie, elle cache ce qui est derrière elle : son sommet, à `niveau` éléments au-dessus du premier, dépasse
+    /// l'œil. Jamais un fossé, qui n'a pas de sommet.
+    pub fn coupe_la_vue(&self, niveau: u8) -> bool {
+        self.hauteur * f32::from(niveau + 1) > HAUTEUR_OEIL && !self.terrassement.is_some_and(|x| x.creuse)
+    }
+
     /// Écrit l'objet, après son identifiant.
     pub(super) fn ecrire(&self, w: &mut Writer, _: &Contenu) {
         w.u8(self.categorie as u8);
@@ -285,14 +360,17 @@ impl TypeConstruction {
         w.u16(self.batisseurs_min);
         w.f32(self.duree);
         w.f32(self.portee_materiaux);
-        w.u8(u8::from(self.franchissable)
-            | if self.emplacement.is_some() { 2 } else { 0 }
-            | if self.hopital.is_some() { 4 } else { 0 }
-            | if self.traitement.is_some() { 8 } else { 0 }
-            | if self.remise.is_some() { 16 } else { 0 }
-            | if self.depot.is_some() { 32 } else { 0 }
-            | if self.logement.is_some() { 64 } else { 0 }
-            | if self.atelier.is_some() { 128 } else { 0 });
+        w.u16(
+            u16::from(self.franchissable)
+                | if self.emplacement.is_some() { 2 } else { 0 }
+                | if self.hopital.is_some() { 4 } else { 0 }
+                | if self.traitement.is_some() { 8 } else { 0 }
+                | if self.remise.is_some() { 16 } else { 0 }
+                | if self.depot.is_some() { 32 } else { 0 }
+                | if self.logement.is_some() { 64 } else { 0 }
+                | if self.atelier.is_some() { 128 } else { 0 }
+                | if self.terrassement.is_some() { 256 } else { 0 },
+        );
         if let Some(e) = self.emplacement {
             w.f32(e.portee);
             w.u8(e.gabarit as u8);
@@ -310,18 +388,10 @@ impl TypeConstruction {
             w.f32(a.rayon);
         }
         if let Some(t) = self.traitement {
-            for v in [t.debit, t.portee, t.fumee, t.moral] {
-                w.f32(v);
-            }
-            w.u32(t.capacite.unwrap_or(0));
-            match t.combustible {
-                Some((r, q)) => {
-                    w.u8(1);
-                    w.u16(r.0);
-                    w.f32(q);
-                }
-                None => w.u8(0),
-            }
+            t.ecrire(w);
+        }
+        if let Some(x) = self.terrassement {
+            x.ecrire(w);
         }
         if let Some(m) = self.remise {
             w.u8(m as u8);
@@ -369,7 +439,10 @@ impl TypeConstruction {
         let batisseurs_min = r.u16()?;
         let duree = fini(r)?;
         let portee_materiaux = fini(r)?;
-        let drapeaux = r.u8()?;
+        let drapeaux = r.u16()?;
+        if drapeaux & !511 != 0 {
+            return Err(Invalid);
+        }
         let emplacement = if drapeaux & 2 != 0 {
             let portee = fini(r)?;
             if portee <= 0.0 {
@@ -396,31 +469,12 @@ impl TypeConstruction {
         if atelier.is_some_and(|a| a.postes == 0 || a.rayon <= 0.0) {
             return Err(Invalid);
         }
-        let traitement = if drapeaux & 8 != 0 {
-            let (debit, portee, fumee, moral) = (fini(r)?, fini(r)?, fini(r)?, fini(r)?);
-            let capacite = match r.u32()? {
-                0 => None,
-                n => Some(n),
-            };
-            let combustible = match r.u8()? {
-                0 => None,
-                1 => {
-                    let x = ressource(r, c)?;
-                    let q = fini(r)?;
-                    if q <= 0.0 {
-                        return Err(Invalid);
-                    }
-                    Some((x, q))
-                }
-                _ => return Err(Invalid),
-            };
-            if debit <= 0.0 || portee <= 0.0 || fumee < 0.0 || moral < 0.0 {
-                return Err(Invalid);
-            }
-            Some(Traitement { debit, portee, combustible, capacite, fumee, moral })
-        } else {
-            None
-        };
+        let traitement = if drapeaux & 8 != 0 { Some(Traitement::lire(r, c)?) } else { None };
+        let terrassement = if drapeaux & 256 != 0 { Some(Terrassement::lire(r)?) } else { None };
+        // Des flancs qui tiennent dans sa largeur, et le passage fermé : on ne le franchit pas sans s'y entasser.
+        if terrassement.is_some_and(|x| x.flanc > largeur / 2.0 || drapeaux & 1 != 0) {
+            return Err(Invalid);
+        }
         let remise = match drapeaux & 16 {
             0 => None,
             _ => Some(match r.u8()? {
@@ -448,9 +502,9 @@ impl TypeConstruction {
         if depot.is_some_and(|rayon| rayon <= 0.0) {
             return Err(Invalid);
         }
-        // Une remise en état ne s'empile pas.
+        // Ni une remise en état ni un terrassement ne s'empile.
         let valide = solide
-            && (remise.is_none() || niveaux == 1)
+            && (niveaux == 1 || (remise.is_none() && terrassement.is_none()))
             && [longueur, largeur, hauteur].iter().all(|v| *v > 0.0)
             && (1..=MAX_NIVEAUX).contains(&niveaux)
             && !batisseurs.is_empty()
@@ -474,6 +528,7 @@ impl TypeConstruction {
             duree,
             portee_materiaux,
             franchissable: drapeaux & 1 != 0,
+            terrassement,
             emplacement,
             hopital,
             logement,

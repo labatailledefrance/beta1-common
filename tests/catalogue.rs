@@ -10,10 +10,10 @@ use beta1_common::catalogue::{
     MAX_EFFECTIF_FORMATION, MAX_POCHES, Motorisation, MunitionArme, NavireInitial, Obstacle, Oceans, PartEssence,
     Passage, Plan, PocheInitiale, PontEnvol, Porte, Propulsion, Provisions, Ravitailleur, Recette, Redemarrage,
     Regiment, ReglesColons, ReglesCrateres, ReglesFeu, ReglesGravats, ReglesSante, Remise, Reparation, Repas, Scenario,
-    SiteInitial, SnleInitial, Solidite, SousEtage, StocksLieux, SurchargeMaree, Textes, TirIndirect, Traitement,
-    TypeAeronef, TypeArme, TypeBombe, TypeCombustible, TypeConstruction, TypeConteneur, TypeEmballage, TypeEssence,
-    TypeFormation, TypeLieu, TypeNavire, TypeOuvrage, TypePeuplement, TypeRessource, TypeTrain, TypeUnite, TypeZombie,
-    UniteCompte, VoilureFixe, Voiture, VueDeNuit,
+    SiteInitial, SnleInitial, Solidite, SousEtage, StocksLieux, SurchargeMaree, Terrassement, Textes, TirIndirect,
+    Traitement, Travaux, TypeAeronef, TypeArme, TypeBombe, TypeCombustible, TypeConstruction, TypeConteneur,
+    TypeEmballage, TypeEssence, TypeFormation, TypeLieu, TypeNavire, TypeOuvrage, TypePeuplement, TypeRessource,
+    TypeTrain, TypeUnite, TypeZombie, UniteCompte, VoilureFixe, Voiture, VueDeNuit,
 };
 use beta1_common::emprise::{Emprise, genent};
 use beta1_common::geo::{Pos, TileId};
@@ -119,6 +119,7 @@ fn solidite(points: f32) -> Solidite {
 }
 
 /// Un incinérateur et une fosse commune (A-16).
+const TRANCHEE: Terrassement = Terrassement { creuse: true, flanc: 1.0 };
 const FOUR: Traitement =
     Traitement { debit: 30.0, portee: 4000.0, combustible: None, capacite: None, fumee: 1000.0, moral: 2.5 };
 const FOSSE: Traitement =
@@ -449,6 +450,7 @@ fn contenu() -> Contenu {
                     gue: 1.2,
                     fret: Some(Fret { masse: 2000.0, volume: 6000.0, citerne: 0.0, debit: 50.0, levage: 90.0 }),
                     depannage: Some(Depannage { classes: vec![IdItineraire(0)], vitesse: 11.0, attelage: 60.0 }),
+                    travaux: Some(Travaux { bras: 10, consommation: 0.005 }),
                     reparation: Reparation {
                         cout: vec![(IdRessource(0), 4.0), (IdRessource(1), 800.0)],
                         duree: 1800.0,
@@ -685,6 +687,7 @@ fn contenu() -> Contenu {
                 duree: 600.0,
                 portee_materiaux: 300.0,
                 franchissable: false,
+                terrassement: Some(TRANCHEE),
                 emplacement: None,
                 hopital: None,
                 logement: None,
@@ -709,6 +712,7 @@ fn contenu() -> Contenu {
                 duree: 1800.0,
                 portee_materiaux: 0.0,
                 franchissable: true,
+                terrassement: None,
                 emplacement: Some(Emplacement { portee: 300.0, gabarit: Gabarit::GrosPorteur }),
                 hopital: Some(Hopital { lits: 4, rayon: 40.0 }),
                 logement: Some(Logement { places: 12, rayon: 15.0 }),
@@ -733,6 +737,7 @@ fn contenu() -> Contenu {
                 duree: 900.0,
                 portee_materiaux: 50.0,
                 franchissable: false,
+                terrassement: None,
                 emplacement: None,
                 hopital: None,
                 logement: None,
@@ -1134,11 +1139,15 @@ fn aller_retour() {
     assert_eq!(d.constructions()[2].solidite, solidite(20_000.0));
     assert_eq!(d.constructions()[2].obstacle, Obstacle { cout: 4, traversee: Some(0.2) });
     assert_eq!([0, 1, 2].map(|k| d.constructions()[k].depot), [None, Some(40.0), None]);
+    assert_eq!([0, 1, 2].map(|k| d.constructions()[k].terrassement), [Some(TRANCHEE), None, None]);
+    // Une personne vaut un bâtisseur ; un engin du génie, plusieurs.
+    assert_eq!([0, 2].map(|k| d.unite(IdUnite(k)).map(|u| u.bras())), [Some(1), Some(10)]);
     // Franchissable et plus haute que l'œil, elle passe par-dessus les autres : plus rien ne se gêne.
     let mur = &d.constructions()[0];
     let filet = TypeConstruction { franchissable: true, ..mur.clone() };
     let ici = Emprise::de(mur, Pos::new(144, 6830, 0.0, 0.0), 0);
     assert!(!mur.par_dessus() && genent((mur, &ici), (mur, &ici)));
+    assert!(mur.ferme_le_passage() && !filet.ferme_le_passage());
     assert!(filet.par_dessus() && !genent((mur, &ici), (&filet, &ici)));
     assert_eq!(d.zombie(IdZombie(0)).map(|z| z.coups), Some(1.0));
     // Un tas deux fois plus haut : quatre fois plus de zombies et de corps.
@@ -1242,6 +1251,12 @@ fn refus() {
         |c| depannage(c).classes = vec![IdItineraire(0), IdItineraire(0)],
         |c| depannage(c).vitesse = 0.0,
         |c| depannage(c).attelage = -1.0,
+        // Engin du génie, fossé et talus : flancs plus larges que lui, empilé, ou franchissable.
+        |c| c.unites[2].vehicule.as_mut().unwrap().travaux = Some(Travaux { bras: 2, consommation: -1.0 }),
+        |c| c.constructions[0].terrassement = Some(Terrassement { flanc: 0.0, ..TRANCHEE }),
+        |c| c.constructions[0].terrassement = Some(Terrassement { flanc: 1.3, ..TRANCHEE }),
+        |c| c.constructions[1].terrassement = Some(TRANCHEE),
+        |c| c.constructions[2].terrassement = Some(Terrassement { flanc: 0.2, ..TRANCHEE }),
         |c| c.unites[2].vehicule.as_mut().unwrap().reparation.duree = 0.0,
         |c| c.unites[2].vehicule.as_mut().unwrap().reparation.cout[0].1 = 0.0,
         |c| c.unites[2].vehicule.as_mut().unwrap().reparation.cout.reverse(),
