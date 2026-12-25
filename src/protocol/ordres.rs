@@ -259,11 +259,13 @@ pub enum RefusChantier {
     /// Un pont du génie qui ne tient pas là ([`crate::pont`]) : un pont d'assaut sans terre à ses deux bouts, un module
     /// flottant hors de l'eau douce, ou qui ne touche ni la berge ni un autre module.
     Appui = 8,
+    /// Un tronçon de piste sommaire sur un relief trop en pente ([`crate::piste::sommaire::denivele`]).
+    Pente = 9,
 }
 
 impl RefusChantier {
     /// Tous les refus, dans l'ordre de leur code.
-    pub const TOUS: [RefusChantier; 9] = [
+    pub const TOUS: [RefusChantier; 10] = [
         RefusChantier::Inconnu,
         RefusChantier::Terrain,
         RefusChantier::Occupee,
@@ -273,6 +275,7 @@ impl RefusChantier {
         RefusChantier::Rien,
         RefusChantier::Cratere,
         RefusChantier::Appui,
+        RefusChantier::Pente,
     ];
 }
 

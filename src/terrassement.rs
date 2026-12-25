@@ -54,6 +54,7 @@ mod tests {
             franchissable: false,
             terrassement: Some(Terrassement { creuse, flanc: 1.0 }),
             pont: None,
+            piste: None,
             emplacement: None,
             hopital: None,
             logement: None,
@@ -63,7 +64,7 @@ mod tests {
             traitement: None,
             remise: None,
             solidite: Solidite { points: 1.0, seuils: [1.0, 2.0], demontage: 0.5, recuperation: 0.0 },
-            obstacle: Obstacle { cout: 40, traversee: None },
+            obstacle: Obstacle { cout: 40, traversee: None, porte: false },
             depot: None,
         }
     }
