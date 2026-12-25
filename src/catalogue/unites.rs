@@ -169,6 +169,9 @@ pub struct Motorisation {
     /// Fret : ce qu'il emporte en plus de ses passagers et des munitions de ses armes ;
     /// `None` : rien (un blindé). Un véhicule qui a du fret est un véhicule logistique.
     pub fret: Option<Fret>,
+    /// Ce que porte son fret quand il entre en jeu (travures d'un poseur de pont) : (ressource, quantité), ressources
+    /// strictement croissantes ; vide sans fret.
+    pub dotation: Vec<(IdRessource, f32)>,
     /// Dépanneur : ce qu'il remorque ; `None` : rien.
     pub depannage: Option<Depannage>,
     /// Engin du génie : ce qu'il vaut sur un chantier ; `None` : il n'y travaille pas.
@@ -342,6 +345,7 @@ impl TypeUnite {
                     w.f32(x);
                 }
                 ecrire_fret(w, &v.fret);
+                ecrire_lots(w, &v.dotation);
                 ecrire_depannage(w, &v.depannage);
                 ecrire_travaux(w, v.travaux);
                 ecrire_lots(w, &v.reparation.cout);
@@ -401,6 +405,7 @@ impl TypeUnite {
                 let souffle = [fini(r)?, fini(r)?];
                 let gue = fini(r)?;
                 let fret = lire_fret(r)?;
+                let dotation = lire_lots(r, c)?;
                 let depannage = lire_depannage(r, c)?;
                 let travaux = lire_travaux(r)?;
                 let reparation = Reparation { cout: lire_lots(r, c)?, duree: fini(r)? };
@@ -413,6 +418,7 @@ impl TypeUnite {
                     && 0.0 < souffle[0]
                     && souffle[0] <= souffle[1]
                     && reparation.duree > 0.0
+                    && (fret.is_some() || dotation.is_empty())
                     && largeur <= longueur;
                 if !valide {
                     return Err(Invalid);
@@ -432,6 +438,7 @@ impl TypeUnite {
                     souffle,
                     gue,
                     fret,
+                    dotation,
                     depannage,
                     travaux,
                     reparation,

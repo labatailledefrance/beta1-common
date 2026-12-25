@@ -5,6 +5,7 @@
 //! - [`catalogue`] : catalogue compilé (types, scénarios, textes), serveur → client au handshake ;
 //! - [`affichage`] : affichage compilé (styles régionaux), hors du hash d'état, serveur → client au handshake ;
 //! - [`emprise`] : emprise au sol d'une construction, recouvrements, cases touchées (serveur et client) ;
+//! - [`pont`] : ponts du génie, où ils tiennent et ce qui les suit (serveur et client, A-08) ;
 //! - [`terrassement`] : relief d'un fossé ou d'un talus du génie (serveur et client, B-05) ;
 //! - [`carte`] : carte de fond, pyramide de tuiles de 250 × 250 pixels (chaîne → client) ;
 //! - [`geo`] : positions (tile de 1 km + position locale f32 centrée, C-01) ;
@@ -53,6 +54,7 @@ pub mod monde;
 pub mod nucleaire;
 pub mod paquets;
 pub mod piste;
+pub mod pont;
 pub mod protocol;
 pub mod rails;
 pub mod rng;

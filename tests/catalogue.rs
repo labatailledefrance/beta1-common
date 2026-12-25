@@ -8,12 +8,12 @@ use beta1_common::catalogue::{
     IdCombustible, IdConstruction, IdFormation, IdItineraire, IdNavire, IdRecette, IdRegiment, IdRessource, IdTrain,
     IdUnite, IdZombie, Instruction, Inventaire, LONGUEUR_VOITURE_MAX, LargageEau, LargageFret, LienMer, Logement,
     MAX_EFFECTIF_FORMATION, MAX_POCHES, Motorisation, MunitionArme, NavireInitial, Obstacle, Oceans, PartEssence,
-    Passage, Plan, PocheInitiale, PontEnvol, Porte, Propulsion, Provisions, Ravitailleur, Recette, Redemarrage,
-    Regiment, ReglesColons, ReglesCrateres, ReglesFeu, ReglesGravats, ReglesSante, Remise, Reparation, Repas, Scenario,
-    SiteInitial, SnleInitial, Solidite, SousEtage, StocksLieux, SurchargeMaree, Terrassement, Textes, TirIndirect,
-    Traitement, Travaux, TypeAeronef, TypeArme, TypeBombe, TypeCombustible, TypeConstruction, TypeConteneur,
-    TypeEmballage, TypeEssence, TypeFormation, TypeLieu, TypeNavire, TypeOuvrage, TypePeuplement, TypeRessource,
-    TypeTrain, TypeUnite, TypeZombie, UniteCompte, VoilureFixe, Voiture, VueDeNuit,
+    Passage, Plan, PocheInitiale, PontDuGenie, PontEnvol, Porte, Propulsion, Provisions, Ravitailleur, Recette,
+    Redemarrage, Regiment, ReglesColons, ReglesCrateres, ReglesEaux, ReglesFeu, ReglesGravats, ReglesSante, Remise,
+    Reparation, Repas, Scenario, SiteInitial, SnleInitial, Solidite, SousEtage, StocksLieux, SurchargeMaree,
+    Terrassement, Textes, TirIndirect, Traitement, Travaux, TypeAeronef, TypeArme, TypeBombe, TypeCombustible,
+    TypeConstruction, TypeConteneur, TypeEmballage, TypeEssence, TypeFormation, TypeLieu, TypeNavire, TypeOuvrage,
+    TypePeuplement, TypeRessource, TypeTrain, TypeUnite, TypeZombie, UniteCompte, VoilureFixe, Voiture, VueDeNuit,
 };
 use beta1_common::emprise::{Emprise, genent};
 use beta1_common::geo::{Pos, TileId};
@@ -28,6 +28,7 @@ const ABRI: Abri = Abri { menace: 1.0, rayon_menace: 60.0, pertes: 0.5, portee: 
 /// Règles des gravats (B-02).
 const GRAVATS: ReglesGravats = ReglesGravats { etalement: 0.3, hauteur: 1.5, cout: 40 };
 /// Règles des cratères (B-05).
+const EAUX: ReglesEaux = ReglesEaux { gue: 6.0, allure: 0.4 };
 const CRATERES: ReglesCrateres = ReglesCrateres { profondeur: 0.4, levre: 0.1, etendue: 1.6, bande: 12.0 };
 /// Règles des colons (A-15).
 const COLONS: ReglesColons = ReglesColons {
@@ -449,6 +450,7 @@ fn contenu() -> Contenu {
                     souffle: [15.0, 40.0],
                     gue: 1.2,
                     fret: Some(Fret { masse: 2000.0, volume: 6000.0, citerne: 0.0, debit: 50.0, levage: 90.0 }),
+                    dotation: vec![(IdRessource(1), 2.0)],
                     depannage: Some(Depannage { classes: vec![IdItineraire(0)], vitesse: 11.0, attelage: 60.0 }),
                     travaux: Some(Travaux { bras: 10, consommation: 0.005 }),
                     reparation: Reparation {
@@ -688,6 +690,7 @@ fn contenu() -> Contenu {
                 portee_materiaux: 300.0,
                 franchissable: false,
                 terrassement: Some(TRANCHEE),
+                pont: None,
                 emplacement: None,
                 hopital: None,
                 logement: None,
@@ -713,6 +716,7 @@ fn contenu() -> Contenu {
                 portee_materiaux: 0.0,
                 franchissable: true,
                 terrassement: None,
+                pont: None,
                 emplacement: Some(Emplacement { portee: 300.0, gabarit: Gabarit::GrosPorteur }),
                 hopital: Some(Hopital { lits: 4, rayon: 40.0 }),
                 logement: Some(Logement { places: 12, rayon: 15.0 }),
@@ -738,6 +742,7 @@ fn contenu() -> Contenu {
                 portee_materiaux: 50.0,
                 franchissable: false,
                 terrassement: None,
+                pont: None,
                 emplacement: None,
                 hopital: None,
                 logement: None,
@@ -804,6 +809,7 @@ fn contenu() -> Contenu {
         feu: Some(FEU),
         gravats: Some(GRAVATS),
         crateres: Some(CRATERES),
+        eaux: Some(EAUX),
         colons: Some(COLONS),
         oceans: Some(oceans()),
         // Un port, plus gardé s'il est de commerce, tenu par la légion seule ; un camp d'entraînement.
@@ -1140,6 +1146,7 @@ fn aller_retour() {
     assert_eq!(d.constructions()[2].obstacle, Obstacle { cout: 4, traversee: Some(0.2) });
     assert_eq!([0, 1, 2].map(|k| d.constructions()[k].depot), [None, Some(40.0), None]);
     assert_eq!([0, 1, 2].map(|k| d.constructions()[k].terrassement), [Some(TRANCHEE), None, None]);
+    assert_eq!(d.eaux(), Some(&EAUX));
     // Une personne vaut un bâtisseur ; un engin du génie, plusieurs.
     assert_eq!([0, 2].map(|k| d.unite(IdUnite(k)).map(|u| u.bras())), [Some(1), Some(10)]);
     // Franchissable et plus haute que l'œil, elle passe par-dessus les autres : plus rien ne se gêne.
@@ -1208,6 +1215,25 @@ fn une_fosse_commune_ne_se_demonte_pas() {
     assert_eq!(demontables, [true, true, false], "ni site, incinérateur, fosse");
 }
 
+/// Un pont du génie se franchit, et ne passe pas par-dessus les autres constructions.
+#[test]
+fn ponts_du_genie() {
+    let avec = |pont: PontDuGenie, f: &dyn Fn(&mut TypeConstruction)| {
+        let mut c = contenu();
+        let t = &mut c.constructions[1];
+        (t.pont, t.remise, t.hauteur) = (Some(pont), None, 1.0);
+        f(t);
+        Catalogue::new(c)
+    };
+    for pont in [PontDuGenie::Assaut, PontDuGenie::Flottant] {
+        let lu = Catalogue::decode(avec(pont, &|_| {}).unwrap().octets()).unwrap();
+        let t = &lu.constructions()[1];
+        assert_eq!((t.pont, t.ferme_le_passage(), t.par_dessus()), (Some(pont), false, false));
+        assert!(avec(pont, &|t| t.niveaux = 2).is_err() && avec(pont, &|t| t.franchissable = false).is_err());
+        assert!(avec(pont, &|t| t.remise = Some(Remise::Cratere)).is_err());
+    }
+}
+
 #[test]
 fn allure_selon_la_meteo() {
     use beta1_common::protocol::MeteoLocale;
@@ -1252,11 +1278,16 @@ fn refus() {
         |c| depannage(c).vitesse = 0.0,
         |c| depannage(c).attelage = -1.0,
         // Engin du génie, fossé et talus : flancs plus larges que lui, empilé, ou franchissable.
+        |c| c.unites[2].vehicule.as_mut().unwrap().fret = None,
+        |c| c.unites[2].vehicule.as_mut().unwrap().dotation[0].1 = 0.0,
         |c| c.unites[2].vehicule.as_mut().unwrap().travaux = Some(Travaux { bras: 2, consommation: -1.0 }),
         |c| c.constructions[0].terrassement = Some(Terrassement { flanc: 0.0, ..TRANCHEE }),
         |c| c.constructions[0].terrassement = Some(Terrassement { flanc: 1.3, ..TRANCHEE }),
         |c| c.constructions[1].terrassement = Some(TRANCHEE),
         |c| c.constructions[2].terrassement = Some(Terrassement { flanc: 0.2, ..TRANCHEE }),
+        // Un pont du génie : on y passe, et il ne remet rien en état.
+        |c| c.constructions[0].pont = Some(PontDuGenie::Assaut),
+        |c| c.constructions[1].pont = Some(PontDuGenie::Flottant),
         |c| c.unites[2].vehicule.as_mut().unwrap().reparation.duree = 0.0,
         |c| c.unites[2].vehicule.as_mut().unwrap().reparation.cout[0].1 = 0.0,
         |c| c.unites[2].vehicule.as_mut().unwrap().reparation.cout.reverse(),
@@ -1288,6 +1319,8 @@ fn refus() {
         // Cratère sans profondeur, bourrelet sans étendue, bande sans nombre.
         |c| c.crateres = Some(ReglesCrateres { profondeur: 0.0, ..CRATERES }),
         |c| c.crateres = Some(ReglesCrateres { etendue: 1.0, ..CRATERES }),
+        |c| c.eaux = Some(ReglesEaux { gue: -1.0, ..EAUX }),
+        |c| c.eaux = Some(ReglesEaux { allure: 0.0, ..EAUX }),
         |c| c.crateres = Some(ReglesCrateres { bande: f32::NAN, ..CRATERES }),
         // Colons sans logement, trajet plus court que la ligne droite, vivres inconnus, trop à bord.
         |c| c.colons = Some(ReglesColons { surface: 0.0, ..COLONS }),

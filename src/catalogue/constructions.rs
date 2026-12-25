@@ -65,6 +65,8 @@ pub struct TypeConstruction {
     pub franchissable: bool,
     /// Fossé ou talus (B-05) : bâti, il change le relief au lieu de se dresser dessus.
     pub terrassement: Option<Terrassement>,
+    /// Pont du génie (A-08) : bâti, on passe par-dessus ce qu'il enjambe.
+    pub pont: Option<PontDuGenie>,
     /// Emplacement d'avion : où stationne un avion, rattaché à une piste (bases aériennes).
     pub emplacement: Option<Emplacement>,
     /// Hôpital de campagne : on y opère les blessés graves (A-18).
@@ -126,6 +128,25 @@ impl Terrassement {
     }
 }
 
+/// Ce qui porte un pont du génie (A-08) : où il tient est dans [`crate::pont`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum PontDuGenie {
+    /// Pont d'assaut : d'un seul tenant, posé sur la terre par ses deux bouts.
+    Assaut = 1,
+    /// Pont flottant : des modules bout à bout, depuis la berge, sur l'eau douce.
+    Flottant = 2,
+}
+
+impl PontDuGenie {
+    fn lire(r: &mut Reader<'_>) -> Result<PontDuGenie> {
+        match r.u8()? {
+            1 => Ok(PontDuGenie::Assaut),
+            2 => Ok(PontDuGenie::Flottant),
+            _ => Err(Invalid),
+        }
+    }
+}
+
 /// Barre de vie d'une construction (CONSTRUCTIONS.md) : ce qui l'entame, et son démontage.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Solidite {
@@ -154,6 +175,19 @@ pub enum Remise {
     Mairie = 4,
     /// Voie : les coupures des voies ferrées sous son emprise sont réparées, et leurs cratères comblés.
     Voie = 5,
+}
+
+impl Remise {
+    fn lire(r: &mut Reader<'_>) -> Result<Remise> {
+        match r.u8()? {
+            1 => Ok(Remise::Cratere),
+            2 => Ok(Remise::Pont),
+            3 => Ok(Remise::Gravats),
+            4 => Ok(Remise::Mairie),
+            5 => Ok(Remise::Voie),
+            _ => Err(Invalid),
+        }
+    }
 }
 
 /// Ce qu'un site de traitement des corps a de plus qu'une autre construction (A-16) : bâti, il est
@@ -369,7 +403,8 @@ impl TypeConstruction {
                 | if self.depot.is_some() { 32 } else { 0 }
                 | if self.logement.is_some() { 64 } else { 0 }
                 | if self.atelier.is_some() { 128 } else { 0 }
-                | if self.terrassement.is_some() { 256 } else { 0 },
+                | if self.terrassement.is_some() { 256 } else { 0 }
+                | if self.pont.is_some() { 512 } else { 0 },
         );
         if let Some(e) = self.emplacement {
             w.f32(e.portee);
@@ -392,6 +427,9 @@ impl TypeConstruction {
         }
         if let Some(x) = self.terrassement {
             x.ecrire(w);
+        }
+        if let Some(p) = self.pont {
+            w.u8(p as u8);
         }
         if let Some(m) = self.remise {
             w.u8(m as u8);
@@ -440,7 +478,7 @@ impl TypeConstruction {
         let duree = fini(r)?;
         let portee_materiaux = fini(r)?;
         let drapeaux = r.u16()?;
-        if drapeaux & !511 != 0 {
+        if drapeaux & !1023 != 0 {
             return Err(Invalid);
         }
         let emplacement = if drapeaux & 2 != 0 {
@@ -475,17 +513,8 @@ impl TypeConstruction {
         if terrassement.is_some_and(|x| x.flanc > largeur / 2.0 || drapeaux & 1 != 0) {
             return Err(Invalid);
         }
-        let remise = match drapeaux & 16 {
-            0 => None,
-            _ => Some(match r.u8()? {
-                1 => Remise::Cratere,
-                2 => Remise::Pont,
-                3 => Remise::Gravats,
-                4 => Remise::Mairie,
-                5 => Remise::Voie,
-                _ => return Err(Invalid),
-            }),
-        };
+        let pont = if drapeaux & 512 != 0 { Some(PontDuGenie::lire(r)?) } else { None };
+        let remise = if drapeaux & 16 != 0 { Some(Remise::lire(r)?) } else { None };
         let solidite =
             Solidite { points: fini(r)?, seuils: [fini(r)?, fini(r)?], demontage: fini(r)?, recuperation: fini(r)? };
         let solide = solidite.points > 0.0
@@ -502,9 +531,10 @@ impl TypeConstruction {
         if depot.is_some_and(|rayon| rayon <= 0.0) {
             return Err(Invalid);
         }
-        // Ni une remise en état ni un terrassement ne s'empile.
+        // Ni une remise en état, ni un terrassement, ni un pont ne s'empile ; on passe sur un pont, qui n'est rien d'autre.
         let valide = solide
-            && (niveaux == 1 || (remise.is_none() && terrassement.is_none()))
+            && (niveaux == 1 || (remise.is_none() && terrassement.is_none() && pont.is_none()))
+            && (pont.is_none() || (drapeaux & 1 != 0 && remise.is_none()))
             && [longueur, largeur, hauteur].iter().all(|v| *v > 0.0)
             && (1..=MAX_NIVEAUX).contains(&niveaux)
             && !batisseurs.is_empty()
@@ -529,6 +559,7 @@ impl TypeConstruction {
             portee_materiaux,
             franchissable: drapeaux & 1 != 0,
             terrassement,
+            pont,
             emplacement,
             hopital,
             logement,

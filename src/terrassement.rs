@@ -53,6 +53,7 @@ mod tests {
             portee_materiaux: 0.0,
             franchissable: false,
             terrassement: Some(Terrassement { creuse, flanc: 1.0 }),
+            pont: None,
             emplacement: None,
             hopital: None,
             logement: None,
