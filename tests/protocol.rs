@@ -477,6 +477,9 @@ fn zombies_au_depart() {
     let antilles = TileId::from_zone(1, 650, 1790).unwrap_or(brest);
     assert_eq!(d.zombies(antilles, 1000), 0, "outre-mer : zone non peuplée");
     assert_eq!(d.zombies(TileId { ix: 200 * 2048, iy: 0 }, 1000), 0);
+    // Le pays est tombé là même où personne n'habite, et où la densité est nulle.
+    assert!(d.tombee(brest) && Depart { densite: 0.0, ..depart() }.tombee(brest));
+    assert!(!d.tombee(TileId { ix: 102, iy: 6847 }) && !d.tombee(TileId { ix: 200 * 2048, iy: 0 }));
 }
 
 #[test]
