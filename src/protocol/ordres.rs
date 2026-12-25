@@ -14,6 +14,9 @@ pub enum Destination {
     /// Auprès d'une unité (son numéro) : le véhicule s'arrête près d'elle et la ravitaille,
     /// en dépôt mobile, elle et celles qui l'entourent.
     Unite(u32),
+    /// Nulle part : il garde tout à bord, et tient sur place. Un avion de transport attend ainsi, chargé, un ordre de
+    /// largage. Pas en navette.
+    ABord,
 }
 
 /// Points de passage au plus d'un [`Parcours`].
@@ -801,6 +804,8 @@ pub(super) const VERS_POINT: u8 = 1;
 
 pub(super) const VERS_UNITE: u8 = 2;
 
+pub(super) const VERS_A_BORD: u8 = 3;
+
 impl Parcours {
     /// Un octet (le nombre de points, et la boucle dans le bit de poids fort), puis les points.
     pub(super) fn ecrire(&self, w: &mut Writer) {
@@ -850,6 +855,7 @@ codec_enum!(Destination {
     VERS_DEPOT => Depot(n: Varint),
     VERS_POINT => Point(p: Position),
     VERS_UNITE => Unite(n: Varint),
+    VERS_A_BORD => ABord(),
 });
 
 codec_struct!(ElementPose { construction: U16, pos: Position, cap: U8, niveau: U8 }
@@ -1013,13 +1019,11 @@ impl Codec for Consigne {
             CONSIGNE_RAVITAILLER => Consigne::Ravitailler { unite: Varint::lire(r)?, depot: Varint::lire(r)? },
             c @ (CONSIGNE_CHARGER | CONSIGNE_NAVETTE) => {
                 let (depot, ressource, quantite) = (Varint::lire(r)?, r.u16()?, Quantite::lire(r)?);
-                Consigne::Charger {
-                    depot,
-                    ressource,
-                    quantite,
-                    vers: Destination::lire(r)?,
-                    navette: c == CONSIGNE_NAVETTE,
+                let (vers, navette) = (Destination::lire(r)?, c == CONSIGNE_NAVETTE);
+                if navette && vers == Destination::ABord {
+                    return Err(Invalid);
                 }
+                Consigne::Charger { depot, ressource, quantite, vers, navette }
             }
             CONSIGNE_DETACHER => Consigne::Detacher,
             CONSIGNE_RATTACHER => Consigne::Rattacher { formation: Varint::lire(r)? },
