@@ -521,6 +521,16 @@ pub enum Consigne {
     },
     /// Un dépanneur dételle sur place le véhicule qu'il remorque, puis tient. Les autres l'ignorent.
     Deteler,
+    /// Remettre en route un véhicule civil abandonné (SYSTEMES, véhicules civils trouvés) : les unités à pied vont à
+    /// l'épave, si elle peut repartir ([`Epave::trouvee`](crate::epaves::Epave::trouvee)) ; la première y travaille, puis
+    /// toutes montent à bord du véhicule, qui rejoint sa formation. Batterie à plat, il leur faut un véhicule en état de
+    /// rouler à côté. Les autres l'ignorent.
+    RemettreEnRoute {
+        /// Son centre, dans la tile qui la sème : elles y vont, même si le serveur ne simule pas encore cette tile.
+        pos: Pos,
+        /// Son rang parmi celles de cette tile ([`semer`](crate::epaves::semer)).
+        epave: u32,
+    },
     /// Éteindre le feu autour de `zone` (A-06), à [`RAYON_INCENDIE`] m au plus, végétation et
     /// bâtiments : les unités qui ont une lance à incendie vont aux flammes les plus proches, les
     /// arrosent à portée, et recommencent tant qu'il y en a ; à court d'eau, elles tiennent. Les
@@ -621,6 +631,7 @@ impl Consigne {
             Consigne::Parcourir(_) => CONSIGNE_PARCOURIR,
             Consigne::Depanner { .. } => CONSIGNE_DEPANNER,
             Consigne::Deteler => CONSIGNE_DETELER,
+            Consigne::RemettreEnRoute { .. } => CONSIGNE_REMETTRE_EN_ROUTE,
             Consigne::Eteindre { .. } => CONSIGNE_ETEINDRE,
             Consigne::Installer { .. } => CONSIGNE_INSTALLER,
             Consigne::Mobiliser { .. } => CONSIGNE_MOBILISER,
@@ -643,6 +654,7 @@ impl Consigne {
             Consigne::Patrouiller(p) => Some(p.centre),
             Consigne::Parcourir(p) => p.points.first().copied(),
             Consigne::MissionDeFeu { centre, .. } => Some(*centre),
+            Consigne::RemettreEnRoute { pos, .. } => Some(*pos),
             Consigne::Transborder { plage, .. } => Some(*plage),
             _ => None,
         }
@@ -751,8 +763,11 @@ pub const CONSIGNE_INSTRUIRE: u8 = 32;
 /// Genre de [`Consigne::Produire`].
 pub const CONSIGNE_PRODUIRE: u8 = 33;
 
-/// Genre de [`Consigne::Fret`] (le plus grand).
+/// Genre de [`Consigne::Fret`].
 pub const CONSIGNE_FRET: u8 = 34;
+
+/// Genre de [`Consigne::RemettreEnRoute`] (le plus grand).
+pub const CONSIGNE_REMETTRE_EN_ROUTE: u8 = 35;
 
 pub(super) const VERS_DEPOT: u8 = 0;
 
@@ -855,6 +870,10 @@ impl Codec for Consigne {
                 w.tile(*tile);
                 w.varint(*batiment);
             }
+            Consigne::RemettreEnRoute { pos, epave } => {
+                w.pos(*pos);
+                w.varint(u64::from(*epave));
+            }
             Consigne::Patrouiller(p) => p.ecrire(w),
             Consigne::Parcourir(p) => p.ecrire(w),
             Consigne::Frapper { de, a } | Consigne::Larguer { de, a } => {
@@ -931,6 +950,7 @@ impl Codec for Consigne {
             CONSIGNE_DEPANNER => Consigne::Depanner { vehicule: Varint::lire(r)? },
             CONSIGNE_DETELER => Consigne::Deteler,
             CONSIGNE_ENTRER => Consigne::Entrer { tile: r.tile()?, batiment: r.varint()? },
+            CONSIGNE_REMETTRE_EN_ROUTE => Consigne::RemettreEnRoute { pos: r.pos()?, epave: Varint::lire(r)? },
             CONSIGNE_PATROUILLER => Consigne::Patrouiller(Patrouille::lire(r)?),
             CONSIGNE_PARCOURIR => Consigne::Parcourir(Parcours::lire(r, 2..=MAX_POINTS_PARCOURS)?),
             CONSIGNE_FRAPPER => Consigne::Frapper { de: r.pos()?, a: r.pos()? },

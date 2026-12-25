@@ -288,6 +288,9 @@ pub struct EtatVehicule {
     pub perte: u8,
     /// Remorquage.
     pub attelage: Attelage,
+    /// Personne à bord ne peut le conduire ([`Motorisation::conducteur`](crate::catalogue::Motorisation::conducteur)) :
+    /// il ne roule pas.
+    pub sans_conducteur: bool,
 }
 
 /// Ce que fait une unité (D-01) : l'ordre qu'elle suit, à l'étape où elle en est.
@@ -328,11 +331,13 @@ pub enum Tache {
     Eteindre = 15,
     /// S'instruit dans un camp.
     Instruire = 16,
+    /// Remet en route un véhicule abandonné.
+    RemettreEnRoute = 17,
 }
 
 impl Tache {
     /// Toutes, dans l'ordre de leur octet.
-    pub const TOUTES: [Tache; 17] = [
+    pub const TOUTES: [Tache; 18] = [
         Tache::Tenir,
         Tache::Rejoindre,
         Tache::Embarquer,
@@ -350,6 +355,7 @@ impl Tache {
         Tache::Depanner,
         Tache::Eteindre,
         Tache::Instruire,
+        Tache::RemettreEnRoute,
     ];
 }
 
@@ -539,7 +545,7 @@ impl Numerote for UniteVue {
             w.pos(b);
         }
         if let Some(v) = self.vehicule {
-            w.bytes(&[v.carburant, v.passagers, v.perte, v.attelage as u8]);
+            w.bytes(&[v.carburant, v.passagers, v.perte, v.attelage as u8 | u8::from(v.sans_conducteur) << 2]);
         }
         if n_mun > 0 {
             w.u8(n_mun as u8);
@@ -563,13 +569,14 @@ impl Numerote for UniteVue {
         let but = if d & 0x80 != 0 { Some(r.pos()?) } else { None };
         let vehicule = if d & 0x40 != 0 {
             let (carburant, passagers, perte) = (r.u8()?, r.u8()?, r.u8()?);
-            let attelage = match r.u8()? {
+            let etat = r.u8()?;
+            let attelage = match etat & !4 {
                 0 => Attelage::Libre,
                 1 => Attelage::Tracteur,
                 2 => Attelage::Remorque,
                 _ => return Err(Invalid),
             };
-            Some(EtatVehicule { carburant, passagers, perte, attelage })
+            Some(EtatVehicule { carburant, passagers, perte, attelage, sans_conducteur: etat & 4 != 0 })
         } else {
             None
         };

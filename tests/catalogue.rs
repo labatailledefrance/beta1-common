@@ -10,11 +10,11 @@ use beta1_common::catalogue::{
     MAX_EFFECTIF_FORMATION, MAX_POCHES, ModeleEpave, Motorisation, MunitionArme, NavireInitial, Obstacle, Oceans,
     PartEssence, Passage, Plan, PocheInitiale, PontDuGenie, PontEnvol, Porte, Propulsion, Provisions, Ravitailleur,
     Recette, Redemarrage, Regiment, ReglesColons, ReglesCrateres, ReglesEaux, ReglesEpaves, ReglesFeu, ReglesGravats,
-    ReglesSante, Remise, Reparation, Repas, Scenario, SiteInitial, SnleInitial, Solidite, SousEtage, StocksLieux,
-    SurchargeMaree, Terrassement, Textes, TirIndirect, Traitement, Travaux, TypeAeronef, TypeArme, TypeBombe,
-    TypeCombustible, TypeConstruction, TypeConteneur, TypeEmballage, TypeEssence, TypeFormation, TypeLieu, TypeNavire,
-    TypeOuvrage, TypePeuplement, TypeRessource, TypeTrain, TypeUnite, TypeZombie, UniteCompte, VoilureFixe, Voiture,
-    VueDeNuit,
+    ReglesSante, Remise, RemiseEnRoute, Reparation, Repas, Scenario, SiteInitial, SnleInitial, Solidite, SousEtage,
+    StocksLieux, SurchargeMaree, Terrassement, Textes, TirIndirect, Traitement, Travaux, TypeAeronef, TypeArme,
+    TypeBombe, TypeCombustible, TypeConstruction, TypeConteneur, TypeEmballage, TypeEssence, TypeFormation, TypeLieu,
+    TypeNavire, TypeOuvrage, TypePeuplement, TypeRessource, TypeTrain, TypeUnite, TypeZombie, UniteCompte, VoilureFixe,
+    Voiture, VueDeNuit,
 };
 use beta1_common::emprise::{Emprise, genent};
 use beta1_common::geo::{Pos, TileId};
@@ -40,6 +40,7 @@ fn epaves() -> ReglesEpaves {
         hauteur: 1.5,
         poids,
         pieces: 1,
+        unite: (poids > 5).then_some(IdUnite(2)),
     };
     ReglesEpaves {
         ecart: 40.0,
@@ -51,6 +52,18 @@ fn epaves() -> ReglesEpaves {
         cout: 4,
         ressource: IdRessource(5),
         modeles: vec![modele("epave-citadine", 9), modele("epave-berline", 5)],
+        remise: Some(RemiseEnRoute {
+            part: 0.3,
+            batterie: 0.6,
+            cles: 0.5,
+            a_sec: 0.2,
+            reste: 0.8,
+            degats: 0.7,
+            duree: 60.0,
+            duree_cles: 120.0,
+            duree_batterie: 30.0,
+            cables: 15.0,
+        }),
     }
 }
 const CRATERES: ReglesCrateres = ReglesCrateres { profondeur: 0.4, levre: 0.1, etendue: 1.6, bande: 12.0 };
@@ -461,6 +474,7 @@ fn contenu() -> Contenu {
                 ],
                 vehicule: Some(Motorisation {
                     places: 9,
+                    conducteur: true,
                     carburant: IdRessource(2),
                     reservoir: 500.0,
                     consommation: 0.005,
@@ -1304,6 +1318,8 @@ fn refus() {
         |c| depannage(c).attelage = -1.0,
         // Engin du génie, fossé et talus : flancs plus larges que lui, empilé, ou franchissable.
         |c| c.unites[2].vehicule.as_mut().unwrap().fret = None,
+        // Aucune place pour son conducteur.
+        |c| c.unites[2].vehicule.as_mut().unwrap().places = 0,
         |c| c.unites[2].vehicule.as_mut().unwrap().dotation[0].1 = 0.0,
         |c| c.unites[2].vehicule.as_mut().unwrap().travaux = Some(Travaux { bras: 2, consommation: -1.0 }),
         |c| c.constructions[0].terrassement = Some(Terrassement { flanc: 0.0, ..TRANCHEE }),
@@ -1351,6 +1367,20 @@ fn refus() {
         |c| c.epaves = Some(ReglesEpaves { parts: [1.5; 6], ..epaves() }),
         |c| c.epaves = Some(ReglesEpaves { modeles: vec![], ..epaves() }),
         |c| c.epaves = Some(ReglesEpaves { ressource: IdRessource(60), ..epaves() }),
+        // Un fantassin n'est pas un véhicule ; une part de plus d'un ; une épave détruite ne repart pas.
+        |c| {
+            let mut e = epaves();
+            e.modeles[0].unite = Some(IdUnite(0));
+            c.epaves = Some(e);
+        },
+        |c| {
+            let remise = epaves().remise.map(|x| RemiseEnRoute { part: 1.5, ..x });
+            c.epaves = Some(ReglesEpaves { remise, ..epaves() });
+        },
+        |c| {
+            let remise = epaves().remise.map(|x| RemiseEnRoute { degats: 1.0, ..x });
+            c.epaves = Some(ReglesEpaves { remise, ..epaves() });
+        },
         |c| c.crateres = Some(ReglesCrateres { bande: f32::NAN, ..CRATERES }),
         // Colons sans logement, trajet plus court que la ligne droite, vivres inconnus, trop à bord.
         |c| c.colons = Some(ReglesColons { surface: 0.0, ..COLONS }),

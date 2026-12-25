@@ -141,6 +141,9 @@ pub(super) fn lire_types(r: &mut Reader<'_>) -> Result<Vec<IdUnite>> {
 pub struct Motorisation {
     /// Passagers au plus (l'équipage n'en fait pas partie).
     pub places: u16,
+    /// Il n'a pas d'équipage : un de ses passagers le conduit, et sans passager apte il ne roule pas. Un véhicule civil
+    /// trouvé.
+    pub conducteur: bool,
     /// Carburant.
     pub carburant: IdRessource,
     /// Contenance du réservoir (L).
@@ -337,6 +340,7 @@ impl TypeUnite {
             Some(v) => {
                 w.u8(1);
                 w.u16(v.places);
+                w.u8(u8::from(v.conducteur));
                 w.u16(v.carburant.0);
                 for x in [v.reservoir, v.consommation, v.debit_plein, v.portee_bruit, v.ecart, v.longueur, v.largeur] {
                     w.f32(x);
@@ -397,6 +401,11 @@ impl TypeUnite {
             0 => None,
             1 => {
                 let places = r.u16()?;
+                let conducteur = match r.u8()? {
+                    0 => false,
+                    1 if places > 0 => true,
+                    _ => return Err(Invalid),
+                };
                 let carburant = ressource(r, c)?;
                 let (reservoir, consommation, debit_plein) = (fini(r)?, fini(r)?, fini(r)?);
                 let (portee_bruit, ecart) = (fini(r)?, fini(r)?);
@@ -425,6 +434,7 @@ impl TypeUnite {
                 }
                 Some(Motorisation {
                     places,
+                    conducteur,
                     carburant,
                     reservoir,
                     consommation,
