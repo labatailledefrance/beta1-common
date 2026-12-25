@@ -328,10 +328,12 @@ mod tests {
 
     #[test]
     fn la_commune_d_un_lieu() {
-        let commune = |code: u32, ix: i32| Commune { mairie: Some(pos(ix)), ..commune(code, &[]) };
+        // Au 1/64 m près, comme le fichier : les distances sont exactes.
+        let en = |ix: i32| Pos { local: [10.5, -2.0], ..pos(ix) };
+        let commune = |code: u32, ix: i32| Commune { mairie: Some(en(ix)), ..commune(code, &[]) };
         let sans = Commune { mairie: None, ..commune(3, 100) };
         let x = Communes::new(exemple().centrales, vec![], vec![commune(1, 100), commune(2, 104), sans]).unwrap();
-        let de = |ix: i32| x.proche(pos(ix)).map(|c| c.code);
+        let de = |ix: i32| x.proche(en(ix)).map(|c| c.code);
         assert_eq!([90, 101, 103, 200].map(de), [Some(1), Some(1), Some(2), Some(2)]);
         // À égale distance : le plus petit code.
         assert_eq!(de(102), Some(1));

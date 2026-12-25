@@ -48,7 +48,7 @@ use crate::protocol::MeteoLocale;
 pub use aeronefs::*;
 pub use arbres::{Chute, Essence, PartEssence, SousEtage, TypeEssence, TypePeuplement};
 pub use armes::*;
-pub use bombes::{ArmeNucleaire, Balistique, Charge, Eclats, IdBombe, MAX_TETES, ReglesCtm, TypeBombe};
+pub use bombes::{ArmeNucleaire, Balistique, Charge, Eclats, IdBombe, MAX_TETES, TypeBombe};
 pub use colons::ReglesColons;
 pub use combustibles::TypeCombustible;
 pub use constructions::*;

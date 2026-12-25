@@ -113,8 +113,8 @@ pub enum RefusDemande {
     SansCtm = 6,
     /// CTM sans garnison du génie suffisante dans son emprise.
     CtmSansGarnison = 7,
-    /// CTM sans carburant pour ses groupes électrogènes.
-    CtmSansCarburant = 8,
+    /// CTM sans courant : ni sa région, ni ses groupes électrogènes.
+    CtmSansCourant = 8,
 }
 
 impl RefusDemande {
@@ -128,7 +128,7 @@ impl RefusDemande {
         RefusDemande::Cibles,
         RefusDemande::SansCtm,
         RefusDemande::CtmSansGarnison,
-        RefusDemande::CtmSansCarburant,
+        RefusDemande::CtmSansCourant,
     ];
 }
 
@@ -155,8 +155,8 @@ pub struct EtatDissuasion {
     pub ctm: Option<Pos>,
     /// Unités de la garnison dans son emprise.
     pub garnison: u16,
-    /// Carburant de ses groupes électrogènes, aux dépôts de son emprise.
-    pub carburant: f32,
+    /// Tenu et alimenté, par sa région ou par ses groupes électrogènes (G-04).
+    pub courant: bool,
     /// Missiles à bord de chaque SNLE du scénario, dans leur ordre ([`crate::catalogue::MAX_SNLE`] au plus).
     pub missiles: Vec<u16>,
     /// Tirs en cours, [`MAX_TIRS`] au plus.
@@ -245,7 +245,7 @@ codec_struct!(TirBalistiqueVue { snle: U8, depart: U64, arrivee: U64, cibles: Li
 codec_struct!(EtatDissuasion {
     ctm: Peut<Position>,
     garnison: U16,
-    carburant: Positif,
+    courant: Booleen,
     missiles: ListeCourte<U16, { crate::catalogue::MAX_SNLE }>,
     tirs: Premiers<Lui, MAX_TIRS>,
 });

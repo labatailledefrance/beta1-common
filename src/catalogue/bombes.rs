@@ -98,8 +98,8 @@ pub struct ArmeNucleaire {
 }
 
 /// Missile balistique d'un SNLE (G-05, H-04) : l'ordre, une fois le vote acquis, est transmis
-/// par le CTM, puis le missile vole un temps fixe, quelle que soit la cible ; un tir ordonné
-/// part même si le CTM tombe entre-temps.
+/// par le CTM (tenu et alimenté, [`TypeLieu`](super::TypeLieu)), puis le missile vole un temps fixe, quelle
+/// que soit la cible ; un tir ordonné part même si le CTM tombe entre-temps.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Balistique {
     /// Durée de la transmission de l'ordre (s).
@@ -108,19 +108,6 @@ pub struct Balistique {
     pub vol: f32,
     /// Écart entre l'arrivée de deux têtes (s).
     pub ecart_tetes: f32,
-    /// Ce qu'il faut au CTM pour émettre.
-    pub ctm: ReglesCtm,
-}
-
-/// Ce qu'il faut au CTM (lieu de catégorie `ctm`), une fois tenu ([`TypeLieu`](super::TypeLieu)), pour
-/// transmettre un ordre de tir : du carburant pour ses groupes électrogènes, pris à un dépôt de son
-/// emprise (l'électricité régionale n'est pas simulée).
-#[derive(Debug, Clone, PartialEq)]
-pub struct ReglesCtm {
-    /// Carburant des groupes électrogènes.
-    pub carburant: IdRessource,
-    /// Carburant consommé par une transmission (unité de la ressource).
-    pub consommation: f32,
 }
 
 /// Écrit une bombe (après son identifiant, écrit par l'appelant).
@@ -143,10 +130,9 @@ pub(super) fn ecrire(w: &mut Writer, b: &TypeBombe) {
                 None => w.u8(0),
                 Some(x) => {
                     w.u8(1);
-                    for v in [x.transmission, x.vol, x.ecart_tetes, x.ctm.consommation] {
+                    for v in [x.transmission, x.vol, x.ecart_tetes] {
                         w.f32(v);
                     }
-                    w.u16(x.ctm.carburant.0);
                 }
             }
         }
@@ -180,12 +166,10 @@ pub(super) fn lire(r: &mut Reader<'_>, c: &super::Contenu, id: String) -> Result
                 0 => None,
                 1 => {
                     let (transmission, vol, ecart_tetes) = (fini(r)?, fini(r)?, fini(r)?);
-                    let consommation = fini(r)?;
-                    let carburant = ressource(r, c)?;
-                    if [transmission, ecart_tetes, consommation].iter().any(|&x| x < 0.0) || vol <= 0.0 {
+                    if transmission < 0.0 || ecart_tetes < 0.0 || vol <= 0.0 {
                         return Err(Invalid);
                     }
-                    Some(Balistique { transmission, vol, ecart_tetes, ctm: ReglesCtm { carburant, consommation } })
+                    Some(Balistique { transmission, vol, ecart_tetes })
                 }
                 _ => return Err(Invalid),
             };

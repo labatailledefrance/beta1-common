@@ -2146,7 +2146,7 @@ fn dissuasion_et_votes() {
             .map(|x| matches!(x, ServerMessage::Votes { votes, .. } if votes.len() == MAX_VOTES)),
         Ok(true)
     );
-    for reponse in [Ok(12), Err(RefusDemande::CtmSansCarburant), Err(RefusDemande::SansArme)] {
+    for reponse in [Ok(12), Err(RefusDemande::CtmSansCourant), Err(RefusDemande::SansArme)] {
         let m = ServerMessage::AccuseDemande { reponse };
         assert_eq!(ServerMessage::decode(&m.encode()), Ok(m));
     }
@@ -2163,7 +2163,7 @@ fn dissuasion_et_votes() {
     let m = ServerMessage::Dissuasion(EtatDissuasion {
         ctm: Some(BREST),
         garnison: 12,
-        carburant: 800.0,
+        courant: true,
         missiles: vec![16, 15, 0, 16],
         tirs: vec![TirBalistiqueVue { snle: 1, cibles, depart: 6000, arrivee: 30_000 }],
     });

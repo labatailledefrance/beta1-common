@@ -8,11 +8,11 @@ use beta1_common::catalogue::{
     IdConstruction, IdFormation, IdItineraire, IdNavire, IdRegiment, IdRessource, IdUnite, IdZombie, Instruction,
     Inventaire, LargageEau, LargageFret, Logement, MAX_EFFECTIF_FORMATION, MAX_POCHES, Motorisation, MunitionArme,
     NavireInitial, Obstacle, PartEssence, Plan, PocheInitiale, PontEnvol, Provisions, Redemarrage, Regiment,
-    ReglesColons, ReglesCrateres, ReglesCtm, ReglesFeu, ReglesGravats, ReglesSante, Remise, Reparation, Repas,
-    Scenario, SiteInitial, SnleInitial, Solidite, SousEtage, StocksLieux, SurchargeMaree, Textes, TirIndirect,
-    Traitement, TypeAeronef, TypeArme, TypeBombe, TypeCombustible, TypeConstruction, TypeConteneur, TypeEmballage,
-    TypeEssence, TypeFormation, TypeLieu, TypeNavire, TypeOuvrage, TypePeuplement, TypeRessource, TypeUnite,
-    TypeZombie, UniteCompte, VoilureFixe, VueDeNuit,
+    ReglesColons, ReglesCrateres, ReglesFeu, ReglesGravats, ReglesSante, Remise, Reparation, Repas, Scenario,
+    SiteInitial, SnleInitial, Solidite, SousEtage, StocksLieux, SurchargeMaree, Textes, TirIndirect, Traitement,
+    TypeAeronef, TypeArme, TypeBombe, TypeCombustible, TypeConstruction, TypeConteneur, TypeEmballage, TypeEssence,
+    TypeFormation, TypeLieu, TypeNavire, TypeOuvrage, TypePeuplement, TypeRessource, TypeUnite, TypeZombie,
+    UniteCompte, VoilureFixe, VueDeNuit,
 };
 use beta1_common::emprise::{Emprise, genent};
 use beta1_common::geo::{Pos, TileId};
@@ -522,12 +522,7 @@ fn contenu() -> Contenu {
                 },
                 nucleaire: Some(ArmeNucleaire {
                     tetes: 10,
-                    balistique: Some(Balistique {
-                        transmission: 300.0,
-                        vol: 1200.0,
-                        ecart_tetes: 2.0,
-                        ctm: ReglesCtm { carburant: IdRessource(2), consommation: 100.0 },
-                    }),
+                    balistique: Some(Balistique { transmission: 300.0, vol: 1200.0, ecart_tetes: 2.0 }),
                 }),
                 eau: None,
             },
@@ -1176,11 +1171,11 @@ fn refus() {
         |c| c.aeronefs[1].chargements[0].bombe = IdBombe(2),
         |c| c.aeronefs[1].chargements[1].id = "aasm".into(),
         |c| c.aeronefs[1].chargements[0].nombre = 0,
-        // Plusieurs têtes sans être balistique ; une charge hors bornes ; un CTM au carburant inconnu.
+        // Plusieurs têtes sans être balistique ; une charge hors bornes ; un vol instantané.
         |c| c.bombes[1].nucleaire.as_mut().unwrap().tetes = 2,
         |c| c.bombes[0].nucleaire = Some(ArmeNucleaire { tetes: 1, balistique: None }),
         |c| c.bombes[1].nucleaire.as_mut().unwrap().tetes = 17,
-        |c| c.bombes[2].nucleaire.as_mut().unwrap().balistique.as_mut().unwrap().ctm.carburant = IdRessource(99),
+        |c| c.bombes[2].nucleaire.as_mut().unwrap().balistique.as_mut().unwrap().vol = 0.0,
         |c| c.combustibles[0].seuils_allumage = [0.0, 5.0],
         // Cratère négatif ; ouvrages de même charge, seuils inversés, non triés.
         |c| c.bombes[0].charge.cratere = Some(-1.0),
@@ -1348,13 +1343,13 @@ fn refus() {
         // Types de lieux : catégorie inconnue, noms dans le désordre, vides ou en capitales, sans emprise,
         // gardé par un véhicule ou un régiment inconnu, deux sans nom dans la même catégorie.
         |c| c.lieux[0].categorie = 14,
-        |c| c.lieux[1].noms.reverse(),
-        |c| c.lieux[1].noms[0].clear(),
-        |c| c.lieux[1].noms[1] = "Naval".into(),
+        |c| c.lieux[2].noms.reverse(),
+        |c| c.lieux[2].noms[0].clear(),
+        |c| c.lieux[2].noms[1] = "Naval".into(),
         |c| c.lieux[0].rayon = 0.0,
         |c| c.lieux[0].unites = vec![IdUnite(9)],
-        |c| c.lieux[2].regiments = vec![IdRegiment(9)],
-        |c| c.lieux[1].noms.clear(),
+        |c| c.lieux[3].regiments = vec![IdRegiment(9)],
+        |c| c.lieux[2].noms.clear(),
         |c| c.scenarios[0].formations[0].modele = IdFormation(3),
         |c| c.scenarios[0].formations[0].regiment = Some(IdRegiment(1)),
         |c| c.scenarios[0].formations[0].navire = Some(2),
