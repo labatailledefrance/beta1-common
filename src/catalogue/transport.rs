@@ -1,0 +1,81 @@
+//! Transport aérien : véhicules en soute, parachutistes (D-05), ravitaillement en vol ; leur encodage.
+
+use super::{Motorisation, fini};
+use crate::codec::{Invalid, Reader, Result, Writer};
+
+/// Soute à véhicules d'un avion de transport : posé, des véhicules y montent par la rampe et s'y rangent l'un derrière
+/// l'autre, avec ceux qu'ils portent. Elle porte des véhicules ou du fret, pas les deux à la fois.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SouteVehicules {
+    /// Masse des véhicules au plus (kg).
+    pub masse: f32,
+    /// Longueur du plancher (m).
+    pub longueur: f32,
+    /// Largeur du plancher (m).
+    pub largeur: f32,
+}
+
+impl SouteVehicules {
+    /// `nouveau` y tient-il, avec ceux qui y sont déjà ?
+    pub fn accueille<'a>(&self, dedans: impl IntoIterator<Item = &'a Motorisation>, nouveau: &Motorisation) -> bool {
+        let depart = (nouveau.masse, nouveau.longueur);
+        let (masse, longueur) = dedans.into_iter().fold(depart, |(m, l), v| (m + v.masse, l + v.longueur));
+        nouveau.largeur <= self.largeur && masse <= self.masse && longueur <= self.longueur
+    }
+
+    pub(super) fn ecrire(&self, w: &mut Writer) {
+        for v in [self.masse, self.longueur, self.largeur] {
+            w.f32(v);
+        }
+    }
+
+    pub(super) fn lire(r: &mut Reader<'_>) -> Result<SouteVehicules> {
+        let s = SouteVehicules { masse: fini(r)?, longueur: fini(r)?, largeur: fini(r)? };
+        if s.masse.min(s.longueur).min(s.largeur) > 0.0 { Ok(s) } else { Err(Invalid) }
+    }
+}
+
+/// Saut des passagers en parachute (ordre Larguer) : ils quittent l'aéronef le long de l'axe.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Saut {
+    /// Hauteur du saut au-dessus du sol (m).
+    pub hauteur: f32,
+    /// Vitesse de descente sous voile (m/s).
+    pub descente: f32,
+    /// Écart entre deux parachutistes le long de l'axe (m).
+    pub intervalle: f32,
+}
+
+impl Saut {
+    pub(super) fn ecrire(&self, w: &mut Writer) {
+        for v in [self.hauteur, self.descente, self.intervalle] {
+            w.f32(v);
+        }
+    }
+
+    pub(super) fn lire(r: &mut Reader<'_>) -> Result<Saut> {
+        let s = Saut { hauteur: fini(r)?, descente: fini(r)?, intervalle: fini(r)? };
+        if s.hauteur.min(s.descente).min(s.intervalle) > 0.0 { Ok(s) } else { Err(Invalid) }
+    }
+}
+
+/// Avion ravitailleur : en vol, il donne le carburant de son réservoir aux aéronefs qui ont une perche.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct RavitailleurEnVol {
+    /// Aéronefs servis à la fois (nacelles, tuyau de soute).
+    pub tuyaux: u8,
+    /// Débit d'un tuyau (L/s).
+    pub debit: f32,
+}
+
+impl RavitailleurEnVol {
+    pub(super) fn ecrire(&self, w: &mut Writer) {
+        w.u8(self.tuyaux);
+        w.f32(self.debit);
+    }
+
+    pub(super) fn lire(r: &mut Reader<'_>) -> Result<RavitailleurEnVol> {
+        let x = RavitailleurEnVol { tuyaux: r.u8()?, debit: fini(r)? };
+        if x.tuyaux > 0 && x.debit > 0.0 { Ok(x) } else { Err(Invalid) }
+    }
+}

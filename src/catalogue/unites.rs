@@ -198,6 +198,8 @@ pub struct Motorisation {
     pub longueur: f32,
     /// Gabarit au sol : largeur hors tout (m), au plus la longueur.
     pub largeur: f32,
+    /// Masse en ordre de combat (kg) : ce qu'il pèse dans la soute d'un avion ([`SouteVehicules`]).
+    pub masse: f32,
     /// Vitesse de rotation de la tourelle (rad/s) ; 0 : pas de tourelle.
     pub vitesse_tourelle: f32,
     /// Seuil de l'alerte « carburant bas » (D-04) : part du réservoir, dans [0, 1].
@@ -391,6 +393,7 @@ impl TypeUnite {
                 for x in [v.reservoir, v.consommation, v.debit_plein, v.portee_bruit, v.ecart, v.longueur, v.largeur] {
                     w.f32(x);
                 }
+                w.f32(v.masse);
                 for x in [v.vitesse_tourelle, v.seuil_alerte, v.souffle[0], v.souffle[1], v.gue] {
                     w.f32(x);
                 }
@@ -451,7 +454,7 @@ impl TypeUnite {
                 let (carburant, secours) = lire_carburants(r, c)?;
                 let (reservoir, consommation, debit_plein) = (fini(r)?, fini(r)?, fini(r)?);
                 let (portee_bruit, ecart) = (fini(r)?, fini(r)?);
-                let (longueur, largeur) = (fini(r)?, fini(r)?);
+                let (longueur, largeur, masse) = (fini(r)?, fini(r)?, fini(r)?);
                 let (vitesse_tourelle, seuil_alerte) = (fini(r)?, fini(r)?);
                 let souffle = [fini(r)?, fini(r)?];
                 let gue = fini(r)?;
@@ -462,7 +465,7 @@ impl TypeUnite {
                 let reparation = Reparation { cout: lire_lots(r, c)?, duree: fini(r)? };
                 let valide = vitesse_tourelle >= 0.0
                     && (0.0..=1.0).contains(&seuil_alerte)
-                    && reservoir.min(debit_plein).min(ecart).min(largeur) > 0.0
+                    && reservoir.min(debit_plein).min(ecart).min(largeur).min(masse) > 0.0
                     && consommation >= 0.0
                     && portee_bruit >= 0.0
                     && gue >= 0.0
@@ -488,6 +491,7 @@ impl TypeUnite {
                     ecart,
                     longueur,
                     largeur,
+                    masse,
                     vitesse_tourelle,
                     seuil_alerte,
                     souffle,

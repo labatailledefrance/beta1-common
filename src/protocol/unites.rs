@@ -225,8 +225,17 @@ pub struct MunitionVue {
     pub reste: u16,
 }
 
-/// Une plateforme de largage sous voile vue par le client : elle descend à la verticale,
-/// dérivée par le vent ; au sol, elle devient un dépôt (sa cargaison) et une construction.
+/// Ce qui descend sous voile ([`PlateformeVue`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SousVoile {
+    /// Une plateforme de largage, qui porte cette ressource (indice dans celles du catalogue) : au sol, elle devient un
+    /// dépôt (sa cargaison) et une construction.
+    Fret(u16),
+    /// Un parachutiste : cette unité (son numéro), à bord de son parachute jusqu'au sol.
+    Parachutiste(u32),
+}
+
+/// Une plateforme de largage ou un parachutiste vus par le client : ils descendent à la verticale, dérivés par le vent.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PlateformeVue {
     /// Numéro (même suite que les unités et les aéronefs).
@@ -235,8 +244,8 @@ pub struct PlateformeVue {
     pub pos: Pos,
     /// Hauteur au-dessus du sol (dm).
     pub hauteur: u16,
-    /// Ressource qu'elle porte (indice dans les ressources du catalogue).
-    pub ressource: u16,
+    /// Ce qui descend.
+    pub charge: SousVoile,
     /// Cap de son axe (1/256 de tour depuis l'est, sens direct) : celui de la construction au sol.
     pub cap: u8,
 }
@@ -779,11 +788,26 @@ impl Numerote for PlateformeVue {
     fn ecrire_reste(&self, w: &mut Writer) {
         w.pos(self.pos);
         w.u16(self.hauteur);
-        w.u16(self.ressource);
+        match self.charge {
+            SousVoile::Fret(ressource) => {
+                w.u8(0);
+                w.u16(ressource);
+            }
+            SousVoile::Parachutiste(unite) => {
+                w.u8(1);
+                w.varint(u64::from(unite));
+            }
+        }
         w.u8(self.cap);
     }
     fn lire_reste(r: &mut Reader<'_>, numero: u32) -> Result<PlateformeVue> {
-        Ok(PlateformeVue { numero, pos: r.pos()?, hauteur: r.u16()?, ressource: r.u16()?, cap: r.u8()? })
+        let (pos, hauteur) = (r.pos()?, r.u16()?);
+        let charge = match r.u8()? {
+            0 => SousVoile::Fret(r.u16()?),
+            1 => SousVoile::Parachutiste(Varint::lire(r)?),
+            _ => return Err(Invalid),
+        };
+        Ok(PlateformeVue { numero, pos, hauteur, charge, cap: r.u8()? })
     }
 }
 

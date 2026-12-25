@@ -47,6 +47,7 @@ mod recettes;
 mod sante;
 mod scenarios;
 mod trains;
+mod transport;
 mod unites;
 mod vue;
 use crate::geo::{Pos, TileId, ZONES};
@@ -78,11 +79,12 @@ pub use recettes::{Arrivages, IdRecette, Recette};
 pub use sante::*;
 pub use scenarios::*;
 pub use trains::{IdTrain, LONGUEUR_VOITURE_MAX, MAX_VOITURES, TypeTrain, Voiture};
+pub use transport::{RavitailleurEnVol, Saut, SouteVehicules};
 pub use unites::*;
 pub use vue::VueDeNuit;
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 66;
+pub const FORMAT: u8 = 67;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Identifiant d'objet ou de mod : minuscules ASCII, chiffres, tirets, commence par une lettre.
