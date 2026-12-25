@@ -49,12 +49,20 @@ pub enum EtatFret {
     PeuProfond = 3,
     /// Au port, il n'y a rien à charger : il attend.
     RienACharger = 4,
+    /// Il n'a pas de quoi faire la traversée : il attend du carburant.
+    SansCarburant = 5,
 }
 
 impl EtatFret {
     /// Tous les états, dans l'ordre de leur code.
-    pub const TOUS: [EtatFret; 5] =
-        [EtatFret::EnRoute, EtatFret::AuPort, EtatFret::SansGarnison, EtatFret::PeuProfond, EtatFret::RienACharger];
+    pub const TOUS: [EtatFret; 6] = [
+        EtatFret::EnRoute,
+        EtatFret::AuPort,
+        EtatFret::SansGarnison,
+        EtatFret::PeuProfond,
+        EtatFret::RienACharger,
+        EtatFret::SansCarburant,
+    ];
 }
 
 impl Codec for EtatFret {
@@ -90,8 +98,8 @@ codec_struct!(LiaisonVue { liaison: Lui, decharge: Booleen, etat: Lui } si Liais
 /// Navires au plus dans un [`ServerMessage::Cales`].
 pub const MAX_CALES: usize = 1024;
 
-/// Ce qu'un navire a dans ses cales, et sa liaison de fret.
-#[derive(Debug, Clone, PartialEq)]
+/// Ce qu'un navire a à bord : dans ses cales, sa liaison de fret ; pour lui, son carburant et ses obus.
+#[derive(Debug, Clone, PartialEq, Default)]
 pub struct CaleVue {
     /// Numéro du navire.
     pub numero: u32,
@@ -100,9 +108,17 @@ pub struct CaleVue {
     pub lots: Vec<(u16, f32)>,
     /// Sa liaison, s'il en a une.
     pub liaison: Option<LiaisonVue>,
+    /// Carburant, en 1/255 du réservoir ; en haute mer, celui qu'il aura en arrivant. `None` : il n'en brûle pas.
+    pub carburant: Option<u8>,
+    /// Il n'a pas de quoi faire la traversée qu'on lui demande : il attend un plein, et partira.
+    pub attend: bool,
+    /// Obus de son canon, s'il en a un.
+    pub obus: Option<u16>,
 }
 
-codec_struct!(CaleVue { numero: Varint, lots: Lots<MAX_LOTS>, liaison: Peut<Lui> });
+codec_struct!(CaleVue {
+    numero: Varint, lots: Lots<MAX_LOTS>, liaison: Peut<Lui>, carburant: Peut<U8>, attend: Booleen, obus: Peut<U16>
+} si !attend || carburant.is_some());
 
 impl Cle for CaleVue {
     type Cle = u32;

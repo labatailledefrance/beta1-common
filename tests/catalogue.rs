@@ -1,18 +1,18 @@
 //! Catalogue compilé : aller-retour, hash, refus du décodage strict.
 
 use beta1_common::catalogue::{
-    Abri, AeronefInitial, ArmeDeBord, ArmeNucleaire, Arrivages, Atelier, Balistique, Catalogue, Categorie, Charge,
-    ChargePont, Chargement, Chute, ClasseItineraire, ConstructionInitiale, Contenance, Contenu, Depannage,
+    Abri, AeronefInitial, ArmeDeBord, ArmeNucleaire, Arrivages, Atelier, Balistique, CanonNaval, Catalogue, Categorie,
+    Charge, ChargePont, Chargement, Chute, ClasseItineraire, ConstructionInitiale, Contenance, Contenu, Depannage,
     DepotInitial, Dotation, Echelon, Eclats, Ecopage, ElementFormation, ElementPlan, Emballages, Emplacement, Escale,
     Essence, Extinction, FormationInitiale, Fret, Gabarit, GroupeInitial, Groupes, Hopital, IdAeronef, IdArme, IdBombe,
     IdCombustible, IdConstruction, IdFormation, IdItineraire, IdNavire, IdRecette, IdRegiment, IdRessource, IdUnite,
     IdZombie, Instruction, Inventaire, LargageEau, LargageFret, LienMer, Logement, MAX_EFFECTIF_FORMATION, MAX_POCHES,
     Motorisation, MunitionArme, NavireInitial, Obstacle, Oceans, PartEssence, Passage, Plan, PocheInitiale, PontEnvol,
-    Porte, Provisions, Recette, Redemarrage, Regiment, ReglesColons, ReglesCrateres, ReglesFeu, ReglesGravats,
-    ReglesSante, Remise, Reparation, Repas, Scenario, SiteInitial, SnleInitial, Solidite, SousEtage, StocksLieux,
-    SurchargeMaree, Textes, TirIndirect, Traitement, TypeAeronef, TypeArme, TypeBombe, TypeCombustible,
-    TypeConstruction, TypeConteneur, TypeEmballage, TypeEssence, TypeFormation, TypeLieu, TypeNavire, TypeOuvrage,
-    TypePeuplement, TypeRessource, TypeUnite, TypeZombie, UniteCompte, VoilureFixe, VueDeNuit,
+    Porte, Propulsion, Provisions, Ravitailleur, Recette, Redemarrage, Regiment, ReglesColons, ReglesCrateres,
+    ReglesFeu, ReglesGravats, ReglesSante, Remise, Reparation, Repas, Scenario, SiteInitial, SnleInitial, Solidite,
+    SousEtage, StocksLieux, SurchargeMaree, Textes, TirIndirect, Traitement, TypeAeronef, TypeArme, TypeBombe,
+    TypeCombustible, TypeConstruction, TypeConteneur, TypeEmballage, TypeEssence, TypeFormation, TypeLieu, TypeNavire,
+    TypeOuvrage, TypePeuplement, TypeRessource, TypeUnite, TypeZombie, UniteCompte, VoilureFixe, VueDeNuit,
 };
 use beta1_common::emprise::{Emprise, genent};
 use beta1_common::geo::{Pos, TileId};
@@ -637,6 +637,9 @@ fn contenu() -> Contenu {
                 chargement: 300.0,
                 charge: 80_000.0,
                 pont: None,
+                propulsion: None,
+                canon: None,
+                ravitailleur: None,
             },
             TypeNavire {
                 id: "pha-mistral".into(),
@@ -653,6 +656,14 @@ fn contenu() -> Contenu {
                 chargement: 0.0,
                 charge: 0.0,
                 pont: Some(PontEnvol { hauteur: 15.6, spots: vec![[-80.0, 8.0], [70.0, 8.0]], avions: true }),
+                propulsion: Some(Propulsion {
+                    carburant: IdRessource(2),
+                    reservoir: 1e6,
+                    consommation: 0.05,
+                    seuil_bas: 0.25,
+                }),
+                canon: Some(CanonNaval { arme: IdArme(2), dotation: 80 }),
+                ravitailleur: Some(Ravitailleur { portee: 1500.0, debit: 100.0 }),
             },
         ],
         constructions: vec![
@@ -1526,6 +1537,15 @@ fn ponts_et_armes_de_bord() {
     refuse(&|c| c.navires[1].pont = Some(PontEnvol { hauteur: 15.6, spots: vec![[120.0, 0.0]], avions: false }));
     refuse(&|c| c.navires[1].pont = Some(PontEnvol { hauteur: 0.0, spots: vec![[0.0, 0.0]], avions: false }));
     refuse(&|c| c.navires[1].pont = None);
+    // Un moteur qui ne boit rien, un carburant et une arme inconnus, un canon sans obus ou qui tire droit.
+    let moteur = |c: &mut Contenu, f: &dyn Fn(&mut Propulsion)| c.navires[1].propulsion.iter_mut().for_each(f);
+    refuse(&|c| moteur(c, &|p| p.consommation = 0.0));
+    refuse(&|c| moteur(c, &|p| p.seuil_bas = 1.5));
+    refuse(&|c| moteur(c, &|p| p.carburant = IdRessource(9999)));
+    refuse(&|c| c.navires[1].canon = Some(CanonNaval { arme: IdArme(9999), dotation: 1 }));
+    refuse(&|c| c.navires[1].canon = Some(CanonNaval { arme: IdArme(0), dotation: 1 }));
+    refuse(&|c| c.navires[1].canon = Some(CanonNaval { arme: IdArme(2), dotation: 0 }));
+    refuse(&|c| c.navires[1].ravitailleur = Some(Ravitailleur { portee: 0.0, debit: 1.0 }));
     // Secteur vide, secteur de plus d'un tour, aéronef armé trop haut pour un tir vu.
     refuse(&|c| c.aeronefs[0].armes[0].ouverture = 0.0);
     refuse(&|c| c.aeronefs[0].armes[1].axe = 4.0);

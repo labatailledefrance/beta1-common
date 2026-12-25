@@ -273,6 +273,8 @@ pub enum GenreAlerte {
     Arrivage = 27,
     /// Un navire a fini sa traversée (G-01) : il est au large du territoire où il va.
     FinDeTraversee = 28,
+    /// Un navire n'a pas assez de carburant pour la traversée qu'on lui demande (G-01) : il attend un plein.
+    TraverseeSansCarburant = 29,
 }
 
 /// Priorité d'une alerte (D-04) : la plus haute se montre d'abord, et s'envoie quand elles sont trop.
@@ -288,7 +290,7 @@ pub enum Priorite {
 
 impl GenreAlerte {
     /// Tous les genres, dans l'ordre de leur code.
-    pub const TOUS: [GenreAlerte; 29] = [
+    pub const TOUS: [GenreAlerte; 30] = [
         GenreAlerte::MunitionsBasses,
         GenreAlerte::CarburantBas,
         GenreAlerte::PisteBloquee,
@@ -318,6 +320,7 @@ impl GenreAlerte {
         GenreAlerte::UsineArretee,
         GenreAlerte::Arrivage,
         GenreAlerte::FinDeTraversee,
+        GenreAlerte::TraverseeSansCarburant,
     ];
 
     /// Elle concerne une construction : [`AlerteVue::unite`] en est le numéro.
@@ -362,6 +365,7 @@ impl GenreAlerte {
             | GenreAlerte::ColonieMenacee => Priorite::Critique,
             GenreAlerte::MunitionsBasses
             | GenreAlerte::CarburantBas
+            | GenreAlerte::TraverseeSansCarburant
             | GenreAlerte::PisteBloquee
             | GenreAlerte::Vivres
             | GenreAlerte::ColonieAffamee

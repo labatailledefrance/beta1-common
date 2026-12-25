@@ -2104,12 +2104,15 @@ fn cales_et_liaisons() {
         assert_eq!(ClientMessage::decode(&m.encode()), if valide { Ok(m) } else { Err(Invalid) });
     }
     let fret = |decharge, etat| LiaisonVue { liaison: liaison(port(1), port(2), true), decharge, etat };
-    let cale = |numero, liaison| CaleVue { numero, lots: vec![(3, 1.5e6), (9, 20.0)], liaison };
+    let cale = |numero, liaison| CaleVue { numero, lots: vec![(3, 1.5e6), (9, 20.0)], liaison, ..CaleVue::default() };
     let complete = liaison(port(1), port(2), true);
     assert_eq!((complete.port(false), complete.port(true)), (port(1), port(2)));
     let m = |navires| ServerMessage::Cales { tick: 9, navires };
     let mut navires = vec![cale(7, None)];
     navires.extend(EtatFret::TOUS.iter().zip(8..).map(|(&e, n)| cale(n, Some(fret(n % 2 == 0, e)))));
+    // Le plein, des obus ; à sec, il attend de quoi traverser.
+    navires.push(CaleVue { carburant: Some(255), obus: Some(80), ..cale(20, None) });
+    navires.push(CaleVue { carburant: Some(0), attend: true, ..cale(21, None) });
     let complet = m(navires);
     let b = complet.encode();
     assert_eq!(ServerMessage::decode(&b), Ok(complet));
@@ -2117,6 +2120,8 @@ fn cales_et_liaisons() {
         assert!(ServerMessage::decode(&b[..n]).is_err());
     }
     let refuse = |navires| assert!(ServerMessage::decode(&m(navires).encode()).is_err());
+    // Sans moteur à carburant, il n'en attend pas.
+    refuse(vec![CaleVue { attend: true, ..cale(7, None) }]);
     // Désordre ; il décharge, sans port où décharger.
     refuse(vec![cale(8, None), cale(7, None)]);
     let sans_port = LiaisonVue { liaison: liaison(port(1), None, false), decharge: true, etat: EtatFret::EnRoute };

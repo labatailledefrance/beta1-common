@@ -1,6 +1,7 @@
 //! Navires et engins de débarquement, ponts d'envol.
 
 #[allow(unused_imports)]
+use super::feu::{ecrire_option, lire_option};
 use super::*;
 
 /// Indice d'un type de navire dans le catalogue.
@@ -8,8 +9,8 @@ use super::*;
 pub struct IdNavire(pub u16);
 
 /// Type de navire compilé (UNITS.md, naval), version minimale : il navigue là où la mer
-/// dépasse son tirant d'eau (G-02), porte des unités et des embarcations ; ni armes, ni
-/// carburant, ni avions.
+/// dépasse son tirant d'eau (G-02), porte des unités et des embarcations, brûle du carburant, tire au canon
+/// sur la côte ; ni missiles, ni torpilles.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TypeNavire {
     /// Identifiant.
@@ -42,6 +43,50 @@ pub struct TypeNavire {
     pub charge: f32,
     /// Pont d'envol, s'il en a un : des hélicoptères s'y posent et s'y ravitaillent.
     pub pont: Option<PontEnvol>,
+    /// Moteurs à carburant ; sans eux, il navigue sans compter (propulsion nucléaire).
+    pub propulsion: Option<Propulsion>,
+    /// Canon à tir indirect, pour les missions de feu (D-02).
+    pub canon: Option<CanonNaval>,
+    /// Ravitailleur : il refait les pleins des autres à la mer, de ce qu'il a dans ses cales.
+    pub ravitailleur: Option<Ravitailleur>,
+}
+
+/// Moteurs d'un navire, et ce qu'ils brûlent.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Propulsion {
+    /// Carburant.
+    pub carburant: IdRessource,
+    /// Réservoir (L).
+    pub reservoir: f32,
+    /// Consommation (L/m).
+    pub consommation: f32,
+    /// Seuil de l'alerte « carburant bas » (D-04), part du réservoir.
+    pub seuil_bas: f32,
+}
+
+impl Propulsion {
+    /// Distance (m) qu'il parcourt avec `litres` de carburant.
+    pub fn autonomie(&self, litres: f32) -> f64 {
+        f64::from(litres) / f64::from(self.consommation)
+    }
+}
+
+/// Canon d'un navire.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CanonNaval {
+    /// Arme à tir indirect.
+    pub arme: IdArme,
+    /// Obus à bord, de la première munition de l'arme.
+    pub dotation: u16,
+}
+
+/// Postes de ravitaillement à la mer d'un navire.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Ravitailleur {
+    /// Il ravitaille les navires à moins de cette distance (m).
+    pub portee: f32,
+    /// Débit (kg/s), partagé entre eux.
+    pub debit: f32,
 }
 
 /// Pont d'envol d'un navire : des spots d'appontage, un hélicoptère chacun.
@@ -91,10 +136,24 @@ impl TypeNavire {
                 w.u8(u8::from(p.avions));
             }
         }
+        ecrire_option(w, self.propulsion.as_ref(), |x, w| {
+            w.u16(x.carburant.0);
+            for v in [x.reservoir, x.consommation, x.seuil_bas] {
+                w.f32(v);
+            }
+        });
+        ecrire_option(w, self.canon.as_ref(), |x, w| {
+            w.u16(x.arme.0);
+            w.u16(x.dotation);
+        });
+        ecrire_option(w, self.ravitailleur.as_ref(), |x, w| {
+            w.f32(x.portee);
+            w.f32(x.debit);
+        });
     }
 
     /// Lit l'objet d'identifiant `id`, après son identifiant ; il désigne des objets déjà lus.
-    pub(super) fn lire(r: &mut Reader<'_>, _: &Contenu, id: String) -> Result<TypeNavire> {
+    pub(super) fn lire(r: &mut Reader<'_>, c: &Contenu, id: String) -> Result<TypeNavire> {
         let mut f = [0.0f32; 8];
         for v in &mut f {
             *v = fini(r)?;
@@ -142,6 +201,19 @@ impl TypeNavire {
             }
             _ => return Err(Invalid),
         };
+        let positif = |r: &mut Reader| fini(r).and_then(|x| if x > 0.0 { Ok(x) } else { Err(Invalid) });
+        let propulsion = lire_option(r, |r| {
+            let carburant = ressource(r, c)?;
+            let (reservoir, consommation, seuil_bas) = (positif(r)?, positif(r)?, fini(r)?);
+            let valide = (0.0..=1.0).contains(&seuil_bas);
+            valide.then_some(Propulsion { carburant, reservoir, consommation, seuil_bas }).ok_or(Invalid)
+        })?;
+        let canon = lire_option(r, |r| {
+            let (arme, dotation) = (IdArme(r.u16()?), r.u16()?);
+            let tire = c.armes.get(usize::from(arme.0)).is_some_and(|a| a.indirect.is_some());
+            (tire && dotation > 0).then_some(CanonNaval { arme, dotation }).ok_or(Invalid)
+        })?;
+        let ravitailleur = lire_option(r, |r| Ok(Ravitailleur { portee: positif(r)?, debit: positif(r)? }))?;
         Ok(TypeNavire {
             id,
             vitesse,
@@ -157,6 +229,9 @@ impl TypeNavire {
             chargement,
             charge,
             pont,
+            propulsion,
+            canon,
+            ravitailleur,
         })
     }
 }

@@ -223,6 +223,11 @@ impl Oceans {
         self.jambes(route).enumerate().map(temps).sum()
     }
 
+    /// Ce qu'il reste d'une route (m), `fait` mètres après son premier passage.
+    pub fn longueur(&self, route: &[u16], fait: f64) -> f64 {
+        (self.jambes(route).map(|j| j.longueur).sum::<f64>() - fait).max(0.0)
+    }
+
     /// Où il en est `secondes` plus tard : le rang dans `route` du dernier passage franchi, et les mètres faits
     /// depuis. Au bout, il reste au dernier passage.
     pub fn apres(&self, route: &[u16], fait: f64, vitesse: f32, secondes: f64) -> (usize, f64) {
@@ -370,6 +375,8 @@ mod tests {
         let canal = o.jambe(2, 3).unwrap().longueur;
         let duree = o.duree(&route, 1000.0, 10.0);
         assert!((duree - (l - 1000.0) / 10.0 - canal).abs() < 1e-3);
+        assert!((o.longueur(&route, 1000.0) - (l - 1000.0 + canal)).abs() < 1e-3);
+        assert_eq!(o.longueur(&route[..1], 0.0), 0.0);
         assert_eq!(o.apres(&route, 1000.0, 10.0, 50.0), (0, 1500.0));
         let (k, fait) = o.apres(&route, 1000.0, 10.0, (l - 1000.0) / 10.0 + 7.0);
         assert!(k == 1 && (fait - 7.0).abs() < 1e-3, "{k} {fait}");
