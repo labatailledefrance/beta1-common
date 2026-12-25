@@ -32,15 +32,18 @@ pub struct Groupes {
     pub par_heure: f32,
 }
 
-/// Escale d'un port : ce qu'un navire peut y faire, mouillé devant (D-03, A-15, A-18).
+/// Escale d'un port, ou d'une gare : ce qu'un navire peut y faire, mouillé devant, ou un train, arrêté à quai (D-03,
+/// A-15, A-18).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Escale {
-    /// Distance du lieu où un navire mouille au plus (m), plus de 0.
+    /// Distance du lieu où un navire mouille au plus, ou d'une gare à sa voie (m), plus de 0.
     pub portee: f32,
-    /// Fret que ses dockers chargent ou déchargent par navire (kg/s), plus de 0.
+    /// Fret que ses dockers chargent ou déchargent par navire ou par train (kg/s), plus de 0.
     pub debit: f32,
-    /// Unités, à pied ou véhicules, qui montent à bord d'un navire ou en descendent par minute, plus de 0.
+    /// Unités, à pied ou véhicules, qui montent à bord ou en descendent par minute, plus de 0.
     pub passages: f32,
+    /// C'est une gare : on y vient en train, jamais en navire.
+    pub rail: bool,
 }
 
 /// Type de lieu : la garnison sans laquelle les lieux qui en sont ne s'utilisent pas.
@@ -73,7 +76,7 @@ pub struct TypeLieu {
     pub recettes: Vec<IdRecette>,
     /// Un port : ce qu'il reçoit s'il est en outre-mer (G-03).
     pub arrivages: Option<Arrivages>,
-    /// Un port : les navires y font escale.
+    /// Un port ou une gare : les navires, ou les trains, y font escale.
     pub escale: Option<Escale>,
 }
 
@@ -115,6 +118,7 @@ impl TypeLieu {
             w.f32(x.portee);
             w.f32(x.debit);
             w.f32(x.passages);
+            w.u8(u8::from(x.rail));
         });
     }
 
@@ -140,11 +144,12 @@ impl TypeLieu {
             }
             regiments.push(x);
         }
-        let instruction = match r.u8()? {
-            0 => false,
-            1 => true,
-            _ => return Err(Invalid),
+        let booleen = |r: &mut Reader| match r.u8()? {
+            0 => Ok(false),
+            1 => Ok(true),
+            _ => Err(Invalid),
         };
+        let instruction = booleen(r)?;
         let positif = |r: &mut Reader| fini(r).and_then(|x| if x > 0.0 { Ok(x) } else { Err(Invalid) });
         let redemarrage = lire_option(r, |r| {
             Ok(Redemarrage { ressource: ressource(r, c)?, quantite: positif(r)?, duree: positif(r)? })
@@ -159,7 +164,9 @@ impl TypeLieu {
             recettes.push(x);
         }
         let arrivages = lire_option(r, |r| Arrivages::lire(r, c))?;
-        let escale = lire_option(r, |r| Ok(Escale { portee: positif(r)?, debit: positif(r)?, passages: positif(r)? }))?;
+        let escale = lire_option(r, |r| {
+            Ok(Escale { portee: positif(r)?, debit: positif(r)?, passages: positif(r)?, rail: booleen(r)? })
+        })?;
         if redemarrage.is_some() && !categorie_de_centrale(categorie) {
             return Err(Invalid);
         }

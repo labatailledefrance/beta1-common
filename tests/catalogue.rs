@@ -5,14 +5,15 @@ use beta1_common::catalogue::{
     Charge, ChargePont, Chargement, Chute, ClasseItineraire, ConstructionInitiale, Contenance, Contenu, Depannage,
     DepotInitial, Dotation, Echelon, Eclats, Ecopage, ElementFormation, ElementPlan, Emballages, Emplacement, Escale,
     Essence, Extinction, FormationInitiale, Fret, Gabarit, GroupeInitial, Groupes, Hopital, IdAeronef, IdArme, IdBombe,
-    IdCombustible, IdConstruction, IdFormation, IdItineraire, IdNavire, IdRecette, IdRegiment, IdRessource, IdUnite,
-    IdZombie, Instruction, Inventaire, LargageEau, LargageFret, LienMer, Logement, MAX_EFFECTIF_FORMATION, MAX_POCHES,
-    Motorisation, MunitionArme, NavireInitial, Obstacle, Oceans, PartEssence, Passage, Plan, PocheInitiale, PontEnvol,
-    Porte, Propulsion, Provisions, Ravitailleur, Recette, Redemarrage, Regiment, ReglesColons, ReglesCrateres,
-    ReglesFeu, ReglesGravats, ReglesSante, Remise, Reparation, Repas, Scenario, SiteInitial, SnleInitial, Solidite,
-    SousEtage, StocksLieux, SurchargeMaree, Textes, TirIndirect, Traitement, TypeAeronef, TypeArme, TypeBombe,
-    TypeCombustible, TypeConstruction, TypeConteneur, TypeEmballage, TypeEssence, TypeFormation, TypeLieu, TypeNavire,
-    TypeOuvrage, TypePeuplement, TypeRessource, TypeUnite, TypeZombie, UniteCompte, VoilureFixe, VueDeNuit,
+    IdCombustible, IdConstruction, IdFormation, IdItineraire, IdNavire, IdRecette, IdRegiment, IdRessource, IdTrain,
+    IdUnite, IdZombie, Instruction, Inventaire, LONGUEUR_VOITURE_MAX, LargageEau, LargageFret, LienMer, Logement,
+    MAX_EFFECTIF_FORMATION, MAX_POCHES, Motorisation, MunitionArme, NavireInitial, Obstacle, Oceans, PartEssence,
+    Passage, Plan, PocheInitiale, PontEnvol, Porte, Propulsion, Provisions, Ravitailleur, Recette, Redemarrage,
+    Regiment, ReglesColons, ReglesCrateres, ReglesFeu, ReglesGravats, ReglesSante, Remise, Reparation, Repas, Scenario,
+    SiteInitial, SnleInitial, Solidite, SousEtage, StocksLieux, SurchargeMaree, Textes, TirIndirect, Traitement,
+    TypeAeronef, TypeArme, TypeBombe, TypeCombustible, TypeConstruction, TypeConteneur, TypeEmballage, TypeEssence,
+    TypeFormation, TypeLieu, TypeNavire, TypeOuvrage, TypePeuplement, TypeRessource, TypeTrain, TypeUnite, TypeZombie,
+    UniteCompte, VoilureFixe, Voiture, VueDeNuit,
 };
 use beta1_common::emprise::{Emprise, genent};
 use beta1_common::geo::{Pos, TileId};
@@ -668,6 +669,7 @@ fn contenu() -> Contenu {
                 ravitailleur: Some(Ravitailleur { portee: 1500.0, debit: 100.0 }),
             },
         ],
+        trains: vec![train("train-de-fret", 2, 1.2e6, 0.1), train("train-de-passagers", 480, 0.0, 0.1)],
         constructions: vec![
             TypeConstruction {
                 id: "bremer".into(),
@@ -678,6 +680,7 @@ fn contenu() -> Contenu {
                 niveaux: 1,
                 cout: vec![(IdRessource(1), 1.0)],
                 batisseurs: vec![IdUnite(0), IdUnite(1)],
+                regiments: vec![],
                 batisseurs_min: 2,
                 duree: 600.0,
                 portee_materiaux: 300.0,
@@ -701,6 +704,7 @@ fn contenu() -> Contenu {
                 niveaux: 1,
                 cout: vec![(IdRessource(1), 2.0)],
                 batisseurs: vec![IdUnite(1)],
+                regiments: vec![],
                 batisseurs_min: 2,
                 duree: 1800.0,
                 portee_materiaux: 0.0,
@@ -724,6 +728,7 @@ fn contenu() -> Contenu {
                 niveaux: 2,
                 cout: vec![],
                 batisseurs: vec![IdUnite(1)],
+                regiments: vec![],
                 batisseurs_min: 1,
                 duree: 900.0,
                 portee_materiaux: 50.0,
@@ -857,7 +862,7 @@ fn contenu() -> Contenu {
                 groupes: None,
                 recettes: vec![],
                 arrivages: Some(Arrivages { periode: 1.2e6, stocks: vec![(IdRessource(2), 5e5)] }),
-                escale: Some(Escale { portee: 3000.0, debit: 100.0, passages: 60.0 }),
+                escale: Some(Escale { portee: 3000.0, debit: 100.0, passages: 60.0, rail: false }),
             },
             TypeLieu {
                 id: "port".into(),
@@ -978,8 +983,9 @@ fn seule_une_centrale_se_redemarre() {
     assert!(!avec(1, &|t| t.redemarrage = Some(Redemarrage { ressource: IdRessource(99), ..r })));
     assert!(!avec(0, &|t| t.groupes = Some(Groupes { ressource: IdRessource(2), par_heure: -1.0 })));
     // Une base navale a son port, comme les ports ; on y mouille à une distance, et on y charge à un débit.
-    let e = Escale { portee: 3000.0, debit: 100.0, passages: 60.0 };
+    let e = Escale { portee: 3000.0, debit: 100.0, passages: 60.0, rail: false };
     assert!(avec(0, &|t| t.escale = Some(e)));
+    assert!(avec(3, &|t| t.escale = Some(Escale { rail: true, ..e })));
     assert!(!avec(3, &|t| t.escale = Some(Escale { portee: 0.0, ..e })));
     assert!(!avec(3, &|t| t.escale = Some(Escale { debit: f32::INFINITY, ..e })));
     assert!(!avec(3, &|t| t.escale = Some(Escale { passages: 0.0, ..e })));
@@ -995,6 +1001,60 @@ fn cales_des_navires() {
     // Tout navire peut avoir des cales ; seul un engin de débarquement charge bord à bord.
     assert!(avec(1, &|t| t.charge = 7e6) && !avec(1, &|t| t.charge = -1.0));
     assert!(!avec(1, &|t| t.chargement = 300.0));
+}
+
+/// Train d'une locomotive et de deux voitures.
+fn train(id: &str, passagers: u16, charge: f32, part_des_gares: f32) -> TypeTrain {
+    let voiture = |modele: &str, longueur| Voiture { modele: modele.into(), longueur };
+    TypeTrain {
+        id: id.into(),
+        vitesse: 27.8,
+        acceleration: 0.3,
+        voitures: vec![
+            voiture("locomotive-electrique", 19.0),
+            voiture("wagon-plat", 19.9),
+            voiture("wagon-plat", 19.9),
+        ],
+        passagers,
+        vehicules: 4,
+        charge,
+        portee_bruit: 1500.0,
+        part_des_gares,
+        seuils: [10.0, 30.0],
+    }
+}
+
+#[test]
+fn trains_et_voies() {
+    let c = Catalogue::new(contenu()).unwrap();
+    assert_eq!(c.trains().len(), 2);
+    assert!((c.train(IdTrain(0)).unwrap().longueur() - 58.8).abs() < 1e-3);
+    assert!(c.train(IdTrain(2)).is_none());
+    let avec = |f: &dyn Fn(&mut Contenu)| {
+        let mut c = contenu();
+        f(&mut c);
+        Catalogue::new(c).is_ok()
+    };
+    // Il faut une voiture, un conducteur, et pas plus de trains que de gares.
+    assert!(!avec(&|c| c.trains[0].voitures.clear()));
+    assert!(!avec(&|c| c.trains[0].voitures[1].longueur = LONGUEUR_VOITURE_MAX + 1.0));
+    assert!(!avec(&|c| c.trains[0].voitures[1].modele = "Wagon plat".into()));
+    assert!(!avec(&|c| c.trains[0].passagers = 0));
+    assert!(avec(&|c| c.trains[1].part_des_gares = 0.9) && !avec(&|c| c.trains[1].part_des_gares = 0.95));
+    assert!(!avec(&|c| c.trains[0].seuils = [30.0, 10.0]));
+    // Une voie n'est réparée que par son régiment, qui est au catalogue.
+    let reserver = |regiments: Vec<IdRegiment>| {
+        avec(&move |c| {
+            c.constructions[0].remise = Some(Remise::Voie);
+            c.constructions[0].regiments = regiments.clone();
+        })
+    };
+    assert!(reserver(vec![IdRegiment(0)]) && !reserver(vec![IdRegiment(1)]));
+    assert!(!reserver(vec![IdRegiment(0), IdRegiment(0)]));
+    let mur = &c.constructions()[0];
+    let reserve = TypeConstruction { regiments: vec![IdRegiment(0)], ..mur.clone() };
+    assert!(mur.batie_par(IdUnite(1), None) && !mur.batie_par(IdUnite(2), None));
+    assert!(reserve.batie_par(IdUnite(1), Some(IdRegiment(0))) && !reserve.batie_par(IdUnite(1), None));
 }
 
 #[test]
