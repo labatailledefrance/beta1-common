@@ -2,8 +2,8 @@
 //!
 //! Portée de P-26 (`proj.rs`, validé contre PROJ dans P-06). Le jeu reste en
 //! tile + position locale ; ce module ne sert qu'à passer d'une zone de
-//! projection à une autre et à poser la carte sur le globe. Hors du
-//! fingerprint : aucun message n'en dépend.
+//! projection à une autre, à poser la carte sur le globe, et à suivre les
+//! navires en haute mer (G-01) : le fingerprint en dépend.
 
 use crate::geo::{Pos, TILE_SIZE, TileId, ZONE_STRIDE};
 
@@ -23,6 +23,16 @@ pub struct Geo {
     pub lat: f64,
     /// Longitude (degrés, positive à l'est).
     pub lon: f64,
+}
+
+/// Latitude et longitude au 1/100 000 de degré : le mètre, à peu près.
+pub fn arrondir(g: Geo) -> [i32; 2] {
+    [g.lat.clamp(-90.0, 90.0), g.lon.clamp(-180.0, 180.0)].map(|x| (x * 1e5).round() as i32)
+}
+
+/// Le point d'une latitude et d'une longitude au 1/100 000 de degré ([`arrondir`]).
+pub fn depuis_arrondi([lat, lon]: [i32; 2]) -> Geo {
+    Geo { lat: f64::from(lat) / 1e5, lon: f64::from(lon) / 1e5 }
 }
 
 /// Point de l'ellipsoïde à la hauteur `h` (m), en ECEF.

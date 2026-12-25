@@ -271,6 +271,8 @@ pub enum GenreAlerte {
     UsineArretee = 26,
     /// Un arrivage dans un port d'outre-mer (G-03) ; `unite` est son indice dans les lieux du serveur.
     Arrivage = 27,
+    /// Un navire a fini sa traversée (G-01) : il est au large du territoire où il va.
+    FinDeTraversee = 28,
 }
 
 /// Priorité d'une alerte (D-04) : la plus haute se montre d'abord, et s'envoie quand elles sont trop.
@@ -286,7 +288,7 @@ pub enum Priorite {
 
 impl GenreAlerte {
     /// Tous les genres, dans l'ordre de leur code.
-    pub const TOUS: [GenreAlerte; 28] = [
+    pub const TOUS: [GenreAlerte; 29] = [
         GenreAlerte::MunitionsBasses,
         GenreAlerte::CarburantBas,
         GenreAlerte::PisteBloquee,
@@ -315,6 +317,7 @@ impl GenreAlerte {
         GenreAlerte::LieuSansCourant,
         GenreAlerte::UsineArretee,
         GenreAlerte::Arrivage,
+        GenreAlerte::FinDeTraversee,
     ];
 
     /// Elle concerne une construction : [`AlerteVue::unite`] en est le numéro.
@@ -376,7 +379,8 @@ impl GenreAlerte {
             | GenreAlerte::FossePleine
             | GenreAlerte::InstructionFinie
             | GenreAlerte::CentraleEnMarche
-            | GenreAlerte::Arrivage => Priorite::Normale,
+            | GenreAlerte::Arrivage
+            | GenreAlerte::FinDeTraversee => Priorite::Normale,
         }
     }
 }

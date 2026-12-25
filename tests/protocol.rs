@@ -2227,3 +2227,63 @@ fn zone_d_une_pose() {
     let z = ZonePose::de(&[en(-d, -d), en(d, d)]).unwrap();
     assert!(z.rayon < RAYON_POSE_MAX && f32::from(z.rayon) > d * std::f32::consts::SQRT_2);
 }
+
+#[test]
+fn traversees() {
+    use beta1_common::geodesie::{self, Geo};
+    use beta1_common::protocol::{EtapeMer, MAX_ETAPES, TraverseeVue};
+    let iroise = Geo { lat: 48.35, lon: -5.9 };
+    let (acores, desirade) = (Geo { lat: 41.0, lon: -30.5 }, Geo { lat: 16.7, lon: -60.4 });
+    let etapes = vec![EtapeMer::new(iroise, 9.0), EtapeMer::new(acores, 9.0), EtapeMer::new(desirade, 4.5)];
+    let t = |numero, au_large, but, etapes: Vec<EtapeMer>| TraverseeVue {
+        numero,
+        genre: 3,
+        rang: 12,
+        au_large,
+        but,
+        unites: 40,
+        embarcations: 2,
+        tonnes: 9000,
+        colons: 0,
+        etapes,
+    };
+    let m = |navires| ServerMessage::Traversees { tick: 9, navires };
+    let bonnes = m(vec![
+        t(4, false, Some(BREST), etapes.clone()),
+        t(7, true, None, etapes[..1].to_vec()),
+        t(900, true, Some(BREST), etapes.clone()),
+    ]);
+    for x in [m(vec![]), bonnes] {
+        let b = x.encode();
+        assert_eq!(ServerMessage::decode(&b), Ok(x));
+        for n in 0..b.len() {
+            assert!(ServerMessage::decode(&b[..n]).is_err());
+        }
+    }
+    // Sans étape, à terre sans but, hors du globe, sans vitesse, en double, trop longue.
+    let refuse = |navires| assert!(ServerMessage::decode(&m(navires).encode()).is_err());
+    refuse(vec![t(4, true, None, vec![])]);
+    refuse(vec![t(4, false, None, etapes.clone())]);
+    refuse(vec![t(4, true, None, vec![EtapeMer { lat: 9_000_001, lon: 0, vitesse: 1 }])]);
+    refuse(vec![t(4, true, None, vec![EtapeMer { lat: 0, lon: -18_000_001, vitesse: 1 }])]);
+    refuse(vec![t(4, true, None, vec![EtapeMer { lat: 0, lon: 0, vitesse: 0 }])]);
+    refuse(vec![t(4, true, None, etapes.clone()), t(4, true, None, etapes.clone())]);
+    refuse(vec![t(4, true, None, vec![etapes[0]; MAX_ETAPES + 1])]);
+
+    // Il avance d'une étape à l'autre, chacune à sa vitesse, et s'arrête à la dernière.
+    let (l1, l2) = (geodesie::distance(iroise, acores), geodesie::distance(acores, desirade));
+    let en_mer = t(4, true, Some(BREST), etapes.clone());
+    let e = en_mer.apres(0.0);
+    assert!((e.distance - l1 - l2).abs() < 10.0 && (e.duree - l1 / 9.0 - l2 / 4.5).abs() < 10.0, "{e:?}");
+    let e = en_mer.apres(l1 / 9.0 + 1000.0);
+    assert_eq!(e.suivante, 2);
+    assert!((geodesie::distance(acores, e.pos) - 4500.0).abs() < 10.0, "{e:?}");
+    assert!((e.distance - (l2 - 4500.0)).abs() < 10.0);
+    let e = en_mer.apres(1e9);
+    assert_eq!((e.suivante, e.distance, e.duree), (3, 0.0, 0.0));
+    assert!(geodesie::distance(e.pos, desirade) < 2.0);
+    // Pas encore parti, ou stoppé : le temps ne le déplace pas.
+    for x in [t(4, false, Some(BREST), etapes.clone()), t(4, true, None, etapes)] {
+        assert!(geodesie::distance(x.apres(1e6).pos, iroise) < 2.0);
+    }
+}

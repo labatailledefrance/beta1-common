@@ -10,7 +10,8 @@
 use std::fs;
 use std::path::Path;
 
-const SOURCES: [&str; 5] = ["src/affichage.rs", "src/catalogue.rs", "src/codec.rs", "src/geo.rs", "src/protocol.rs"];
+const SOURCES: [&str; 6] =
+    ["src/affichage.rs", "src/catalogue.rs", "src/codec.rs", "src/geo.rs", "src/geodesie.rs", "src/protocol.rs"];
 /// Dossiers des sous-modules de l'affichage, du catalogue et du protocole : tous leurs fichiers
 /// comptent.
 const DOSSIERS: [&str; 3] = ["src/affichage", "src/catalogue", "src/protocol"];
