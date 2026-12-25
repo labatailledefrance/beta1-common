@@ -531,6 +531,64 @@ codec_struct!(CoupuresTile {
     ponts: Liste<Lui, MAX_PONTS_TILE>,
 });
 
+/// Portée des logements de colons envoyés autour de la vue du client (m).
+pub const RAYON_HABITANTS: f32 = 3_000.0;
+
+/// Octets visés par message [`ServerMessage::Habitants`].
+pub const BUDGET_HABITANTS: usize = 16_000;
+
+/// Tiles au plus dans un [`ServerMessage::Habitants`].
+pub const MAX_TILES_HABITANTS: usize = 64;
+
+/// Bâtiments au plus d'une tile dans un [`HabitantsTile`].
+pub const MAX_LOGEMENTS_TILE: usize = 16_384;
+
+/// Logements occupés d'une tile (A-15) ; liste vide : il n'y en a plus.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HabitantsTile {
+    /// Tile.
+    pub tile: TileId,
+    /// (bâtiment de la BD TOPO, colons présents), bâtiments strictement croissants, au moins un colon ;
+    /// [`MAX_LOGEMENTS_TILE`] au plus.
+    pub logements: Vec<(u64, u32)>,
+}
+
+impl HabitantsTile {
+    /// Taille encodée (octets), au plus.
+    pub fn taille(&self) -> usize {
+        8 + 5 + 15 * self.logements.len()
+    }
+}
+
+impl Codec for HabitantsTile {
+    fn ecrire(&self, w: &mut Writer) {
+        w.tile(self.tile);
+        w.varint(self.logements.len() as u64);
+        let mut suivant = 0u64;
+        for &(b, n) in &self.logements {
+            w.varint(b.saturating_sub(suivant));
+            suivant = b.saturating_add(1);
+            w.varint(u64::from(n).saturating_sub(1));
+        }
+    }
+    fn lire(r: &mut Reader<'_>) -> Result<HabitantsTile> {
+        let tile = r.tile()?;
+        // Un logement tient au moins en deux octets.
+        let k = r.count()?;
+        if k > MAX_LOGEMENTS_TILE {
+            return Err(Invalid);
+        }
+        let mut suivant = 0u64;
+        let logements = lire_n(r, k, |r| {
+            let b = suivant.checked_add(r.varint()?).ok_or(Invalid)?;
+            suivant = b.checked_add(1).ok_or(Invalid)?;
+            let n = r.varint()?.checked_add(1).and_then(|n| u32::try_from(n).ok()).ok_or(Invalid)?;
+            Ok((b, n))
+        })?;
+        Ok(HabitantsTile { tile, logements })
+    }
+}
+
 macro_rules! cle_tile {
     ($($t:ident),*) => {$(
         impl Cle for $t {
@@ -541,4 +599,4 @@ macro_rules! cle_tile {
         }
     )*};
 }
-cle_tile!(DegatsTile, FeuTile, CorpsTile, ConstructionsTile, CoupuresTile);
+cle_tile!(DegatsTile, FeuTile, CorpsTile, ConstructionsTile, CoupuresTile, HabitantsTile);

@@ -53,6 +53,8 @@ pub struct NavireInitial {
     /// Soute d'aviation (ressource, quantité), ressources strictement croissantes : carburant
     /// et munitions des hélicoptères posés sur son pont ; une navette ne la débarque pas.
     pub aviation: Vec<(IdRessource, f32)>,
+    /// Colons à bord (A-15), au plus les places à pied de son type.
+    pub colons: u16,
 }
 
 /// Longueur au plus du nom affiché d'un navire (octets).
@@ -256,6 +258,7 @@ impl Scenario {
                 w.u16(x.0);
                 w.f32(*q);
             }
+            w.u16(n.colons);
         }
         w.varint(self.formations.len() as u64);
         for f in &self.formations {
@@ -479,7 +482,11 @@ fn lire_navires(r: &mut Reader<'_>, c: &Contenu) -> Result<Vec<NavireInitial>> {
         if !aviation.is_empty() && c.navires[genre.0 as usize].pont.is_none() {
             return Err(Invalid);
         }
-        navires.push(NavireInitial { genre, position, cap, porteur, nom, stocks, aviation });
+        let colons = r.u16()?;
+        if colons > c.navires[genre.0 as usize].passagers {
+            return Err(Invalid);
+        }
+        navires.push(NavireInitial { genre, position, cap, porteur, nom, stocks, aviation, colons });
     }
     Ok(navires)
 }

@@ -395,6 +395,14 @@ pub enum ServerMessage {
         /// Tiles, de 1 à [`MAX_TILES_COUPURES`].
         tiles: Vec<CoupuresTile>,
     },
+    /// A-15 : logements de colons des tiles proches de la vue qui ont changé ; une tile sans logement
+    /// n'en a plus.
+    Habitants {
+        /// Tick.
+        tick: u64,
+        /// Tiles, de 1 à [`MAX_TILES_HABITANTS`].
+        tiles: Vec<HabitantsTile>,
+    },
     /// Météo au centre de la vue, envoyée quand elle change (et après chaque
     /// nouvelle vue lointaine) ; à défaut, le client garde [`MeteoLocale::CALME`].
     Meteo {
@@ -588,6 +596,7 @@ const S_COUPURES: u8 = 27;
 const S_ORDRE_PERDU: u8 = 28;
 const S_ACTIVES: u8 = 29;
 const S_PREVISION: u8 = 30;
+const S_HABITANTS: u8 = 31;
 /// Zones de projection valides (bits de [`Depart::zones`]).
 const ZONES_VALIDES: u8 = (1 << crate::geo::ZONES.len()) - 1;
 
@@ -705,6 +714,8 @@ codec_enum!(ServerMessage {
     S_ORDRE_PERDU => OrdrePerdu { raison: Lui },
     S_ACTIVES => Actives(actives: Lui),
     S_PREVISION => Prevision(prevision: Lui),
+    // Au moins une tile.
+    S_HABITANTS => Habitants { tick: U64, tiles: Croissants<Lui, MAX_TILES_HABITANTS> } si !tiles.is_empty(),
 });
 
 /// Réponse du serveur au premier message d'un client ; `heure` : heure UTC du

@@ -163,6 +163,8 @@ pub struct NavireVue {
     pub rang: u16,
     /// Navette de débarquement en cours ([`Consigne::Transborder`]).
     pub navette: Option<NavetteVue>,
+    /// Colons à bord ([`Consigne::Installer`]).
+    pub colons: u32,
 }
 
 /// Navette d'un engin de débarquement vue par le client ([`Consigne::Transborder`]).
@@ -597,7 +599,8 @@ impl Numerote for NavireVue {
         let but = if self.but.is_some() { 0x80 } else { 0 };
         let patrouille = if self.patrouille.is_some() { 0x40 } else { 0 };
         let navette = if self.navette.is_some() { 0x20 } else { 0 };
-        w.u8(u8::from(self.echoue) | but | patrouille | navette);
+        let colons = if self.colons > 0 { 0x10 } else { 0 };
+        w.u8(u8::from(self.echoue) | but | patrouille | navette | colons);
         w.varint(u64::from(self.unites));
         w.u8(self.embarcations);
         w.varint(u64::from(self.tonnes));
@@ -612,10 +615,13 @@ impl Numerote for NavireVue {
             w.varint(u64::from(x.navire));
             w.u8(x.etape as u8);
         }
+        if self.colons > 0 {
+            w.varint(u64::from(self.colons));
+        }
     }
     fn lire_reste(r: &mut Reader<'_>, numero: u32) -> Result<NavireVue> {
         let (genre, pos, cap, d) = (r.u16()?, r.pos()?, r.u8()?, r.u8()?);
-        if d & 0x1e != 0 {
+        if d & 0x0e != 0 {
             return Err(Invalid);
         }
         let unites = Varint::lire(r)?;
@@ -629,6 +635,10 @@ impl Numerote for NavireVue {
         } else {
             None
         };
+        let colons = if d & 0x10 != 0 { Varint::lire(r)? } else { 0 };
+        if d & 0x10 != 0 && colons == 0 {
+            return Err(Invalid);
+        }
         Ok(NavireVue {
             numero,
             genre,
@@ -642,6 +652,7 @@ impl Numerote for NavireVue {
             tonnes,
             rang,
             navette,
+            colons,
         })
     }
 }
