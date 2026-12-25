@@ -32,6 +32,15 @@ pub struct Groupes {
     pub par_heure: f32,
 }
 
+/// Escale d'un port : ce qu'un navire peut y faire, mouillé devant (D-03, A-15).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Escale {
+    /// Distance du lieu où un navire mouille au plus (m), plus de 0.
+    pub portee: f32,
+    /// Fret que ses dockers chargent ou déchargent par navire (kg/s), plus de 0.
+    pub debit: f32,
+}
+
 /// Type de lieu : la garnison sans laquelle les lieux qui en sont ne s'utilisent pas.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TypeLieu {
@@ -62,6 +71,8 @@ pub struct TypeLieu {
     pub recettes: Vec<IdRecette>,
     /// Un port : ce qu'il reçoit s'il est en outre-mer (G-03).
     pub arrivages: Option<Arrivages>,
+    /// Un port : les navires y font escale.
+    pub escale: Option<Escale>,
 }
 
 impl TypeLieu {
@@ -98,6 +109,10 @@ impl TypeLieu {
             w.u16(x.0);
         }
         ecrire_option(w, self.arrivages.as_ref(), Arrivages::ecrire);
+        ecrire_option(w, self.escale.as_ref(), |x, w| {
+            w.f32(x.portee);
+            w.f32(x.debit);
+        });
     }
 
     /// Lit l'objet d'identifiant `id`, après son identifiant ; `avant` : les types déjà lus. Deux types d'une
@@ -141,6 +156,7 @@ impl TypeLieu {
             recettes.push(x);
         }
         let arrivages = lire_option(r, |r| Arrivages::lire(r, c))?;
+        let escale = lire_option(r, |r| Ok(Escale { portee: positif(r)?, debit: positif(r)? }))?;
         if redemarrage.is_some() && !categorie_de_centrale(categorie) {
             return Err(Invalid);
         }
@@ -162,6 +178,7 @@ impl TypeLieu {
             groupes,
             recettes,
             arrivages,
+            escale,
         })
     }
 }

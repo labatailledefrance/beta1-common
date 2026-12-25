@@ -1,0 +1,112 @@
+//! Fret maritime (D-03, G-03) : un navire charge les stocks d'un port et les décharge dans un autre.
+
+#[allow(unused_imports)]
+use super::*;
+
+/// Port où un navire fait escale : un lieu dont le type a une escale
+/// ([`Escale`](crate::catalogue::Escale)).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Port {
+    /// Catégorie du lieu (indice dans [`crate::lieux::CATEGORIES`]).
+    pub categorie: u8,
+    /// Son rang dans sa catégorie ([`crate::lieux::Lieux::rang`]).
+    pub rang: u32,
+}
+
+codec_struct!(Port { categorie: U8, rang: Varint } si usize::from(categorie) < crate::lieux::CATEGORIES.len());
+
+/// Liaison de fret d'un navire : l'ordre [`Consigne::Fret`].
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct Liaison {
+    /// Port où il charge ; `None` : il ne fait que décharger.
+    pub de: Option<Port>,
+    /// Port où il décharge ; `None` : il ne fait que charger, et y reste.
+    pub vers: Option<Port>,
+    /// Ressources à charger (indices dans celles du catalogue), strictement croissantes, [`MAX_LOTS`] au plus ;
+    /// vide : tout ce que le port a, sauf les corps.
+    pub ressources: Vec<u16>,
+    /// Ordre permanent : recommencer sans fin, en attendant au port de chargement qu'il y ait de quoi.
+    pub navette: bool,
+}
+
+codec_struct!(Liaison { de: Peut<Lui>, vers: Peut<Lui>, ressources: Liste<U16, MAX_LOTS>, navette: Booleen }
+    si (de.is_some() || vers.is_some())
+        && de != vers
+        && (!navette || de.is_some() && vers.is_some())
+        && ressources.windows(2).all(|p: &[u16]| p[0] < p[1]));
+
+/// Où en est un navire de sa liaison.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum EtatFret {
+    /// Il fait route vers le port.
+    #[default]
+    EnRoute = 0,
+    /// Au port, il charge ou décharge.
+    AuPort = 1,
+    /// Le port n'a pas sa garnison : il attend.
+    SansGarnison = 2,
+    /// Aucun mouillage assez profond pour lui à portée du port : il attend un autre ordre.
+    PeuProfond = 3,
+    /// Au port, il n'y a rien à charger : il attend.
+    RienACharger = 4,
+}
+
+impl EtatFret {
+    /// Tous les états, dans l'ordre de leur code.
+    pub const TOUS: [EtatFret; 5] =
+        [EtatFret::EnRoute, EtatFret::AuPort, EtatFret::SansGarnison, EtatFret::PeuProfond, EtatFret::RienACharger];
+}
+
+impl Codec for EtatFret {
+    fn ecrire(&self, w: &mut Writer) {
+        w.u8(*self as u8);
+    }
+
+    fn lire(r: &mut Reader<'_>) -> Result<EtatFret> {
+        EtatFret::TOUS.get(usize::from(r.u8()?)).copied().ok_or(Invalid)
+    }
+}
+
+impl Liaison {
+    /// Port où il va décharger, ou charger.
+    pub fn port(&self, decharge: bool) -> Option<Port> {
+        if decharge { self.vers } else { self.de }
+    }
+}
+
+/// Liaison de fret en cours d'un navire.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LiaisonVue {
+    /// Son ordre.
+    pub liaison: Liaison,
+    /// Il va décharger, ou décharge ; sinon, il va charger, ou charge.
+    pub decharge: bool,
+    /// Où il en est.
+    pub etat: EtatFret,
+}
+
+codec_struct!(LiaisonVue { liaison: Lui, decharge: Booleen, etat: Lui } si Liaison::port(&liaison, decharge).is_some());
+
+/// Navires au plus dans un [`ServerMessage::Cales`].
+pub const MAX_CALES: usize = 1024;
+
+/// Ce qu'un navire a dans ses cales, et sa liaison de fret.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CaleVue {
+    /// Numéro du navire.
+    pub numero: u32,
+    /// (ressource, quantité dans son unité de compte), ressources strictement croissantes (indices dans celles
+    /// du catalogue).
+    pub lots: Vec<(u16, f32)>,
+    /// Sa liaison, s'il en a une.
+    pub liaison: Option<LiaisonVue>,
+}
+
+codec_struct!(CaleVue { numero: Varint, lots: Lots<MAX_LOTS>, liaison: Peut<Lui> });
+
+impl Cle for CaleVue {
+    type Cle = u32;
+    fn cle(&self) -> u32 {
+        self.numero
+    }
+}

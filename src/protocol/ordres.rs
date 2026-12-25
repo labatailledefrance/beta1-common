@@ -556,6 +556,11 @@ pub enum Consigne {
         /// Une des recettes de son type (indice dans celles du catalogue) ; `None` : s'arrêter.
         recette: Option<u16>,
     },
+    /// Fret maritime (D-03, G-03) : un navire qui a des cales ([`TypeNavire::charge`](crate::catalogue::TypeNavire))
+    /// va mouiller devant un port, y charge ce que ses dépôts ont, le porte à un autre et l'y laisse ; par la haute
+    /// mer s'il le faut (G-01). Un port sans garnison le fait attendre. Un autre ordre y met fin, la cargaison reste
+    /// à bord. Déjà chargé, il commence par décharger. Les autres l'ignorent.
+    Fret(Liaison),
 }
 
 impl Consigne {
@@ -609,6 +614,7 @@ impl Consigne {
             Consigne::Mobiliser { .. } => CONSIGNE_MOBILISER,
             Consigne::Instruire { .. } => CONSIGNE_INSTRUIRE,
             Consigne::Produire { .. } => CONSIGNE_PRODUIRE,
+            Consigne::Fret(_) => CONSIGNE_FRET,
         }
     }
 
@@ -730,8 +736,11 @@ pub const CONSIGNE_MOBILISER: u8 = 31;
 /// Genre de [`Consigne::Instruire`].
 pub const CONSIGNE_INSTRUIRE: u8 = 32;
 
-/// Genre de [`Consigne::Produire`] (le plus grand).
+/// Genre de [`Consigne::Produire`].
 pub const CONSIGNE_PRODUIRE: u8 = 33;
+
+/// Genre de [`Consigne::Fret`] (le plus grand).
+pub const CONSIGNE_FRET: u8 = 34;
 
 pub(super) const VERS_DEPOT: u8 = 0;
 
@@ -896,6 +905,7 @@ impl Codec for Consigne {
                 w.varint(u64::from(*rang));
                 Peut::<U16>::ecrire(w, recette);
             }
+            Consigne::Fret(liaison) => liaison.ecrire(w),
         }
     }
 
@@ -992,6 +1002,7 @@ impl Codec for Consigne {
                 }
                 Consigne::Produire { categorie, rang: Varint::lire(r)?, recette: Peut::<U16>::lire(r)? }
             }
+            CONSIGNE_FRET => Consigne::Fret(Liaison::lire(r)?),
             _ => return Err(Invalid),
         })
     }

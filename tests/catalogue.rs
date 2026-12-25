@@ -3,8 +3,8 @@
 use beta1_common::catalogue::{
     Abri, AeronefInitial, ArmeDeBord, ArmeNucleaire, Arrivages, Atelier, Balistique, Catalogue, Categorie, Charge,
     ChargePont, Chargement, Chute, ClasseItineraire, ConstructionInitiale, Contenance, Contenu, Depannage,
-    DepotInitial, Dotation, Echelon, Eclats, Ecopage, ElementFormation, ElementPlan, Emballages, Emplacement, Essence,
-    Extinction, FormationInitiale, Fret, Gabarit, GroupeInitial, Groupes, Hopital, IdAeronef, IdArme, IdBombe,
+    DepotInitial, Dotation, Echelon, Eclats, Ecopage, ElementFormation, ElementPlan, Emballages, Emplacement, Escale,
+    Essence, Extinction, FormationInitiale, Fret, Gabarit, GroupeInitial, Groupes, Hopital, IdAeronef, IdArme, IdBombe,
     IdCombustible, IdConstruction, IdFormation, IdItineraire, IdNavire, IdRecette, IdRegiment, IdRessource, IdUnite,
     IdZombie, Instruction, Inventaire, LargageEau, LargageFret, LienMer, Logement, MAX_EFFECTIF_FORMATION, MAX_POCHES,
     Motorisation, MunitionArme, NavireInitial, Obstacle, Oceans, PartEssence, Passage, Plan, PocheInitiale, PontEnvol,
@@ -35,7 +35,6 @@ const COLONS: ReglesColons = ReglesColons {
     surface: 35.0,
     rayon: 1500.0,
     debit: 30.0,
-    rayon_port: 2000.0,
     marche: 1.3,
     detour: 1.3,
     privation: 4.0,
@@ -814,6 +813,7 @@ fn contenu() -> Contenu {
                 groupes: Some(Groupes { ressource: IdRessource(2), par_heure: 20.0 }),
                 recettes: vec![IdRecette(0), IdRecette(1)],
                 arrivages: None,
+                escale: None,
             },
             // Une centrale, à redémarrer.
             TypeLieu {
@@ -829,6 +829,7 @@ fn contenu() -> Contenu {
                 groupes: None,
                 recettes: vec![],
                 arrivages: None,
+                escale: None,
             },
             TypeLieu {
                 id: "grand-port".into(),
@@ -843,6 +844,7 @@ fn contenu() -> Contenu {
                 groupes: None,
                 recettes: vec![],
                 arrivages: Some(Arrivages { periode: 1.2e6, stocks: vec![(IdRessource(2), 5e5)] }),
+                escale: Some(Escale { portee: 3000.0, debit: 100.0 }),
             },
             TypeLieu {
                 id: "port".into(),
@@ -857,6 +859,7 @@ fn contenu() -> Contenu {
                 groupes: None,
                 recettes: vec![],
                 arrivages: None,
+                escale: None,
             },
             // Un port précis, aussi gardé que le grand port dont il a le nom.
             TypeLieu {
@@ -872,6 +875,7 @@ fn contenu() -> Contenu {
                 groupes: None,
                 recettes: vec![],
                 arrivages: None,
+                escale: None,
             },
         ],
         sante: Some(ReglesSante { eau: IdRessource(2), ..ReglesSante::uniformes(IdRessource(5), 0.5) }),
@@ -960,6 +964,23 @@ fn seule_une_centrale_se_redemarre() {
     assert!(!avec(1, &|t| t.redemarrage = Some(Redemarrage { duree: f32::NAN, ..r })));
     assert!(!avec(1, &|t| t.redemarrage = Some(Redemarrage { ressource: IdRessource(99), ..r })));
     assert!(!avec(0, &|t| t.groupes = Some(Groupes { ressource: IdRessource(2), par_heure: -1.0 })));
+    // Une base navale a son port, comme les ports ; on y mouille à une distance, et on y charge à un débit.
+    let e = Escale { portee: 3000.0, debit: 100.0 };
+    assert!(avec(0, &|t| t.escale = Some(e)));
+    assert!(!avec(3, &|t| t.escale = Some(Escale { portee: 0.0, ..e })));
+    assert!(!avec(3, &|t| t.escale = Some(Escale { debit: f32::INFINITY, ..e })));
+}
+
+#[test]
+fn cales_des_navires() {
+    let avec = |k: usize, f: &dyn Fn(&mut TypeNavire)| {
+        let mut c = contenu();
+        f(&mut c.navires[k]);
+        Catalogue::new(c).is_ok()
+    };
+    // Tout navire peut avoir des cales ; seul un engin de débarquement charge bord à bord.
+    assert!(avec(1, &|t| t.charge = 7e6) && !avec(1, &|t| t.charge = -1.0));
+    assert!(!avec(1, &|t| t.chargement = 300.0));
 }
 
 #[test]
@@ -1437,12 +1458,12 @@ fn refus() {
         |c| c.scenarios[0].formations[0].modele = IdFormation(3),
         |c| c.scenarios[0].formations[0].regiment = Some(IdRegiment(1)),
         |c| c.scenarios[0].formations[0].navire = Some(2),
-        // Engins de débarquement (G-06) : temps ou charge négatifs, ou sur un autre navire ;
+        // Navires (G-06, D-03) : temps ou charge négatifs, temps bord à bord sur un autre qu'un engin ;
         // stocks en cale : inconnus, en double, nuls ; nom trop long.
         |c| c.navires[0].chargement = -1.0,
         |c| c.navires[0].charge = f32::NAN,
         |c| c.navires[1].chargement = 60.0,
-        |c| c.navires[1].charge = 1.0,
+        |c| c.navires[1].charge = -1.0,
         |c| c.scenarios[0].navires[0].stocks[0].0 = IdRessource(999),
         |c| c.scenarios[0].navires[0].stocks[1].0 = IdRessource(0),
         |c| c.scenarios[0].navires[0].stocks[0].1 = 0.0,

@@ -18,8 +18,6 @@ pub struct ReglesColons {
     pub rayon: f32,
     /// Colons qu'un navire débarque par minute, plus de 0.
     pub debit: f32,
-    /// Distance d'un port repris où un navire débarque ses colons (m), plus de 0.
-    pub rayon_port: f32,
     /// Vitesse de marche jusqu'au logement (m/s), plus de 0.
     pub marche: f32,
     /// Longueur d'un trajet par rapport à la ligne droite, au moins 1.
@@ -43,7 +41,6 @@ impl ReglesColons {
             self.surface,
             self.rayon,
             self.debit,
-            self.rayon_port,
             self.marche,
             self.detour,
             self.privation,
@@ -61,15 +58,13 @@ impl ReglesColons {
             surface: fini(r)?,
             rayon: fini(r)?,
             debit: fini(r)?,
-            rayon_port: fini(r)?,
             marche: fini(r)?,
             detour: fini(r)?,
             privation: fini(r)?,
             secours: fini(r)?,
             preavis: fini(r)?,
         };
-        let positifs =
-            [x.repas, x.surface, x.rayon, x.debit, x.rayon_port, x.marche, x.secours].iter().all(|v| *v > 0.0);
+        let positifs = [x.repas, x.surface, x.rayon, x.debit, x.marche, x.secours].iter().all(|v| *v > 0.0);
         let valide = positifs && x.rayon <= RAYON_MAX && x.detour >= 1.0 && x.privation >= 0.0 && x.preavis >= 0.0;
         if valide { Ok(x) } else { Err(Invalid) }
     }
