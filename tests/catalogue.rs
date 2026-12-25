@@ -8,13 +8,13 @@ use beta1_common::catalogue::{
     IdCombustible, IdConstruction, IdFormation, IdItineraire, IdNavire, IdRecette, IdRegiment, IdRessource, IdTrain,
     IdUnite, IdZombie, Instruction, Inventaire, LONGUEUR_VOITURE_MAX, LargageEau, LargageFret, LienMer, Logement,
     MAX_EFFECTIF_FORMATION, MAX_POCHES, ModeleEpave, Motorisation, MunitionArme, NavireInitial, Obstacle, Oceans,
-    PartEssence, Passage, Plan, PocheInitiale, PontDuGenie, PontEnvol, Porte, Propulsion, Provisions, Ravitailleur,
-    Recette, Redemarrage, Regiment, ReglesColons, ReglesCrateres, ReglesEaux, ReglesEpaves, ReglesFeu, ReglesGravats,
-    ReglesSante, Remise, RemiseEnRoute, Reparation, Repas, Scenario, SiteInitial, SnleInitial, Solidite, SousEtage,
-    StocksLieux, SurchargeMaree, Terrassement, Textes, TirIndirect, Traitement, Travaux, TypeAeronef, TypeArme,
-    TypeBombe, TypeCombustible, TypeConstruction, TypeConteneur, TypeEmballage, TypeEssence, TypeFormation, TypeLieu,
-    TypeNavire, TypeOuvrage, TypePeuplement, TypeRessource, TypeTrain, TypeUnite, TypeZombie, UniteCompte, VoilureFixe,
-    Voiture, VueDeNuit,
+    Ouvert, PartEssence, Passage, Plan, PocheInitiale, PontDuGenie, PontEnvol, Porte, Propulsion, Provisions,
+    Ravitailleur, Recette, Redemarrage, Regiment, ReglesColons, ReglesCrateres, ReglesEaux, ReglesEpaves, ReglesFeu,
+    ReglesGravats, ReglesSante, Remise, RemiseEnRoute, Reparation, Repas, Scenario, SiteInitial, SnleInitial, Solidite,
+    SousEtage, StocksLieux, SurchargeMaree, Terrassement, Textes, TirIndirect, Traitement, Travaux, TypeAeronef,
+    TypeArme, TypeBombe, TypeCombustible, TypeConstruction, TypeConteneur, TypeEmballage, TypeEssence, TypeFormation,
+    TypeLieu, TypeNavire, TypeOuvrage, TypePeuplement, TypeRessource, TypeTrain, TypeUnite, TypeZombie, UniteCompte,
+    VoilureFixe, Voiture, VueDeNuit,
 };
 use beta1_common::emprise::{Emprise, genent};
 use beta1_common::geo::{Pos, TileId};
@@ -475,7 +475,10 @@ fn contenu() -> Contenu {
                 vehicule: Some(Motorisation {
                     places: 9,
                     conducteur: true,
+                    ouvert: Some(Ouvert { equipage: 0 }),
+                    tireurs: 2,
                     carburant: IdRessource(2),
+                    secours: Some(IdRessource(1)),
                     reservoir: 500.0,
                     consommation: 0.005,
                     debit_plein: 1.0,
@@ -606,6 +609,7 @@ fn contenu() -> Contenu {
                 envergure: 16.3,
                 places: 20,
                 carburant: IdRessource(2),
+                secours: Some(IdRessource(1)),
                 reservoir: 2500.0,
                 consommation: 0.2,
                 debit_plein: 3.0,
@@ -640,6 +644,7 @@ fn contenu() -> Contenu {
                 envergure: 10.9,
                 places: 0,
                 carburant: IdRessource(2),
+                secours: None,
                 reservoir: 5900.0,
                 consommation: 1.5,
                 debit_plein: 20.0,
@@ -1320,6 +1325,13 @@ fn refus() {
         |c| c.unites[2].vehicule.as_mut().unwrap().fret = None,
         // Aucune place pour son conducteur.
         |c| c.unites[2].vehicule.as_mut().unwrap().places = 0,
+        // Un passager le conduit, et il a un équipage ; ni l'un ni l'autre ; plus de tireurs que de passagers.
+        |c| c.unites[2].vehicule.as_mut().unwrap().ouvert = Some(Ouvert { equipage: 2 }),
+        |c| c.unites[2].vehicule.as_mut().unwrap().conducteur = false,
+        |c| c.unites[2].vehicule.as_mut().unwrap().tireurs = 10,
+        // Un carburant de secours inconnu, ou le même.
+        |c| c.unites[2].vehicule.as_mut().unwrap().secours = Some(IdRessource(6)),
+        |c| c.aeronefs[0].secours = Some(IdRessource(2)),
         |c| c.unites[2].vehicule.as_mut().unwrap().dotation[0].1 = 0.0,
         |c| c.unites[2].vehicule.as_mut().unwrap().travaux = Some(Travaux { bras: 2, consommation: -1.0 }),
         |c| c.constructions[0].terrassement = Some(Terrassement { flanc: 0.0, ..TRANCHEE }),

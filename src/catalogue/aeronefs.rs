@@ -40,6 +40,8 @@ pub struct TypeAeronef {
     pub places: u16,
     /// Carburant.
     pub carburant: IdRessource,
+    /// Carburant de secours : il en fait le plein là où le sien manque.
+    pub secours: Option<IdRessource>,
     /// Contenance du réservoir (L).
     pub reservoir: f32,
     /// Consommation en vol (L/s).
@@ -158,7 +160,7 @@ impl TypeAeronef {
             w.f32(v);
         }
         w.u16(self.places);
-        w.u16(self.carburant.0);
+        ecrire_carburants(w, self.carburant, self.secours);
         for v in [self.reservoir, self.consommation, self.debit_plein, self.portee_bruit] {
             w.f32(v);
         }
@@ -206,7 +208,7 @@ impl TypeAeronef {
         let (vitesse, vitesse_verticale, hauteur_croisiere) = (fini(r)?, fini(r)?, fini(r)?);
         let (longueur, envergure) = (fini(r)?, fini(r)?);
         let places = r.u16()?;
-        let carburant = ressource(r, c)?;
+        let (carburant, secours) = lire_carburants(r, c)?;
         let (reservoir, consommation) = (fini(r)?, fini(r)?);
         let (debit_plein, portee_bruit) = (fini(r)?, fini(r)?);
         let valide = vitesse > 0.0
@@ -317,6 +319,7 @@ impl TypeAeronef {
             envergure,
             places,
             carburant,
+            secours,
             reservoir,
             consommation,
             debit_plein,
