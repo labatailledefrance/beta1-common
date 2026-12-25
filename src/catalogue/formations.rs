@@ -1,5 +1,6 @@
 //! Régiments et modèles de formations (D-01).
 
+use super::feu::{ecrire_option, lire_option};
 #[allow(unused_imports)]
 use super::*;
 
@@ -52,6 +53,9 @@ pub struct TypeFormation {
     /// Numérotée parmi ses sœurs du même échelon (« 2e section ») ; sinon nommée par son
     /// modèle (« Section de commandement »).
     pub numerotee: bool,
+    /// Comment on l'instruit dans un camp (G-06) ; `None` : pas en cours de partie. Une formation à pied
+    /// seulement, ses subordonnées comprises : on instruit des hommes, pas des véhicules.
+    pub instruction: Option<Instruction>,
 }
 
 /// Entrées de subordonnées d'un modèle de formation au plus.
@@ -88,14 +92,20 @@ pub(super) fn effectifs(formations: &[TypeFormation]) -> Option<Vec<u32>> {
     Some(v)
 }
 
+/// Tous les membres de la formation `id`, ceux de ses subordonnées compris, passent `test`. Les échelons
+/// décroissent ([`effectifs`]) : pas de cycle.
+pub(super) fn tous(c: &Contenu, id: IdFormation, test: fn(&TypeUnite) -> bool) -> bool {
+    c.formations.get(usize::from(id.0)).is_some_and(|f| {
+        f.membres.iter().all(|u| c.unites.get(usize::from(u.0)).is_some_and(test))
+            && f.elements.iter().all(|e| tous(c, e.modele, test))
+    })
+}
+
 impl Catalogue {
     /// La formation `id` se lève parmi les colons (A-18) : ses membres sont tous des civils, ceux de ses
     /// subordonnées compris.
     pub fn civile(&self, id: IdFormation) -> bool {
-        self.formation(id).is_some_and(|f| {
-            f.membres.iter().all(|u| self.unite(*u).is_some_and(|t| t.civil))
-                && f.elements.iter().all(|e| self.civile(e.modele))
-        })
+        tous(&self.contenu, id, |t| t.civil)
     }
 }
 
@@ -131,6 +141,7 @@ impl TypeFormation {
         }
         w.f32(self.ecart);
         w.u8(u8::from(self.numerotee));
+        ecrire_option(w, self.instruction.as_ref(), Instruction::ecrire);
     }
 
     /// Lit l'objet d'identifiant `id`, après son identifiant ; il désigne des objets déjà lus.
@@ -171,6 +182,7 @@ impl TypeFormation {
         if !(ecart > 0.0 && ecart <= ECART_FORMATION_MAX) || (membres.is_empty() && elements.is_empty()) {
             return Err(Invalid);
         }
-        Ok(TypeFormation { id, echelon, membres, elements, ecart, numerotee })
+        let instruction = lire_option(r, |r| Instruction::lire(r, c))?;
+        Ok(TypeFormation { id, echelon, membres, elements, ecart, numerotee, instruction })
     }
 }

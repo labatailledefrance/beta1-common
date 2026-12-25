@@ -107,6 +107,32 @@ impl TypeUnite {
     pub fn arme(&self) -> Option<IdArme> {
         self.armes.first().map(|d| d.arme)
     }
+    /// Une personne à pied, pas un véhicule.
+    pub fn a_pied(&self) -> bool {
+        self.vehicule.is_none()
+    }
+}
+
+/// Écrit des types d'unités, strictement croissants.
+pub(super) fn ecrire_types(w: &mut Writer, unites: &[IdUnite]) {
+    w.varint(unites.len() as u64);
+    for u in unites {
+        w.u16(u.0);
+    }
+}
+
+/// Lit ce qu'écrit [`ecrire_types`] ; qu'ils existent, à l'appelant de le vérifier.
+pub(super) fn lire_types(r: &mut Reader<'_>) -> Result<Vec<IdUnite>> {
+    let k = r.count()?;
+    let mut unites: Vec<IdUnite> = Vec::with_capacity(k / 2);
+    for _ in 0..k {
+        let u = IdUnite(r.u16()?);
+        if unites.last().is_some_and(|p| *p >= u) {
+            return Err(Invalid);
+        }
+        unites.push(u);
+    }
+    Ok(unites)
 }
 
 /// Motorisation d'un véhicule terrestre (SYSTEMES, véhicules) : il roule tant

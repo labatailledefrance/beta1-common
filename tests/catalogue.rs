@@ -5,16 +5,18 @@ use beta1_common::catalogue::{
     Chargement, Chute, ClasseItineraire, ConstructionInitiale, Contenance, Contenu, Depannage, DepotInitial, Dotation,
     Echelon, Eclats, Ecopage, ElementFormation, ElementPlan, Emballages, Emplacement, Essence, Extinction,
     FormationInitiale, Fret, Gabarit, GroupeInitial, Hopital, IdAeronef, IdArme, IdBombe, IdCombustible,
-    IdConstruction, IdFormation, IdItineraire, IdNavire, IdRegiment, IdRessource, IdUnite, IdZombie, Inventaire,
-    LargageEau, LargageFret, Logement, MAX_EFFECTIF_FORMATION, MAX_POCHES, Motorisation, MunitionArme, NavireInitial,
-    Obstacle, PartEssence, Plan, PocheInitiale, PontEnvol, Provisions, Regiment, ReglesColons, ReglesCrateres,
-    ReglesCtm, ReglesFeu, ReglesGravats, ReglesSante, Remise, Reparation, Repas, Scenario, SiteInitial, SnleInitial,
-    Solidite, SousEtage, StocksLieux, SurchargeMaree, Textes, TirIndirect, Traitement, TypeAeronef, TypeArme,
-    TypeBombe, TypeCombustible, TypeConstruction, TypeConteneur, TypeEmballage, TypeEssence, TypeFormation, TypeNavire,
-    TypeOuvrage, TypePeuplement, TypeRessource, TypeUnite, TypeZombie, UniteCompte, VoilureFixe, VueDeNuit,
+    IdConstruction, IdFormation, IdItineraire, IdNavire, IdRegiment, IdRessource, IdUnite, IdZombie, Instruction,
+    Inventaire, LargageEau, LargageFret, Logement, MAX_EFFECTIF_FORMATION, MAX_POCHES, Motorisation, MunitionArme,
+    NavireInitial, Obstacle, PartEssence, Plan, PocheInitiale, PontEnvol, Provisions, Regiment, ReglesCamps,
+    ReglesColons, ReglesCrateres, ReglesCtm, ReglesFeu, ReglesGravats, ReglesSante, Remise, Reparation, Repas,
+    Scenario, SiteInitial, SnleInitial, Solidite, SousEtage, StocksLieux, SurchargeMaree, Textes, TirIndirect,
+    Traitement, TypeAeronef, TypeArme, TypeBombe, TypeCombustible, TypeConstruction, TypeConteneur, TypeEmballage,
+    TypeEssence, TypeFormation, TypeNavire, TypeOuvrage, TypePeuplement, TypeRessource, TypeUnite, TypeZombie,
+    UniteCompte, VoilureFixe, VueDeNuit,
 };
 use beta1_common::emprise::{Emprise, genent};
 use beta1_common::geo::{Pos, TileId};
+use beta1_common::lieux::{Lieu, Lieux};
 
 const YEUX: VueDeNuit = VueDeNuit { noire: 50.0, pleine_lune: 150.0 };
 
@@ -762,6 +764,7 @@ fn contenu() -> Contenu {
                 elements: vec![ElementFormation { modele: IdFormation(2), nombre: 3 }],
                 ecart: 150.0,
                 numerotee: true,
+                instruction: None,
             },
             TypeFormation {
                 id: "groupe-de-combat".into(),
@@ -770,6 +773,11 @@ fn contenu() -> Contenu {
                 elements: vec![],
                 ecart: 10.0,
                 numerotee: true,
+                instruction: Some(Instruction {
+                    duree: 86_400.0,
+                    experience: 0.25,
+                    depuis: vec![IdUnite(0), IdUnite(1)],
+                }),
             },
             TypeFormation {
                 id: "section".into(),
@@ -778,12 +786,19 @@ fn contenu() -> Contenu {
                 elements: vec![ElementFormation { modele: IdFormation(1), nombre: 3 }],
                 ecart: 40.0,
                 numerotee: true,
+                instruction: None,
             },
         ],
         feu: Some(FEU),
         gravats: Some(GRAVATS),
         crateres: Some(CRATERES),
         colons: Some(COLONS),
+        camps: Some(ReglesCamps {
+            lieux: vec!["Camp de Canjuers".into(), "Camp de Coëtquidan".into()],
+            rayon: 1500.0,
+            garnison: 10,
+            unites: vec![IdUnite(1)],
+        }),
         sante: Some(ReglesSante { eau: IdRessource(2), ..ReglesSante::uniformes(IdRessource(5), 0.5) }),
         textes: vec![Textes { module: "base".into(), chemin: "locales/fr/base.ftl".into(), source: "a = b\n".into() }],
     }
@@ -811,6 +826,19 @@ fn civils_et_leurs_repas() {
     let provisions = Provisions { rations: 3.0, eau: 1.0, ..Provisions::default() };
     let [vivres, eau, ..] = provisions.par_ressource(c.sante().unwrap(), repas);
     assert_eq!((vivres, eau), ((IdRessource(5), 3.0 * COLONS.repas), (IdRessource(2), 1.0)));
+}
+
+#[test]
+fn instruction_dans_un_camp() {
+    let c = Catalogue::new(contenu()).unwrap();
+    let groupe = c.formation(c.id_formation("groupe-de-combat").unwrap()).unwrap();
+    let i = groupe.instruction.as_ref().unwrap();
+    assert!(i.admet(IdUnite(1), 0.25) && !i.admet(IdUnite(1), 0.24) && !i.admet(IdUnite(2), 1.0));
+    // Les camps de la carte, par leur nom : un lieu d'un autre nom n'en est pas un.
+    let lieu = |nom: &str, x| Lieu { categorie: 9, pos: Pos::new(141, 6829, x, 0.0), nom: nom.into() };
+    let lieux = Lieux::new(vec![lieu("Quartier Foch", 1.0), lieu("Camp de Coëtquidan", 2.0)]).unwrap();
+    let camps: Vec<&str> = c.camps().unwrap().camps(&lieux).map(|l| l.nom.as_str()).collect();
+    assert_eq!(camps, ["Camp de Coëtquidan"]);
 }
 
 #[test]
@@ -1232,6 +1260,24 @@ fn refus() {
             c.formations[0].elements[0].nombre = (MAX_EFFECTIF_FORMATION / 120 + 1) as u8;
         },
         |c| c.formations[0].elements = vec![ElementFormation { modele: IdFormation(1), nombre: 1 }; 17],
+        // Instruction (G-06) : sans durée, expérience hors bornes, de personne, d'un type inconnu ou d'un
+        // véhicule, dans le désordre ; d'une formation qui a un véhicule, ou une subordonnée qui en a un.
+        |c| c.formations[1].instruction.as_mut().unwrap().duree = 0.0,
+        |c| c.formations[1].instruction.as_mut().unwrap().experience = 1.5,
+        |c| c.formations[1].instruction.as_mut().unwrap().depuis.clear(),
+        |c| c.formations[1].instruction.as_mut().unwrap().depuis = vec![IdUnite(9)],
+        |c| c.formations[1].instruction.as_mut().unwrap().depuis = vec![IdUnite(2)],
+        |c| c.formations[1].instruction.as_mut().unwrap().depuis.reverse(),
+        |c| c.formations[1].membres[2] = IdUnite(2),
+        |c| {
+            c.formations[2].instruction = c.formations[1].instruction.take();
+            c.formations[1].membres[2] = IdUnite(2);
+        },
+        // Camps : dans le désordre, sans emprise, garnison de personne ou d'un type inconnu.
+        |c| c.camps.as_mut().unwrap().lieux.reverse(),
+        |c| c.camps.as_mut().unwrap().rayon = 0.0,
+        |c| c.camps.as_mut().unwrap().unites.clear(),
+        |c| c.camps.as_mut().unwrap().unites = vec![IdUnite(9)],
         |c| c.scenarios[0].formations[0].modele = IdFormation(3),
         |c| c.scenarios[0].formations[0].regiment = Some(IdRegiment(1)),
         |c| c.scenarios[0].formations[0].navire = Some(2),

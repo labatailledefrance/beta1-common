@@ -11,7 +11,7 @@
 //! Hors du fingerprint du protocole : il a sa propre version ([`FORMAT`]).
 //! Ordre de l'encodage : mods, ressources, emballages, zombies, itinéraires, armes, bombes, combustibles,
 //! essences d'arbres, peuplements, ouvrages d'art, unités, aéronefs, constructions, régiments, formations, scénarios, surcharges de marée, règles
-//! de santé, règles du feu, textes ; chaque liste ne renvoie qu'à celles d'avant (sauf la réaffectation d'un type
+//! de santé, règles du feu, des gravats, des cratères, des colons, camps d'entraînement, textes ; chaque liste ne renvoie qu'à celles d'avant (sauf la réaffectation d'un type
 //! d'unité, qui peut viser n'importe quel type, et les subordonnées d'une formation, n'importe
 //! quelle formation d'un échelon plus petit). Décodage strict :
 //! identifiants valides et triés, indices dans les bornes, réels finis ; une
@@ -33,6 +33,7 @@ mod emballages;
 mod feu;
 mod formations;
 mod gravats;
+mod instruction;
 mod inventaire;
 mod navires;
 mod ouvrages;
@@ -55,6 +56,7 @@ pub use emballages::{Colis, Emballages, TypeConteneur, TypeEmballage};
 pub use feu::{Ecopage, Extinction, LargageEau, RAYON_MOUILLE_MAX, ReglesFeu};
 pub use formations::*;
 pub use gravats::ReglesGravats;
+pub use instruction::{Instruction, ReglesCamps};
 pub use inventaire::{Contenance, Inventaire, Provisions, Repas};
 pub use navires::*;
 pub use ouvrages::TypeOuvrage;
@@ -64,7 +66,7 @@ pub use unites::*;
 pub use vue::VueDeNuit;
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 47;
+pub const FORMAT: u8 = 48;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Identifiant d'objet ou de mod : minuscules ASCII, chiffres, tirets, commence par une lettre.
@@ -316,6 +318,8 @@ pub struct Contenu {
     pub crateres: Option<ReglesCrateres>,
     /// Règles des colons (le serveur les exige d'un scénario qui en embarque).
     pub colons: Option<ReglesColons>,
+    /// Camps d'entraînement (le serveur les exige d'un mod dont une formation s'instruit).
+    pub camps: Option<ReglesCamps>,
     /// Textes, dans l'ordre des mods.
     pub textes: Vec<Textes>,
 }
@@ -571,6 +575,10 @@ impl Catalogue {
     pub fn colons(&self) -> Option<&ReglesColons> {
         self.contenu.colons.as_ref()
     }
+    /// Camps d'entraînement, si un mod en donne les règles.
+    pub fn camps(&self) -> Option<&ReglesCamps> {
+        self.contenu.camps.as_ref()
+    }
     /// Surcharges de marée (A-11).
     pub fn surcharges_marees(&self) -> &[SurchargeMaree] {
         &self.contenu.surcharges_marees
@@ -818,6 +826,7 @@ fn encode(c: &Contenu) -> Vec<u8> {
     feu::ecrire_option(&mut w, c.gravats.as_ref(), ReglesGravats::ecrire);
     feu::ecrire_option(&mut w, c.crateres.as_ref(), ReglesCrateres::ecrire);
     feu::ecrire_option(&mut w, c.colons.as_ref(), ReglesColons::ecrire);
+    feu::ecrire_option(&mut w, c.camps.as_ref(), ReglesCamps::ecrire);
     w.varint(c.textes.len() as u64);
     for t in &c.textes {
         w.string(&t.module);
@@ -971,6 +980,10 @@ fn decode(b: &[u8]) -> Result<Contenu> {
         liste(&mut r, u16::MAX as usize, |x: &TypeFormation| &x.id, |r, _, id| TypeFormation::lire(r, &c, id))?;
     // Subordonnées d'un échelon plus petit (donc sans cycle), effectifs bornés.
     effectifs(&c.formations).ok_or(Invalid)?;
+    let instruite = |(k, f): (usize, &TypeFormation)| f.instruction.is_some().then_some(IdFormation(k as u16));
+    if !c.formations.iter().enumerate().filter_map(instruite).all(|id| tous(&c, id, TypeUnite::a_pied)) {
+        return Err(Invalid);
+    }
     c.scenarios = liste(&mut r, usize::MAX, |x: &Scenario| &x.id, |r, _, id| Scenario::lire(r, &c, id))?;
     // Surcharges de marée : une tile surchargée une seule fois, jamais source d'elle-même.
     let mut surchargees = BTreeSet::new();
@@ -1000,6 +1013,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
     c.gravats = feu::lire_option(&mut r, ReglesGravats::lire)?;
     c.crateres = feu::lire_option(&mut r, ReglesCrateres::lire)?;
     c.colons = feu::lire_option(&mut r, |r| ReglesColons::lire(r, &c))?;
+    c.camps = feu::lire_option(&mut r, |r| ReglesCamps::lire(r, &c))?;
     // Un civil mange les vivres des colons.
     if c.colons.is_none() && c.unites.iter().any(|u| u.civil) {
         return Err(Invalid);

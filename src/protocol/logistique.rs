@@ -107,11 +107,13 @@ pub enum GenreAction {
     Attelage = 13,
     /// Le véhicule est réparé en atelier.
     Reparation = 14,
+    /// Elle s'instruit dans un camp d'entraînement.
+    Instruction = 15,
 }
 
 impl GenreAction {
     /// Toutes, dans l'ordre de leur code.
-    pub const TOUTES: [GenreAction; 15] = [
+    pub const TOUTES: [GenreAction; 16] = [
         GenreAction::Chargement,
         GenreAction::Dechargement,
         GenreAction::Carburant,
@@ -127,6 +129,7 @@ impl GenreAction {
         GenreAction::Inhumation,
         GenreAction::Attelage,
         GenreAction::Reparation,
+        GenreAction::Instruction,
     ];
 }
 
@@ -253,6 +256,8 @@ pub enum GenreAlerte {
     /// Une poche de survivants (A-10) arrive au bout de son stock : ils vont tenter une sortie ; `unite` est
     /// son rang dans le scénario, la position son bâtiment.
     PocheABout = 22,
+    /// Une formation a fini son instruction (G-06) ; `unite` est le premier de ses membres.
+    InstructionFinie = 23,
 }
 
 /// Priorité d'une alerte (D-04) : la plus haute se montre d'abord, et s'envoie quand elles sont trop.
@@ -268,7 +273,7 @@ pub enum Priorite {
 
 impl GenreAlerte {
     /// Tous les genres, dans l'ordre de leur code.
-    pub const TOUS: [GenreAlerte; 23] = [
+    pub const TOUS: [GenreAlerte; 24] = [
         GenreAlerte::MunitionsBasses,
         GenreAlerte::CarburantBas,
         GenreAlerte::PisteBloquee,
@@ -292,6 +297,7 @@ impl GenreAlerte {
         GenreAlerte::ColonieMenacee,
         GenreAlerte::ColonieAffamee,
         GenreAlerte::PocheABout,
+        GenreAlerte::InstructionFinie,
     ];
 
     /// Elle concerne une construction : [`AlerteVue::unite`] en est le numéro.
@@ -344,7 +350,8 @@ impl GenreAlerte {
             | GenreAlerte::Malade
             | GenreAlerte::ChantierBloque
             | GenreAlerte::VehiculeImmobilise
-            | GenreAlerte::FossePleine => Priorite::Normale,
+            | GenreAlerte::FossePleine
+            | GenreAlerte::InstructionFinie => Priorite::Normale,
         }
     }
 }

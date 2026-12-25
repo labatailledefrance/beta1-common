@@ -537,6 +537,14 @@ pub enum Consigne {
         /// ([`Catalogue::civile`](crate::catalogue::Catalogue::civile)).
         modele: u16,
     },
+    /// S'instruire dans le camp où l'on est, pour devenir une formation de ce modèle (G-06, A-18). Le temps
+    /// court tant que le camp a sa garnison ; assez d'instruits au même camp, et ils la forment. Appelée
+    /// ailleurs, une unité garde ce qu'elle a déjà appris. Celles que l'instruction n'admet pas
+    /// ([`Instruction::admet`](crate::catalogue::Instruction::admet)), ou qui sont hors d'un camp, l'ignorent.
+    Instruire {
+        /// Modèle de la formation (indice dans les formations du catalogue).
+        modele: u16,
+    },
 }
 
 impl Consigne {
@@ -581,6 +589,7 @@ impl Consigne {
             Consigne::Eteindre { .. } => CONSIGNE_ETEINDRE,
             Consigne::Installer { .. } => CONSIGNE_INSTALLER,
             Consigne::Mobiliser { .. } => CONSIGNE_MOBILISER,
+            Consigne::Instruire { .. } => CONSIGNE_INSTRUIRE,
         }
     }
 
@@ -696,8 +705,11 @@ pub const CONSIGNE_ETEINDRE: u8 = 29;
 /// Genre de [`Consigne::Installer`].
 pub const CONSIGNE_INSTALLER: u8 = 30;
 
-/// Genre de [`Consigne::Mobiliser`] (le plus grand).
+/// Genre de [`Consigne::Mobiliser`].
 pub const CONSIGNE_MOBILISER: u8 = 31;
+
+/// Genre de [`Consigne::Instruire`] (le plus grand).
+pub const CONSIGNE_INSTRUIRE: u8 = 32;
 
 pub(super) const VERS_DEPOT: u8 = 0;
 
@@ -856,6 +868,7 @@ impl Codec for Consigne {
                 w.pos(*zone);
                 w.u16(*modele);
             }
+            Consigne::Instruire { modele } => w.u16(*modele),
         }
     }
 
@@ -944,6 +957,7 @@ impl Codec for Consigne {
                 Consigne::Demonter { construction, annuler }
             }
             CONSIGNE_MOBILISER => Consigne::Mobiliser { zone: r.pos()?, modele: r.u16()? },
+            CONSIGNE_INSTRUIRE => Consigne::Instruire { modele: r.u16()? },
             _ => return Err(Invalid),
         })
     }
@@ -996,7 +1010,7 @@ impl FormationVue {
         let but = Peut::<Position>::lire(r)?;
         let navire = peut_numero(r)?;
         if parent == Some(numero)
-            || consigne > CONSIGNE_MOBILISER
+            || consigne > CONSIGNE_INSTRUIRE
             || (dissoute
                 && (!membres.is_empty() || consigne != CONSIGNE_TENIR || but.is_some() || propre || navire.is_some()))
         {

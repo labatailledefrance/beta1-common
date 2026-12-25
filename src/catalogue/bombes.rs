@@ -9,7 +9,7 @@
 //! mouille son point d'impact ([`TypeBombe::eau`]).
 
 use super::feu::{LargageEau, ecrire_option, lire_option};
-use super::{IdRessource, IdUnite, fini, ressource};
+use super::{IdRessource, IdUnite, ecrire_types, fini, lire_types, ressource};
 use crate::codec::{Invalid, Reader, Result, Writer};
 
 /// Indice d'une bombe dans le catalogue.
@@ -154,10 +154,7 @@ pub(super) fn ecrire(w: &mut Writer, b: &TypeBombe) {
                     }
                     w.u16(x.ctm.garnison);
                     w.u16(x.ctm.carburant.0);
-                    w.varint(x.ctm.unites.len() as u64);
-                    for u in &x.ctm.unites {
-                        w.u16(u.0);
-                    }
+                    ecrire_types(w, &x.ctm.unites);
                 }
             }
         }
@@ -194,16 +191,8 @@ pub(super) fn lire(r: &mut Reader<'_>, c: &super::Contenu, id: String) -> Result
                     let (rayon, consommation) = (fini(r)?, fini(r)?);
                     let garnison = r.u16()?;
                     let carburant = ressource(r, c)?;
-                    let k = r.count()?;
-                    let mut unites: Vec<IdUnite> = Vec::with_capacity(k / 2);
-                    for _ in 0..k {
-                        let u = IdUnite(r.u16()?);
-                        // Bornes vérifiées une fois les unités lues.
-                        if unites.last().is_some_and(|p| *p >= u) {
-                            return Err(Invalid);
-                        }
-                        unites.push(u);
-                    }
+                    // Bornes vérifiées une fois les unités lues.
+                    let unites = lire_types(r)?;
                     if [transmission, ecart_tetes, consommation].iter().any(|&x| x < 0.0)
                         || vol.min(rayon) <= 0.0
                         || (garnison > 0 && unites.is_empty())
