@@ -12,10 +12,10 @@ use beta1_common::catalogue::{
     PontDuGenie, PontEnvol, Porte, Poste, Propulsion, Provisions, Ravitailleur, Recette, Redemarrage, Regiment,
     ReglesColons, ReglesCrateres, ReglesEaux, ReglesEpaves, ReglesFeu, ReglesGravats, ReglesSante, Remise,
     RemiseEnRoute, Reparation, Repas, RoleConstruction, Scenario, SiteInitial, SnleInitial, Solidite, SousEtage,
-    StocksLieux, SurchargeMaree, Terrassement, Textes, TirIndirect, Traitement, TraitementEau, Travaux, TypeAeronef,
-    TypeArme, TypeBombe, TypeCombustible, TypeConstruction, TypeConteneur, TypeEmballage, TypeEssence, TypeFormation,
-    TypeLieu, TypeNavire, TypeOuvrage, TypePeuplement, TypeRessource, TypeTrain, TypeUnite, TypeZombie, UniteCompte,
-    VoilureFixe, Voiture, VueDeNuit,
+    StocksLieux, SurchargeMaree, Terrassement, Textes, TirIndirect, Traitement, TraitementEau, Travaux, TronconDePiste,
+    TypeAeronef, TypeArme, TypeBombe, TypeCombustible, TypeConstruction, TypeConteneur, TypeEmballage, TypeEssence,
+    TypeFormation, TypeLieu, TypeNavire, TypeOuvrage, TypePeuplement, TypeRessource, TypeTrain, TypeUnite, TypeZombie,
+    UniteCompte, VoilureFixe, Voiture, VueDeNuit,
 };
 use beta1_common::emprise::{Emprise, genent};
 use beta1_common::geo::{Pos, TileId};
@@ -669,6 +669,7 @@ fn contenu() -> Contenu {
                     vitesse_roulage: 8.0,
                     gabarit: Gabarit::Chasseur,
                     embarque: true,
+                    sommaire: true,
                 }),
                 chargements: vec![
                     Chargement { id: "aasm".into(), bombe: IdBombe(0), nombre: 6 },
@@ -747,6 +748,7 @@ fn contenu() -> Contenu {
                 franchissable: false,
                 terrassement: Some(TRANCHEE),
                 pont: None,
+                piste: None,
                 emplacement: None,
                 hopital: None,
                 logement: None,
@@ -756,7 +758,7 @@ fn contenu() -> Contenu {
                 traitement: None,
                 remise: None,
                 solidite: solidite(60_000.0),
-                obstacle: Obstacle { cout: 200, traversee: None },
+                obstacle: Obstacle { cout: 200, traversee: None, porte: true },
                 depot: None,
             },
             TypeConstruction {
@@ -775,6 +777,7 @@ fn contenu() -> Contenu {
                 franchissable: true,
                 terrassement: None,
                 pont: None,
+                piste: Some(TronconDePiste { denivele: 1.5 }),
                 emplacement: Some(Emplacement { portee: 300.0, gabarit: Gabarit::GrosPorteur }),
                 hopital: Some(Hopital { lits: 4, rayon: 40.0 }),
                 logement: Some(Logement { places: 12, rayon: 15.0 }),
@@ -784,7 +787,7 @@ fn contenu() -> Contenu {
                 traitement: Some(Traitement { combustible: Some((IdRessource(1), 0.5)), ..FOUR }),
                 remise: Some(Remise::Pont),
                 solidite: solidite(5000.0),
-                obstacle: Obstacle { cout: 0, traversee: Some(1.0) },
+                obstacle: Obstacle { cout: 0, traversee: Some(1.0), porte: false },
                 depot: Some(40.0),
             },
             TypeConstruction {
@@ -803,6 +806,7 @@ fn contenu() -> Contenu {
                 franchissable: false,
                 terrassement: None,
                 pont: None,
+                piste: None,
                 emplacement: None,
                 hopital: None,
                 logement: None,
@@ -812,7 +816,7 @@ fn contenu() -> Contenu {
                 traitement: Some(FOSSE),
                 remise: None,
                 solidite: solidite(20_000.0),
-                obstacle: Obstacle { cout: 4, traversee: Some(0.2) },
+                obstacle: Obstacle { cout: 4, traversee: Some(0.2), porte: false },
                 depot: None,
             },
         ],
@@ -1206,7 +1210,7 @@ fn aller_retour() {
     assert!(d.construction(IdConstruction(3)).is_none());
     assert_eq!(d.constructions()[2].niveaux, 2);
     assert_eq!(d.constructions()[2].solidite, solidite(20_000.0));
-    assert_eq!(d.constructions()[2].obstacle, Obstacle { cout: 4, traversee: Some(0.2) });
+    assert_eq!(d.constructions()[2].obstacle, Obstacle { cout: 4, traversee: Some(0.2), porte: false });
     assert_eq!([0, 1, 2].map(|k| d.constructions()[k].depot), [None, Some(40.0), None]);
     assert_eq!([0, 1, 2].map(|k| d.constructions()[k].terrassement), [Some(TRANCHEE), None, None]);
     assert_eq!((d.eaux(), d.epaves()), (Some(&EAUX), Some(&epaves())));
@@ -1218,6 +1222,16 @@ fn aller_retour() {
     let ici = Emprise::de(mur, Pos::new(144, 6830, 0.0, 0.0), 0);
     assert!(!mur.par_dessus() && genent((mur, &ici), (mur, &ici)));
     assert!(mur.ferme_le_passage() && !filet.ferme_le_passage());
+    // Une porte n'arrête que les zombies ; un mur, tout le monde.
+    let plein = TypeConstruction { obstacle: Obstacle { porte: false, ..mur.obstacle }, ..mur.clone() };
+    assert!(!mur.arrete_les_notres() && plein.arrete_les_notres());
+    // Un tronçon de piste se roule dessus, sans rien couvrir, même haut.
+    let piste = TypeConstruction { piste: Some(TronconDePiste { denivele: 1.0 }), ..filet.clone() };
+    assert!(!piste.par_dessus() && genent((mur, &ici), (&piste, &ici)));
+    // Un comblement se pose sur une piste, pas sur un mur.
+    let comblement = TypeConstruction { remise: Some(Remise::Cratere), piste: None, hauteur: 0.3, ..piste.clone() };
+    assert!(!genent((&comblement, &ici), (&piste, &ici)) && !genent((&piste, &ici), (&comblement, &ici)));
+    assert!(genent((&comblement, &ici), (mur, &ici)));
     assert!(filet.par_dessus() && !genent((mur, &ici), (&filet, &ici)));
     assert_eq!(d.zombie(IdZombie(0)).map(|z| z.coups), Some(1.0));
     // Un tas deux fois plus haut : quatre fois plus de zombies et de corps.

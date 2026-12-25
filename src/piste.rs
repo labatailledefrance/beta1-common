@@ -1,32 +1,38 @@
-//! Pistes d'aviation (bases aériennes, B-07) : les pistes en dur des lieux d'une tile,
-//! réduites à un segment (centre, axe, longueur), et le rattachement d'un emplacement
-//! d'avion à la piste la plus proche.
+//! Pistes d'aviation (bases aériennes, B-07) : les pistes en dur des lieux d'une tile et les pistes sommaires que
+//! bâtit le génie, réduites à un segment (centre, axe, longueur), et le rattachement d'un emplacement d'avion à la
+//! piste la plus proche.
 //!
 //! Le serveur s'en sert pour faire décoller, atterrir et rouler les avions ; le client,
 //! pour prévoir ce que le serveur acceptera (ordre de se poser, pose d'un emplacement).
 //! Même code des deux côtés : même réponse.
 //!
-//! Une piste est rangée par la chaîne dans une seule tile, celle du centre de sa boîte
+//! Une piste en dur est rangée par la chaîne dans une seule tile, celle du centre de sa boîte
 //! englobante, avec toute sa géométrie : une piste à cheval sur deux tiles n'est pas
 //! coupée. Elle se désigne par sa tile et son rang parmi les pistes de la tile
 //! ([`RefPiste`]), stables pour une publication de tiles.
+//!
+//! Une piste **sommaire** est faite de tronçons bâtis bout à bout ([`sommaire`]) ; elle ne sert qu'aux avions faits
+//! pour ([`VoilureFixe::sommaire`]).
 
-use crate::catalogue::Gabarit;
+use crate::catalogue::{Emplacement, Gabarit, VoilureFixe};
 use crate::geo::{Pos, TileId};
 use crate::tile::codes::PLACE_KINDS;
 use crate::tile::sections::{Geometry, Place, Ring};
 
 mod axe;
+pub mod sommaire;
 
 /// Une piste en dur plus courte que cela n'en est pas une (m) : bretelle, aire.
 pub const LONGUEUR_MIN: f32 = 100.0;
 /// Marge sur la longueur de roulage d'un avion : sa piste fait au moins le roulage, plus 20 %.
 pub const MARGE: f32 = 1.2;
+/// Ce qui peut manquer à cette longueur (m) : des tronçons bâtis bout à bout ne se raccordent pas au centimètre.
+const MANQUE: f32 = 5.0;
 /// Un ordre de se poser désigne la piste assez longue la plus proche du point, à moins de
 /// cela de lui (m), parmi celles des tiles autour de lui ([`designee`]).
 pub const RAYON_DESIGNATION: f32 = 9_000.0;
 
-/// Une piste en dur (BD TOPO) : un segment, son axe dans l'un de ses deux sens.
+/// Une piste : un segment, son axe dans l'un de ses deux sens.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Piste {
     /// Milieu, dans le repère de sa tile (m).
@@ -37,13 +43,34 @@ pub struct Piste {
     pub longueur: f32,
 }
 
-/// Une piste désignée : sa tile et son rang parmi les pistes de la tile.
+/// Une piste désignée.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct RefPiste {
-    /// Tile où la chaîne l'a rangée.
+    /// Tile où elle est rangée : par la chaîne, ou celle du tronçon qui la désigne.
     pub tile: TileId,
-    /// Rang parmi les pistes de la tile ([`pistes`]).
-    pub rang: u16,
+    /// Laquelle.
+    pub rang: Rang,
+}
+
+/// Ce qui désigne une piste dans sa tile.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Rang {
+    /// Piste en dur : son rang parmi celles de la tile ([`pistes`]).
+    Dur(u16),
+    /// Piste sommaire : le numéro de son plus ancien tronçon ([`sommaire`]).
+    Sommaire(u32),
+}
+
+impl RefPiste {
+    /// La piste en dur de rang `k` dans la tile `tile`.
+    pub fn dur(tile: TileId, k: usize) -> RefPiste {
+        RefPiste { tile, rang: Rang::Dur(k as u16) }
+    }
+
+    /// C'est une piste sommaire.
+    pub fn sommaire(self) -> bool {
+        matches!(self.rang, Rang::Sommaire(_))
+    }
 }
 
 impl Piste {
@@ -51,6 +78,11 @@ impl Piste {
     /// grands côtés droits et parallèles, ou sous [`LONGUEUR_MIN`].
     pub fn de_emprise(anneaux: &[Ring]) -> Option<Piste> {
         axe::piste(anneaux).filter(|p| p.longueur > LONGUEUR_MIN)
+    }
+
+    /// Elle est assez longue pour un avion qui roule `roulage` m, marge comprise.
+    pub fn suffit(&self, roulage: f32) -> bool {
+        self.longueur + MANQUE >= roulage * MARGE
     }
 
     /// Milieu, dans le monde, la piste étant rangée dans `tile`.
@@ -141,10 +173,27 @@ pub fn pistes(lieux: &[Place]) -> Vec<Piste> {
         .collect()
 }
 
-/// Piste à laquelle se rattache un emplacement posé en `p` : la plus proche de lui
-/// (distance à son axe), à moins de `portee` ; à égalité, la plus petite [`RefPiste`].
-/// `pistes` : les pistes connues, avec leur référence (celles des tiles autour de `p`).
-pub fn rattacher<'a>(pistes: impl IntoIterator<Item = (RefPiste, &'a Piste)>, p: Pos, portee: f32) -> Option<RefPiste> {
+/// Piste à laquelle se rattache l'emplacement `e` posé en `p` : la piste en dur la plus proche de lui, à sa portée ;
+/// sans elle, pour un gros porteur, la piste sommaire la plus proche (aucun chasseur ne s'y pose).
+/// `pistes` : les pistes connues, avec leur référence (celles d'autour de `p`).
+pub fn rattacher<'a>(
+    pistes: impl IntoIterator<Item = (RefPiste, &'a Piste)>,
+    p: Pos,
+    e: &Emplacement,
+) -> Option<RefPiste> {
+    let (sommaires, dures): (Vec<_>, Vec<_>) = pistes.into_iter().partition(|(r, _)| r.sommaire());
+    la_plus_proche(dures, p, e.portee).or_else(|| {
+        let accueille = e.gabarit == Gabarit::GrosPorteur;
+        accueille.then(|| la_plus_proche(sommaires, p, e.portee)).flatten()
+    })
+}
+
+/// La plus proche de `p` (distance à son axe), à moins de `portee` ; à égalité, la plus petite [`RefPiste`].
+fn la_plus_proche<'a>(
+    pistes: impl IntoIterator<Item = (RefPiste, &'a Piste)>,
+    p: Pos,
+    portee: f32,
+) -> Option<RefPiste> {
     let mut meilleure: Option<(f32, RefPiste)> = None;
     for (r, piste) in pistes {
         let d = piste.distance(r.tile, p);
@@ -155,16 +204,16 @@ pub fn rattacher<'a>(pistes: impl IntoIterator<Item = (RefPiste, &'a Piste)>, p:
     meilleure.map(|(_, r)| r)
 }
 
-/// Piste désignée par un point `p` (ordre de se poser) : la plus proche de lui (distance à
-/// son axe), à moins de `rayon`, longue d'au moins `longueur` ; à égalité, la plus petite
-/// [`RefPiste`]. `pistes` : celles des tiles autour de `p`.
+/// Piste désignée par un point `p` (ordre de se poser) pour un avion de voilure `f` : la plus proche de lui (distance
+/// à son axe), à moins de [`RAYON_DESIGNATION`], assez longue pour son roulage, et en dur s'il ne se pose pas
+/// ailleurs ; à égalité, la plus petite [`RefPiste`]. `pistes` : celles d'autour de `p`.
 pub fn designee<'a>(
     pistes: impl IntoIterator<Item = (RefPiste, &'a Piste)>,
     p: Pos,
-    rayon: f32,
-    longueur: f32,
+    f: &VoilureFixe,
 ) -> Option<RefPiste> {
-    rattacher(pistes.into_iter().filter(|(_, x)| x.longueur >= longueur), p, rayon)
+    let sert = |(r, x): &(RefPiste, &Piste)| x.suffit(f.roulage) && (f.sommaire || !r.sommaire());
+    la_plus_proche(pistes.into_iter().filter(sert), p, RAYON_DESIGNATION)
 }
 
 /// Emplacements des avions posés au départ par un scénario, dans l'ordre du fichier : chacun
@@ -274,13 +323,44 @@ mod tests {
         let t = tile();
         let a = piste();
         let b = Piste { centre: [0.0, 400.0], axe: [1.0, 0.0], longueur: 800.0 };
-        let refs = [(RefPiste { tile: t, rang: 0 }, &a), (RefPiste { tile: t, rang: 1 }, &b)];
+        let refs = [(RefPiste::dur(t, 0), &a), (RefPiste::dur(t, 1), &b)];
         let pres_de_b = Pos { tile: t, local: [100.0, 330.0] };
-        assert_eq!(rattacher(refs, pres_de_b, 300.0), Some(RefPiste { tile: t, rang: 1 }));
-        assert_eq!(rattacher(refs, Pos { tile: t, local: [100.0, 200.0] }, 50.0), None, "hors de portée");
-        // Désignée : la plus proche assez longue.
-        assert_eq!(designee(refs, pres_de_b, 3000.0, 900.0), Some(RefPiste { tile: t, rang: 0 }));
-        assert_eq!(designee(refs, pres_de_b, 3000.0, 2000.0), None);
+        let de = |portee| Emplacement { portee, gabarit: Gabarit::Chasseur };
+        assert_eq!(rattacher(refs, pres_de_b, &de(300.0)), Some(RefPiste::dur(t, 1)));
+        assert_eq!(rattacher(refs, Pos { tile: t, local: [100.0, 200.0] }, &de(50.0)), None, "hors de portée");
+        // Désignée : la plus proche assez longue, marge comprise.
+        assert_eq!(designee(refs, pres_de_b, &voilure(800.0, false)), Some(RefPiste::dur(t, 0)));
+        assert_eq!(designee(refs, pres_de_b, &voilure(1800.0, false)), None);
+    }
+
+    fn voilure(roulage: f32, sommaire: bool) -> VoilureFixe {
+        VoilureFixe {
+            vitesse_min: 60.0,
+            roulage,
+            virage: 0.1,
+            vitesse_roulage: 8.0,
+            gabarit: Gabarit::GrosPorteur,
+            embarque: false,
+            sommaire,
+        }
+    }
+
+    #[test]
+    fn une_piste_sommaire_ne_sert_qu_a_qui_sait_s_y_poser() {
+        let t = tile();
+        let (dure, terre) = (piste(), Piste { centre: [0.0, 400.0], axe: [1.0, 0.0], longueur: 900.0 });
+        let sommaire = RefPiste { tile: t, rang: Rang::Sommaire(7) };
+        let refs = [(sommaire, &terre), (RefPiste::dur(t, 0), &dure)];
+        let pres_de_la_terre = Pos { tile: t, local: [0.0, 330.0] };
+        // Un A400M prend la plus proche ; un Rafale, la piste en dur.
+        assert_eq!(designee(refs, pres_de_la_terre, &voilure(750.0, true)), Some(sommaire));
+        assert_eq!(designee(refs, pres_de_la_terre, &voilure(750.0, false)), Some(RefPiste::dur(t, 0)));
+        // Un emplacement préfère une piste en dur à sa portée ; celui d'un chasseur n'en veut pas d'autre.
+        let de = |portee, gabarit| Emplacement { portee, gabarit };
+        let rattache = |portee, gabarit| rattacher(refs, pres_de_la_terre, &de(portee, gabarit));
+        assert_eq!(rattache(500.0, Gabarit::GrosPorteur), Some(RefPiste::dur(t, 0)));
+        assert_eq!(rattache(200.0, Gabarit::GrosPorteur), Some(sommaire));
+        assert_eq!(rattache(200.0, Gabarit::Chasseur), None);
     }
 
     #[test]

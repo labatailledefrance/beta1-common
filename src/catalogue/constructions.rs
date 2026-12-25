@@ -67,6 +67,8 @@ pub struct TypeConstruction {
     pub terrassement: Option<Terrassement>,
     /// Pont du génie (A-08) : bâti, on passe par-dessus ce qu'il enjambe.
     pub pont: Option<PontDuGenie>,
+    /// Tronçon de piste sommaire : bout à bout, ils font une piste ([`crate::piste::sommaire`]).
+    pub piste: Option<TronconDePiste>,
     /// Emplacement d'avion : où stationne un avion, rattaché à une piste (bases aériennes).
     pub emplacement: Option<Emplacement>,
     /// Hôpital de campagne : on y opère les blessés graves (A-18).
@@ -120,6 +122,16 @@ pub struct Obstacle {
     /// Allure d'un zombie qui la traverse, en part de sa vitesse, de 0 (exclu) à 1 (barbelés) ;
     /// `None` : elle l'arrête tant que le tas à son pied est trop bas ([`TypeZombie::tas_pour`]).
     pub traversee: Option<f32>,
+    /// Porte (point de contrôle) : elle arrête les zombies, mais unités et véhicules la passent.
+    pub porte: bool,
+}
+
+/// Ce qu'un tronçon de piste sommaire a de plus qu'une autre construction (B-07).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct TronconDePiste {
+    /// Dénivelé (m) du relief sous son emprise, au plus : au-delà, la pose est refusée
+    /// ([`RefusChantier::Pente`](crate::protocol::RefusChantier::Pente)).
+    pub denivele: f32,
 }
 
 /// Ce qu'un fossé ou un talus a de plus qu'une autre construction (B-05) : sa hauteur est sa profondeur, ou celle
@@ -383,12 +395,13 @@ impl Plan {
 
 impl TypeConstruction {
     /// Elle se pose **par-dessus** les autres et les unités (filet de camouflage, CONSTRUCTIONS.md) :
-    /// franchissable, ni emplacement d'avion ni hôpital, plus haute que l'œil (elle couvre) ; elle ne
+    /// franchissable, ni piste, ni emplacement d'avion, ni hôpital, plus haute que l'œil (elle couvre) ; elle ne
     /// gêne aucune construction et aucune ne la gêne ([`crate::emprise::genent`]), son chantier accepte
     /// des unités dans son emprise. Une construction franchissable au ras du sol (zone de poser,
     /// emplacement) n'est pas « par-dessus ».
     pub fn par_dessus(&self) -> bool {
-        self.franchissable && self.emplacement.is_none() && self.hopital.is_none() && self.hauteur >= HAUTEUR_OEIL
+        let au_sol = self.emplacement.is_some() || self.hopital.is_some() || self.piste.is_some();
+        self.franchissable && !au_sol && self.hauteur >= HAUTEUR_OEIL
     }
 
     /// Son rôle sur la carte ; `None` : un mur, une tente, un filet, un éclairage, qui ne se voient que de près. Un site de
@@ -417,10 +430,15 @@ impl TypeConstruction {
         self.batisseurs.binary_search(&genre).is_ok() && (self.regiments.is_empty() || du_regiment())
     }
 
-    /// Bâtie, elle ferme le passage de ses cases aux piétons et aux véhicules, et arrête ou ralentit les zombies ; pas une
-    /// remise en état, qui disparaît.
+    /// Bâtie, elle ferme le passage de ses cases : elle arrête ou ralentit les zombies ; pas une remise en état, qui
+    /// disparaît. Une porte ne le ferme qu'à eux ([`TypeConstruction::arrete_les_notres`]).
     pub fn ferme_le_passage(&self) -> bool {
         !self.franchissable && self.remise.is_none()
+    }
+
+    /// Bâtie, elle ferme aussi le passage aux piétons et aux véhicules.
+    pub fn arrete_les_notres(&self) -> bool {
+        self.ferme_le_passage() && !self.obstacle.porte
     }
 
     /// Bâtie, elle cache ce qui est derrière elle : son sommet, à `niveau` éléments au-dessus du premier, dépasse
@@ -458,8 +476,13 @@ impl TypeConstruction {
                 | if self.terrassement.is_some() { 256 } else { 0 }
                 | if self.pont.is_some() { 512 } else { 0 }
                 | if self.poste.is_some() { 1024 } else { 0 }
-                | if self.electrique.is_some() { 2048 } else { 0 },
+                | if self.electrique.is_some() { 2048 } else { 0 }
+                | if self.obstacle.porte { 4096 } else { 0 }
+                | if self.piste.is_some() { 8192 } else { 0 },
         );
+        if let Some(p) = self.piste {
+            w.f32(p.denivele);
+        }
         if let Some(e) = self.emplacement {
             w.f32(e.portee);
             w.u8(e.gabarit as u8);
@@ -517,29 +540,17 @@ impl TypeConstruction {
         let (longueur, largeur, hauteur) = (fini(r)?, fini(r)?, fini(r)?);
         let niveaux = r.u8()?;
         let cout = lire_lots(r, c)?;
-        let k = r.count()?;
-        let mut batisseurs: Vec<IdUnite> = Vec::with_capacity(k / 2);
-        for _ in 0..k {
-            let b = IdUnite(r.u16()?);
-            if b.0 as usize >= c.unites.len() || batisseurs.last().is_some_and(|p| *p >= b) {
-                return Err(Invalid);
-            }
-            batisseurs.push(b);
-        }
-        // Des régiments du catalogue : vérifié une fois ceux-ci lus.
-        let k = r.count()?;
-        let mut regiments: Vec<IdRegiment> = Vec::with_capacity(k.min(1 << 10));
-        for _ in 0..k {
-            regiments.push(IdRegiment(r.u16()?));
-        }
-        if regiments.windows(2).any(|p| p[0] >= p[1]) {
-            return Err(Invalid);
-        }
+        let (batisseurs, regiments) = lire_batisseurs(r, c)?;
         let batisseurs_min = r.u16()?;
         let duree = fini(r)?;
         let portee_materiaux = fini(r)?;
         let drapeaux = r.u16()?;
-        if drapeaux & !4095 != 0 {
+        if drapeaux & !16383 != 0 {
+            return Err(Invalid);
+        }
+        let piste = if drapeaux & 8192 != 0 { Some(TronconDePiste { denivele: fini(r)? }) } else { None };
+        // On roule dessus.
+        if piste.is_some_and(|p| p.denivele <= 0.0 || drapeaux & 1 == 0) {
             return Err(Invalid);
         }
         let emplacement = if drapeaux & 2 != 0 {
@@ -591,19 +602,23 @@ impl TypeConstruction {
             && solidite.demontage > 0.0
             && (0.0..=1.0).contains(&solidite.recuperation);
         let (cout_zombies, traversee) = (r.u16()?, fini(r)?);
-        if !(0.0..=1.0).contains(&traversee) {
+        // Une porte arrête les zombies : ils ne la traversent pas, et elle ferme le passage.
+        let porte = drapeaux & 4096 != 0;
+        if !(0.0..=1.0).contains(&traversee) || porte && (traversee > 0.0 || drapeaux & 1 != 0) {
             return Err(Invalid);
         }
-        let obstacle = Obstacle { cout: cout_zombies, traversee: (traversee > 0.0).then_some(traversee) };
+        let obstacle = Obstacle { cout: cout_zombies, traversee: (traversee > 0.0).then_some(traversee), porte };
         let depot = if drapeaux & 32 != 0 { Some(fini(r)?) } else { None };
         // Un point d'eau range ce qu'il produit dans son dépôt.
         if depot.is_some_and(|rayon| rayon <= 0.0) || depot.is_none() && matches!(electrique, Some(Electrique::Eau(_)))
         {
             return Err(Invalid);
         }
-        // Ni une remise en état, ni un terrassement, ni un pont, ni une tour ne s'empile ; on passe sur un pont, qui n'est
-        // rien d'autre.
-        let au_sol = remise.is_some() || terrassement.is_some() || pont.is_some() || poste.is_some();
+        // Ni une remise en état, ni un terrassement, ni un pont, ni une tour, ni une piste, ni une porte ne s'empile ; on
+        // passe sur un pont, qui n'est rien d'autre.
+        let au_sol =
+            [remise.is_some(), terrassement.is_some(), pont.is_some(), poste.is_some(), piste.is_some(), porte];
+        let au_sol = au_sol.contains(&true);
         let valide = solide
             && (niveaux == 1 || !au_sol)
             && (pont.is_none() || (drapeaux & 1 != 0 && remise.is_none()))
@@ -632,6 +647,7 @@ impl TypeConstruction {
             franchissable: drapeaux & 1 != 0,
             terrassement,
             pont,
+            piste,
             emplacement,
             hopital,
             logement,
@@ -645,6 +661,29 @@ impl TypeConstruction {
             depot,
         })
     }
+}
+
+/// Types d'unités qui bâtissent, puis régiments seuls à le faire, chacun en ordre strictement croissant.
+fn lire_batisseurs(r: &mut Reader<'_>, c: &Contenu) -> Result<(Vec<IdUnite>, Vec<IdRegiment>)> {
+    let k = r.count()?;
+    let mut batisseurs: Vec<IdUnite> = Vec::with_capacity(k / 2);
+    for _ in 0..k {
+        let b = IdUnite(r.u16()?);
+        if b.0 as usize >= c.unites.len() || batisseurs.last().is_some_and(|p| *p >= b) {
+            return Err(Invalid);
+        }
+        batisseurs.push(b);
+    }
+    // Des régiments du catalogue : vérifié une fois ceux-ci lus.
+    let k = r.count()?;
+    let mut regiments: Vec<IdRegiment> = Vec::with_capacity(k.min(1 << 10));
+    for _ in 0..k {
+        regiments.push(IdRegiment(r.u16()?));
+    }
+    if regiments.windows(2).any(|p| p[0] >= p[1]) {
+        return Err(Invalid);
+    }
+    Ok((batisseurs, regiments))
 }
 
 impl Plan {

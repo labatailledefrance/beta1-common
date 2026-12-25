@@ -72,6 +72,8 @@ regles_sante! {
         faim_par_heure,
         /// Soif gagnée par heure.
         soif_par_heure,
+        /// Faim à laquelle une personne logée demande un repas chaud ; sous `seuil_vivres`, il passe avant la ration.
+        faim_cuisine,
         /// Au-delà, la personne demande une ration ou de l'eau ; une prise remet la jauge à zéro.
         seuil_vivres,
         /// Eau bue par prise (L).
@@ -92,6 +94,8 @@ regles_sante! {
         repos_par_heure,
         /// Moral regagné par heure hors combat, besoins satisfaits.
         moral_repos_par_heure,
+        /// Moral que rend un repas chaud.
+        moral_repas_chaud,
         /// Moral regagné en plus par heure, chef de groupe vivant à portée.
         moral_chef_par_heure,
         /// Moral perdu par heure de combat.

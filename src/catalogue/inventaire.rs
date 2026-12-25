@@ -56,6 +56,11 @@ impl Catalogue {
     pub fn repas(&self, u: &TypeUnite) -> Option<Repas> {
         Repas::de(self.sante(), self.colons(), u.civil)
     }
+
+    /// Ce que sert à chacun la cuisine d'une tente ou d'un abri modulaire (A-17) : le repas d'un colon.
+    pub fn repas_chaud(&self) -> Option<Repas> {
+        Repas::de(self.sante(), self.colons(), true)
+    }
 }
 
 /// Vivres, eau, soins et piles d'une personne, dans l'unité de compte de chaque ressource ([`ReglesSante`]).

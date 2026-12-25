@@ -23,9 +23,11 @@ pub const EMPILE: f32 = 0.1;
 pub const HAUTEUR_OEIL: f32 = 1.8;
 
 /// Deux constructions `a` et `b` posées sur le même niveau se gênent : leurs emprises se
-/// recouvrent, et aucune n'est par-dessus ([`TypeConstruction::par_dessus`]).
+/// recouvrent, et aucune n'est par-dessus ([`TypeConstruction::par_dessus`]). Une remise en état passe sur une
+/// construction que l'on franchit : on comble un cratère au milieu d'une piste ou d'un emplacement.
 pub fn genent(a: (&TypeConstruction, &Emprise), b: (&TypeConstruction, &Emprise)) -> bool {
-    !a.0.par_dessus() && !b.0.par_dessus() && a.1.recouvre(b.1)
+    let passe = |x: &TypeConstruction, y: &TypeConstruction| x.par_dessus() || x.remise.is_some() && y.franchissable;
+    !passe(a.0, b.0) && !passe(b.0, a.0) && a.1.recouvre(b.1)
 }
 
 /// Emprise au sol d'un élément : un rectangle orienté.

@@ -111,6 +111,8 @@ pub struct VoilureFixe {
     /// Embarqué : il se pose aussi sur le pont d'un porte-avions ([`PontEnvol::avions`]),
     /// d'où il est catapulté.
     pub embarque: bool,
+    /// Il décolle d'une piste sommaire et s'y pose ([`crate::piste::sommaire`]) ; sinon, il lui faut une piste en dur.
+    pub sommaire: bool,
 }
 
 /// Gabarit d'un avion et d'un emplacement d'avion (B-07), du plus petit au plus grand : un
@@ -172,7 +174,7 @@ impl TypeAeronef {
                     w.f32(v);
                 }
                 w.u8(f.gabarit as u8);
-                w.u8(u8::from(f.embarque));
+                w.u8(u8::from(f.embarque) | u8::from(f.sommaire) << 1);
             }
         }
         w.u8(self.chargements.len() as u8);
@@ -237,12 +239,12 @@ impl TypeAeronef {
                     return Err(Invalid);
                 }
                 let gabarit = Gabarit::lire(r)?;
-                let embarque = match r.u8()? {
-                    0 => false,
-                    1 => true,
-                    _ => return Err(Invalid),
-                };
-                Some(VoilureFixe { vitesse_min, roulage, virage, vitesse_roulage, gabarit, embarque })
+                let ou = r.u8()?;
+                if ou > 3 {
+                    return Err(Invalid);
+                }
+                let (embarque, sommaire) = (ou & 1 != 0, ou & 2 != 0);
+                Some(VoilureFixe { vitesse_min, roulage, virage, vitesse_roulage, gabarit, embarque, sommaire })
             }
             _ => return Err(Invalid),
         };
