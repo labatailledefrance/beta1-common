@@ -88,6 +88,21 @@ pub struct TypeConstruction {
     pub depot: Option<f32>,
 }
 
+/// À quoi sert une construction bâtie, pour qui lit la carte (C-02).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum RoleConstruction {
+    /// Hôpital de campagne : on y soigne.
+    Hopital,
+    /// Incinérateur : on y brûle les corps.
+    Incinerateur,
+    /// Fosse commune : on y enterre les corps.
+    Fosse,
+    /// Atelier : on y répare les véhicules.
+    Atelier,
+    /// Dépôt : on s'y ravitaille.
+    Depot,
+}
+
 /// Ce qu'une construction bâtie oppose aux zombies (A-05, ZOMBIES.md).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Obstacle {
@@ -356,6 +371,18 @@ impl TypeConstruction {
     /// emplacement) n'est pas « par-dessus ».
     pub fn par_dessus(&self) -> bool {
         self.franchissable && self.emplacement.is_none() && self.hopital.is_none() && self.hauteur >= HAUTEUR_OEIL
+    }
+
+    /// Son rôle sur la carte ; `None` : un mur, une tente, un filet, qui ne se voient que de près. Un site de
+    /// traitement des corps est aussi un dépôt : son premier rôle l'emporte.
+    pub fn role(&self) -> Option<RoleConstruction> {
+        match (self.traitement, self.hopital.is_some(), self.atelier.is_some(), self.depot.is_some()) {
+            (Some(t), ..) => Some(if t.fosse() { RoleConstruction::Fosse } else { RoleConstruction::Incinerateur }),
+            (_, true, ..) => Some(RoleConstruction::Hopital),
+            (_, _, true, _) => Some(RoleConstruction::Atelier),
+            (.., true) => Some(RoleConstruction::Depot),
+            _ => None,
+        }
     }
 
     /// Bâtie, elle se démonte ; pas une fosse commune : on ne la rouvre pas (A-16).

@@ -97,6 +97,8 @@ mod logistique;
 pub use logistique::*;
 mod carte;
 pub use carte::*;
+mod couches;
+pub use couches::*;
 mod ordres;
 pub use ordres::*;
 mod production;
@@ -476,6 +478,22 @@ pub enum ServerMessage {
     /// Prévision au centre de la vue (A-11), envoyée à chaque nouvelle échéance, à chaque nouveau
     /// run et après chaque nouvelle vue lointaine.
     Prevision(PrevisionVue),
+    /// Météo de tout le territoire de la vue (C-02), à la connexion, au changement de territoire, puis de temps en
+    /// temps ; remplace la précédente. Rien sans prévision : la carte n'a alors pas de météo.
+    CarteMeteo {
+        /// Tick de cette météo.
+        tick: u64,
+        /// Météo.
+        carte: CarteMeteo,
+    },
+    /// Constructions bâties qui ont un rôle (C-02), partout dans le monde ; à la connexion puis quand l'une d'elles
+    /// change : remplace les précédentes.
+    Installations {
+        /// Tick de cet état.
+        tick: u64,
+        /// Constructions, numéros strictement croissants, [`MAX_INSTALLATIONS`] au plus.
+        installations: Vec<InstallationVue>,
+    },
     /// État du feu des tiles proches de la vue qui ont changé depuis le dernier envoi
     /// (ou qu'il n'a jamais reçues) ; une tile absente est inchangée.
     Feux {
@@ -665,6 +683,8 @@ const S_ENERGIE: u8 = 34;
 const S_PRODUCTION: u8 = 35;
 const S_TRAVERSEES: u8 = 36;
 const S_CALES: u8 = 37;
+const S_CARTE_METEO: u8 = 38;
+const S_INSTALLATIONS: u8 = 39;
 /// Zones de projection valides (bits de [`Depart::zones`]).
 const ZONES_VALIDES: u8 = (1 << crate::geo::ZONES.len()) - 1;
 
@@ -793,6 +813,8 @@ codec_enum!(ServerMessage {
     S_PRODUCTION => Production { tick: U64, sites: Croissants<Lui, MAX_GARNISONS> },
     S_TRAVERSEES => Traversees { tick: U64, navires: Croissants<Lui, MAX_TRAVERSEES> },
     S_CALES => Cales { tick: U64, navires: Croissants<Lui, MAX_CALES> },
+    S_CARTE_METEO => CarteMeteo { tick: U64, carte: Lui },
+    S_INSTALLATIONS => Installations { tick: U64, installations: Numerotes<MAX_INSTALLATIONS> },
 });
 
 /// Réponse du serveur au premier message d'un client ; `heure` : heure UTC du
