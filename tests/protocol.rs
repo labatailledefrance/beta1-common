@@ -769,6 +769,7 @@ fn unites_et_tirs() {
         ],
         aeronefs: vec![],
         navires: vec![],
+        trains: vec![],
         tirs: vec![tir, TirVue { abat: false, arme: 65_535, ..tir }],
         explosions: vec![
             ExplosionVue { pos: BREST, rayon: 80, incendiaire: false },
@@ -792,6 +793,7 @@ fn unites_et_tirs() {
         unites: vec![u(3, None)],
         aeronefs: vec![],
         navires: vec![],
+        trains: vec![],
         tirs: vec![],
         explosions: vec![],
         munitions: vec![],
@@ -813,6 +815,7 @@ fn unites_et_tirs() {
             unites: vec![UniteVue { munitions: [Some(1), None, None, None], ..u(3, None) }],
             aeronefs: vec![],
             navires: vec![],
+            trains: vec![],
             tirs: vec![],
             explosions: vec![],
             munitions: vec![],
@@ -828,6 +831,7 @@ fn unites_et_tirs() {
         unites: (0..MAX_UNITES_VUES as u32 + 1).map(|n| u(n, None)).collect(),
         aeronefs: vec![],
         navires: vec![],
+        trains: vec![],
         tirs: vec![],
         explosions: vec![],
         munitions: vec![],
@@ -860,6 +864,7 @@ fn navires_vus() {
         unites: vec![],
         aeronefs: vec![],
         navires,
+        trains: vec![],
         tirs: vec![],
         explosions: vec![],
         munitions: vec![],
@@ -883,13 +888,79 @@ fn navires_vus() {
     }
     // Drapeau inconnu, trop de navires : refusés.
     let mut x = vide(vec![n(3)]).encode();
-    // Après les drapeaux : unités, embarcations, tonnes et rang, puis les cinq listes vides.
-    let k = x.len() - 10;
+    // Après les drapeaux : unités, embarcations, tonnes et rang, puis les six listes vides.
+    let k = x.len() - 11;
     assert_eq!(x[k], 0);
     x[k] |= 0x02;
     assert!(ServerMessage::decode(&x).is_err());
     let trop = vide((0..MAX_NAVIRES_VUS as u32 + 1).map(n).collect());
     assert!(ServerMessage::decode(&trop.encode()).is_err());
+}
+
+#[test]
+fn trains_vus() {
+    use beta1_common::catalogue::MAX_VOITURES;
+    use beta1_common::protocol::{Assise, Attache, EtatTrain, MAX_TRAINS_VUS, Port, TrainVue};
+    // Une courbe de voitures de 20 m ; la tête n'est pas sur la grille du 1/64 m.
+    let train = |numero, n: usize| {
+        let attache = |k: usize| Attache {
+            pos: BREST.offset([0.003 - 20.0 * k as f32, (k * k) as f32 / 7.0]),
+            assise: [Assise::Sol, Assise::Tunnel, Assise::Tablier(-35), Assise::Tablier(1_250)][k % 4],
+        };
+        TrainVue {
+            numero,
+            genre: 1,
+            attaches: (0..n).map(attache).collect(),
+            vitesse: 44,
+            etat: EtatTrain::EnRoute,
+            a_quai: None,
+            vers: Some(Port { categorie: 2, rang: 1_200 }),
+            unites: 480,
+            tonnes: 1_200,
+            perte: 12,
+        }
+    };
+    let avec = |trains| ServerMessage::Unites {
+        tick: 5,
+        unites: vec![],
+        aeronefs: vec![],
+        navires: vec![],
+        trains,
+        tirs: vec![],
+        explosions: vec![],
+        munitions: vec![],
+        plateformes: vec![],
+        batiments: vec![],
+    };
+    let en_route = train(9, 2);
+    let a_quai =
+        TrainVue { etat: EtatTrain::Arrete, a_quai: en_route.vers, vers: None, unites: 0, perte: 0, ..en_route };
+    let trains = vec![train(4, 11), a_quai, train(70_000, MAX_VOITURES + 1)];
+    let b = avec(trains.clone()).encode();
+    let Ok(ServerMessage::Unites { trains: lus, .. }) = ServerMessage::decode(&b) else { panic!("illisible") };
+    // Aucun attelage à plus d'un arrondi du sien, même en queue ; relu, il se réécrit à l'identique.
+    for (t, l) in trains.iter().zip(&lus) {
+        assert_eq!((t.numero, t.etat, t.attaches.len()), (l.numero, l.etat, l.attaches.len()));
+        assert_eq!((t.a_quai, t.vers), (l.a_quai, l.vers));
+        let ecart = t.attaches.iter().zip(&l.attaches).map(|(a, b)| a.pos.distance(b.pos)).fold(0.0, f32::max);
+        assert!(ecart < 0.02, "{ecart}");
+        assert!(t.attaches.iter().zip(&l.attaches).all(|(a, b)| a.assise == b.assise));
+    }
+    assert_eq!(avec(lus).encode(), b);
+    for n in 0..b.len() {
+        assert!(ServerMessage::decode(&b[..n]).is_err());
+    }
+    // Son milieu : un attelage, ou le milieu d'une voiture.
+    assert_eq!(train(1, 3).pos(), train(1, 3).attaches[1].pos);
+    assert!((train(1, 2).pos().distance(BREST) - 10.0).abs() < 0.1);
+    // Sans voiture, trop long, une voiture démesurée, trop de trains : refusés.
+    let refuse = |t: Vec<TrainVue>| assert!(ServerMessage::decode(&avec(t).encode()).is_err());
+    refuse(vec![train(1, 1)]);
+    refuse(vec![train(1, MAX_VOITURES + 2)]);
+    let mut longue = train(1, 2);
+    longue.attaches[1].pos = BREST.offset([60.0, 0.0]);
+    refuse(vec![longue]);
+    refuse((0..MAX_TRAINS_VUS as u32 + 1).map(|n| train(n, 2)).collect());
 }
 
 #[test]
@@ -937,6 +1008,7 @@ fn aeronefs_vus() {
             AeronefVue { fret: fret(EtapeFret::Dechargement, true), pont: Some(1), ..a(49, PhaseVol::Pose, None) },
         ],
         navires: vec![],
+        trains: vec![],
         tirs: vec![],
         explosions: vec![],
         munitions: vec![],
@@ -954,6 +1026,7 @@ fn aeronefs_vus() {
         unites: vec![],
         aeronefs: vec![a(3, PhaseVol::Pose, None)],
         navires: vec![],
+        trains: vec![],
         tirs: vec![],
         explosions: vec![],
         munitions: vec![],
@@ -972,6 +1045,7 @@ fn aeronefs_vus() {
         unites: vec![],
         aeronefs: (0..MAX_AERONEFS_VUS as u32 + 1).map(|n| a(n, PhaseVol::Pose, None)).collect(),
         navires: vec![],
+        trains: vec![],
         tirs: vec![],
         explosions: vec![],
         munitions: vec![],
@@ -1538,6 +1612,7 @@ fn munitions_en_vol() {
         unites: vec![],
         aeronefs: vec![],
         navires: vec![],
+        trains: vec![],
         tirs: vec![],
         explosions: vec![],
         munitions: vec![m(20), m(21), MunitionVue { tireur: u32::MAX, reste: 0, hauteur: 0, ..m(4000) }],
@@ -1558,6 +1633,7 @@ fn munitions_en_vol() {
         unites: vec![],
         aeronefs: vec![],
         navires: vec![],
+        trains: vec![],
         tirs: vec![],
         explosions: vec![],
         munitions: (0..MAX_MUNITIONS_VUES as u32 + 1).map(m).collect(),
@@ -1572,6 +1648,7 @@ fn munitions_en_vol() {
         unites: vec![],
         aeronefs: vec![],
         navires: vec![],
+        trains: vec![],
         tirs: vec![],
         explosions: vec![],
         munitions: vec![],
@@ -1674,6 +1751,7 @@ fn positions_de_toutes_les_unites() {
             p(3, Sorte::Unite, BREST),
             p(9, Sorte::Aeronef, BREST.offset([10.0, 10.0])),
             p(12, Sorte::Navire, BREST.offset([20.0, 10.0])),
+            p(13, Sorte::Train, BREST.offset([20.0, 30.0])),
             PositionVue { genre: u16::MAX, ..p(u32::MAX, Sorte::Unite, BREST) },
             p(4, Sorte::Unite, loin),
         ],
@@ -1707,13 +1785,9 @@ fn positions_de_toutes_les_unites() {
         positions: (0..MAX_POSITIONS as u32).map(|k| p(k, Sorte::Unite, BREST)).collect(),
     };
     assert!(ServerMessage::decode(&ok.encode()).is_ok());
-    // Sorte inconnue (3) : refusée. Une unité de genre 7 à la fin : sa sorte est dans les
-    // 2 bits bas du varint du genre, avant ses deux octets de case.
-    let mut b = ServerMessage::Positions { tick: 1, positions: vec![p(0, Sorte::Unite, BREST)] }.encode();
-    let k = b.len() - 3;
-    assert_eq!(b[k], 7 << 2);
-    b[k] |= 3;
-    assert!(ServerMessage::decode(&b).is_err());
+    // La sorte est dans les 2 bits bas du varint du genre, avant les deux octets de case.
+    let b = ServerMessage::Positions { tick: 1, positions: vec![p(0, Sorte::Train, BREST)] }.encode();
+    assert_eq!(b[b.len() - 3], 7 << 2 | 3);
 }
 
 #[test]
@@ -1976,6 +2050,7 @@ fn coupures_par_tile() {
         tile: TileId { ix, iy: 6839 },
         crateres: (0..n).map(|k| CratereVue { local: [k as f32, -3.5], rayon: 1.7, coupe: k % 2 == 0 }).collect(),
         ponts: (0..n % 3).map(|k| pont([12.0, k as f32], PONT_ENDOMMAGE + (k % 2) as u8, 3 * k)).collect(),
+        voies: (0..n % 4).map(|k| [k as f32, 7.25]).collect(),
     };
     let tiles = vec![t(146, 0), t(147, 5), t(148, 40)];
     let m = ServerMessage::Coupures { tick: 9, tiles: tiles.clone() };
@@ -1993,6 +2068,7 @@ fn coupures_par_tile() {
     refuse(ServerMessage::Coupures { tick: 1, tiles: vec![cratere([0.0, 0.0], 0.0)] });
     refuse(ServerMessage::Coupures { tick: 1, tiles: vec![cratere([0.0, f32::NAN], 2.0)] });
     refuse(ServerMessage::Coupures { tick: 1, tiles: vec![cratere([900.0, 0.0], 2.0)] });
+    refuse(ServerMessage::Coupures { tick: 1, tiles: vec![CoupuresTile { voies: vec![[0.0, 502.0]], ..t(146, 0) }] });
     let seul = |etat, n| {
         let tiles = vec![CoupuresTile { ponts: vec![pont([0.0, 0.0], etat, n)], ..t(146, 0) }];
         ServerMessage::Coupures { tick: 1, tiles }

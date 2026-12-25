@@ -105,6 +105,8 @@ mod haute_mer;
 pub use haute_mer::*;
 mod fret;
 pub use fret::*;
+mod trains;
+pub use trains::*;
 mod zombies;
 pub use zombies::*;
 
@@ -344,6 +346,8 @@ pub enum ServerMessage {
         aeronefs: Vec<AeronefVue>,
         /// Navires, numéros strictement croissants.
         navires: Vec<NavireVue>,
+        /// Trains, numéros strictement croissants.
+        trains: Vec<TrainVue>,
         /// Tirs depuis l'état précédent.
         tirs: Vec<TirVue>,
         /// Explosions depuis l'état précédent, à moins de [`RAYON_UNITES`].
@@ -393,8 +397,8 @@ pub enum ServerMessage {
     /// Dissuasion (G-05) : le CTM, les missiles des SNLE, les tirs en cours ; envoyé quand il
     /// change.
     Dissuasion(EtatDissuasion),
-    /// B-05 : cratères et ponts touchés des tiles proches de la vue qui ont changé ; une tile
-    /// sans rien (deux listes vides) n'en a plus.
+    /// B-05 : cratères, ponts touchés et voies ferrées coupées des tiles proches de la vue qui ont changé ; une
+    /// tile sans rien (trois listes vides) n'en a plus.
     Coupures {
         /// Tick.
         tick: u64,
@@ -453,12 +457,12 @@ pub enum ServerMessage {
         /// Navires, numéros strictement croissants, [`MAX_TRAVERSEES`] au plus.
         navires: Vec<TraverseeVue>,
     },
-    /// Ce que les navires ont à bord (D-03) : cales, liaison de fret, carburant, obus ; à la connexion puis quand
-    /// l'un d'eux change : remplace les précédents. Un navire qui n'y est pas n'a rien de tout cela.
+    /// Ce que les navires et les trains ont à bord (D-03) : fret, liaison, carburant, obus ; à la connexion puis
+    /// quand l'un d'eux change : remplace les précédents. Celui qui n'y est pas n'a rien de tout cela.
     Cales {
         /// Tick.
         tick: u64,
-        /// Navires, numéros strictement croissants, [`MAX_CALES`] au plus.
+        /// Navires et trains, numéros strictement croissants, [`MAX_CALES`] au plus.
         navires: Vec<CaleVue>,
     },
     /// Météo au centre de la vue, envoyée quand elle change (et après chaque
@@ -739,6 +743,7 @@ codec_enum!(ServerMessage {
         unites: Numerotes<MAX_UNITES_VUES>,
         aeronefs: Numerotes<MAX_AERONEFS_VUS>,
         navires: Numerotes<MAX_NAVIRES_VUS>,
+        trains: Numerotes<MAX_TRAINS_VUS>,
         tirs: Liste<Lui, MAX_TIRS_VUS>,
         explosions: Liste<Lui, MAX_EXPLOSIONS_VUES>,
         munitions: Numerotes<MAX_MUNITIONS_VUES>,

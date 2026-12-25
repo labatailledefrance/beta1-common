@@ -1,9 +1,10 @@
-//! Fret maritime (D-03, G-03) : un navire charge les stocks d'un port et les décharge dans un autre.
+//! Fret (D-03, G-03) : un navire charge les stocks d'un port et les décharge dans un autre ; un train, ceux d'une
+//! gare. Dans ce qui suit, « port » et « navire » valent aussi pour une gare et un train.
 
 #[allow(unused_imports)]
 use super::*;
 
-/// Port où un navire fait escale : un lieu dont le type a une escale
+/// Port ou gare où l'on fait escale : un lieu dont le type a une escale
 /// ([`Escale`](crate::catalogue::Escale)).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Port {

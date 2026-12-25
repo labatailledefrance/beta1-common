@@ -240,7 +240,8 @@ pub enum RefusChantier {
     Piste = 4,
     /// Incinérateur dans une commune qui en a déjà un.
     Incinerateur = 5,
-    /// Remise en état sans rien à remettre en état sous son emprise : ni cratère, ni pont touché, ni gravats.
+    /// Remise en état sans rien à remettre en état sous son emprise : ni cratère, ni pont touché, ni gravats, ni voie
+    /// coupée.
     Rien = 6,
     /// Un cratère sous l'emprise : le génie le comble d'abord (B-05).
     Cratere = 7,
@@ -268,24 +269,27 @@ pub enum Consigne {
     /// Rejoindre un point et y rester ; plusieurs unités s'y placent en formation.
     /// Un aéronef y vole et se pose sur la case libre la plus proche. Un navire y va
     /// en ligne droite et s'arrête où la mer devient trop peu profonde ; une embarcation
-    /// envoyée sur la grève s'y échoue.
+    /// envoyée sur la grève s'y échoue. Un train va à la gare la plus proche du point, si elle est à sa portée
+    /// ([`Escale::portee`](crate::catalogue::Escale)) : on ne choisit que sa destination.
     Rejoindre {
         /// Point à rejoindre.
         but: Pos,
     },
     /// Monter à bord d'un aéronef posé ou d'un véhicule terrestre (son numéro) ; les véhicules
-    /// l'ignorent. Monter à bord d'un **navire** arrêté devant un port tenu : les unités vont au port, véhicules
-    /// compris avec qui est dedans, et y passent à son débit, tant qu'il a de la place. Un hélicoptère va se poser sur le pont d'envol de ce **navire**, sur un spot
-    /// libre, l'y suit et s'y ravitaille ; il ignore le reste.
+    /// l'ignorent. Monter à bord d'un **navire** arrêté devant un port tenu, ou d'un **train** arrêté dans une gare
+    /// tenue : les unités y vont, véhicules compris avec qui est dedans, et y passent à son débit, tant qu'il a de la
+    /// place. Un hélicoptère va se poser sur le pont d'envol de ce **navire**, sur un spot libre, l'y suit et s'y
+    /// ravitaille ; il ignore le reste.
     Embarquer {
-        /// Numéro de l'aéronef, du véhicule ou du navire.
+        /// Numéro de l'aéronef, du véhicule, du navire ou du train.
         vehicule: u32,
     },
     /// Un aéronef posé, ou un véhicule, fait descendre tous ses passagers autour de lui ;
     /// donné à un passager, il descend seul (le véhicule à l'arrêt, l'aéronef posé). Une embarcation
     /// échouée débarque ses unités devant elle, sur les cases découvertes seulement. Un navire arrêté
     /// devant un port tenu les met à terre dans le port, au débit de celui-ci ; ailleurs, un navire à radier
-    /// met ses embarcations à l'eau derrière lui.
+    /// met ses embarcations à l'eau derrière lui. Un train arrêté dans une gare tenue y laisse tous ceux qu'il porte,
+    /// de même ; ailleurs, ceux qui sont à pied descendent au bord de la voie.
     Debarquer,
     /// Entrer dans un bâtiment par sa porte, et y rester (B-02) : les unités à pied seulement,
     /// jusqu'à sa capacité ; les autres attendent devant. Un autre ordre que `Tenir` les en fait
@@ -559,10 +563,11 @@ pub enum Consigne {
         /// Une des recettes de son type (indice dans celles du catalogue) ; `None` : s'arrêter.
         recette: Option<u16>,
     },
-    /// Fret maritime (D-03, G-03) : un navire qui a des cales ([`TypeNavire::charge`](crate::catalogue::TypeNavire))
+    /// Fret (D-03, G-03) : un navire qui a des cales ([`TypeNavire::charge`](crate::catalogue::TypeNavire))
     /// va mouiller devant un port, y charge ce que ses dépôts ont, le porte à un autre et l'y laisse ; par la haute
     /// mer s'il le faut (G-01). Un port sans garnison le fait attendre. Un autre ordre y met fin, la cargaison reste
-    /// à bord. Déjà chargé, il commence par décharger. Les autres l'ignorent.
+    /// à bord. Déjà chargé, il commence par décharger. Un train de fret fait de même d'une gare à l'autre. Les autres
+    /// l'ignorent.
     Fret(Liaison),
 }
 

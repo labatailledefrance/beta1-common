@@ -124,7 +124,7 @@ impl Cle for SecoursVue {
 /// Communes au plus dans un [`ServerMessage::Controle`] : environ 7 octets chacune.
 pub const MAX_COMMUNES_CONTROLE: usize = 4096;
 
-/// Unités, aéronefs et navires au plus dans un [`ServerMessage::Positions`] : environ 6 octets
+/// Unités, aéronefs, navires et trains au plus dans un [`ServerMessage::Positions`] : environ 6 octets
 /// chacun, soit 100 ko toutes les 2 s au plus ; au-delà de quelques milliers
 /// d'unités, n'envoyer que ce qui a bougé (H-05).
 pub const MAX_POSITIONS: usize = 16_384;
@@ -142,17 +142,19 @@ pub enum Sorte {
     Aeronef = 1,
     /// Un navire.
     Navire = 2,
+    /// Un train : là où est son milieu.
+    Train = 3,
 }
 
-/// Une unité, un aéronef ou un navire, où qu'il soit : de quoi le montrer sur la carte
+/// Une unité, un aéronef, un navire ou un train, où qu'il soit : de quoi le montrer sur la carte
 /// et le globe (C-02), à la case de 3,9 m près.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PositionVue {
-    /// Numéro (même suite que les unités, les aéronefs et les navires).
+    /// Numéro (la même suite pour tous).
     pub numero: u32,
-    /// Type : indice dans les unités, les aéronefs ou les navires du catalogue, selon `sorte`.
+    /// Type : indice dans les unités, les aéronefs, les navires ou les trains du catalogue, selon `sorte`.
     pub genre: u16,
-    /// Unité, aéronef ou navire.
+    /// Unité, aéronef, navire ou train.
     pub sorte: Sorte,
     /// Tile.
     pub tile: TileId,
@@ -471,6 +473,7 @@ impl Format<Vec<PositionVue>> for Positions {
                     0 => Sorte::Unite,
                     1 => Sorte::Aeronef,
                     2 => Sorte::Navire,
+                    3 => Sorte::Train,
                     _ => return Err(Invalid),
                 };
                 let case = [r.u8()?, r.u8()?];

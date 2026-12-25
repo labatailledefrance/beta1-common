@@ -49,6 +49,9 @@ pub struct TypeConstruction {
     pub cout: Vec<(IdRessource, f32)>,
     /// Types d'unités qui la bâtissent, triés, sans doublon, au moins un.
     pub batisseurs: Vec<IdUnite>,
+    /// Régiments seuls à la bâtir, strictement croissants ; aucun : tous (G-06 : une voie ferrée n'est réparée que
+    /// par le régiment de chemin de fer).
+    pub regiments: Vec<IdRegiment>,
     /// Bâtisseurs présents au moins pour que le travail avance ; au-delà, chacun l'accélère, en
     /// proportion, jusqu'au double de ce minimum (CONSTRUCTIONS.md, 2026-12-13).
     pub batisseurs_min: u16,
@@ -118,6 +121,8 @@ pub enum Remise {
     /// Reconstruction : la mairie en ruine dont la porte est sous son emprise est rebâtie à l'identique
     /// (mairies.md), la seule exception à l'effondrement définitif d'un bâtiment.
     Mairie = 4,
+    /// Voie : les coupures des voies ferrées sous son emprise sont réparées, et leurs cratères comblés.
+    Voie = 5,
 }
 
 /// Ce qu'un site de traitement des corps a de plus qu'une autre construction (A-16) : bâti, il est
@@ -257,6 +262,12 @@ impl TypeConstruction {
         self.traitement.is_none_or(|t| !t.fosse())
     }
 
+    /// Une unité du type `genre`, du régiment `regiment`, peut-elle la bâtir ?
+    pub fn batie_par(&self, genre: IdUnite, regiment: Option<IdRegiment>) -> bool {
+        let du_regiment = || regiment.is_some_and(|x| self.regiments.binary_search(&x).is_ok());
+        self.batisseurs.binary_search(&genre).is_ok() && (self.regiments.is_empty() || du_regiment())
+    }
+
     /// Écrit l'objet, après son identifiant.
     pub(super) fn ecrire(&self, w: &mut Writer, _: &Contenu) {
         w.u8(self.categorie as u8);
@@ -269,6 +280,8 @@ impl TypeConstruction {
         for b in &self.batisseurs {
             w.u16(b.0);
         }
+        w.varint(self.regiments.len() as u64);
+        self.regiments.iter().for_each(|x| w.u16(x.0));
         w.u16(self.batisseurs_min);
         w.f32(self.duree);
         w.f32(self.portee_materiaux);
@@ -344,6 +357,15 @@ impl TypeConstruction {
             }
             batisseurs.push(b);
         }
+        // Des régiments du catalogue : vérifié une fois ceux-ci lus.
+        let k = r.count()?;
+        let mut regiments: Vec<IdRegiment> = Vec::with_capacity(k.min(1 << 10));
+        for _ in 0..k {
+            regiments.push(IdRegiment(r.u16()?));
+        }
+        if regiments.windows(2).any(|p| p[0] >= p[1]) {
+            return Err(Invalid);
+        }
         let batisseurs_min = r.u16()?;
         let duree = fini(r)?;
         let portee_materiaux = fini(r)?;
@@ -406,6 +428,7 @@ impl TypeConstruction {
                 2 => Remise::Pont,
                 3 => Remise::Gravats,
                 4 => Remise::Mairie,
+                5 => Remise::Voie,
                 _ => return Err(Invalid),
             }),
         };
@@ -446,6 +469,7 @@ impl TypeConstruction {
             niveaux,
             cout,
             batisseurs,
+            regiments,
             batisseurs_min,
             duree,
             portee_materiaux,

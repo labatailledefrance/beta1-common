@@ -53,6 +53,7 @@ pub mod nucleaire;
 pub mod paquets;
 pub mod piste;
 pub mod protocol;
+pub mod rails;
 pub mod rng;
 pub mod tempete;
 pub mod tile;

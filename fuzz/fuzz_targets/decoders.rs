@@ -15,6 +15,7 @@ use beta1_common::meteo::Prevision;
 use beta1_common::monde::Monde;
 use beta1_common::paquets::Paquets;
 use beta1_common::protocol::{ClientMessage, ServerMessage};
+use beta1_common::rails::Rails;
 use beta1_common::tile::{self, SectionId, relief, sections};
 use libfuzzer_sys::fuzz_target;
 
@@ -52,6 +53,10 @@ fuzz_target!(|b: &[u8]| {
     let _ = Tuile::decode(b);
     // Index national : une seule écriture.
     if let Ok(x) = NationalIndex::decode_body(b) {
+        assert_eq!(x.encode_body(), b);
+    }
+    // Réseau ferré : une seule écriture.
+    if let Ok(x) = Rails::decode_body(b) {
         assert_eq!(x.encode_body(), b);
     }
     // Masque du monde et liste des paquets : une seule écriture.

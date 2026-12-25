@@ -42,6 +42,7 @@ mod ouvrages;
 mod recettes;
 mod sante;
 mod scenarios;
+mod trains;
 mod unites;
 mod vue;
 use crate::geo::{Pos, TileId, ZONES};
@@ -68,11 +69,12 @@ pub use ouvrages::TypeOuvrage;
 pub use recettes::{Arrivages, IdRecette, Recette};
 pub use sante::*;
 pub use scenarios::*;
+pub use trains::{IdTrain, LONGUEUR_VOITURE_MAX, MAX_VOITURES, TypeTrain, Voiture};
 pub use unites::*;
 pub use vue::VueDeNuit;
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 55;
+pub const FORMAT: u8 = 56;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Identifiant d'objet ou de mod : minuscules ASCII, chiffres, tirets, commence par une lettre.
@@ -302,6 +304,8 @@ pub struct Contenu {
     pub aeronefs: Vec<TypeAeronef>,
     /// Types de navires, triés par identifiant ; l'indice est un [`IdNavire`].
     pub navires: Vec<TypeNavire>,
+    /// Types de trains, triés par identifiant ; l'indice est un [`IdTrain`].
+    pub trains: Vec<TypeTrain>,
     /// Types de constructions, triés par identifiant ; l'indice est un [`IdConstruction`].
     pub constructions: Vec<TypeConstruction>,
     /// Plans (groupes de constructions posés d'un coup), triés par identifiant.
@@ -489,6 +493,14 @@ impl Catalogue {
     /// Type de navire ; l'indice vient du catalogue lui-même.
     pub fn navire(&self, id: IdNavire) -> Option<&TypeNavire> {
         self.contenu.navires.get(id.0 as usize)
+    }
+    /// Types de trains.
+    pub fn trains(&self) -> &[TypeTrain] {
+        &self.contenu.trains
+    }
+    /// Type de train ; l'indice vient du catalogue lui-même.
+    pub fn train(&self, id: IdTrain) -> Option<&TypeTrain> {
+        self.contenu.trains.get(id.0 as usize)
     }
     /// Types de constructions.
     pub fn constructions(&self) -> &[TypeConstruction] {
@@ -818,6 +830,7 @@ fn encode(c: &Contenu) -> Vec<u8> {
     ecrire_objets(&mut w, &c.unites, |x: &TypeUnite| &x.id, |w, x| x.ecrire(w, c));
     ecrire_objets(&mut w, &c.aeronefs, |x: &TypeAeronef| &x.id, |w, x| x.ecrire(w, c));
     ecrire_objets(&mut w, &c.navires, |x: &TypeNavire| &x.id, |w, x| x.ecrire(w, c));
+    ecrire_objets(&mut w, &c.trains, |x: &TypeTrain| &x.id, |w, x| x.ecrire(w));
     ecrire_objets(&mut w, &c.constructions, |x: &TypeConstruction| &x.id, |w, x| x.ecrire(w, c));
     ecrire_objets(&mut w, &c.plans, |x: &Plan| &x.id, |w, x| x.ecrire(w, c));
     ecrire_objets(&mut w, &c.regiments, |x: &Regiment| &x.id, |w, x| x.ecrire(w, c));
@@ -979,6 +992,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
     }
     c.aeronefs = liste(&mut r, u16::MAX as usize, |x: &TypeAeronef| &x.id, |r, _, id| TypeAeronef::lire(r, &c, id))?;
     c.navires = liste(&mut r, u16::MAX as usize, |x: &TypeNavire| &x.id, |r, _, id| TypeNavire::lire(r, &c, id))?;
+    c.trains = liste(&mut r, u16::MAX as usize, |x: &TypeTrain| &x.id, TypeTrain::lire)?;
     c.constructions =
         liste(&mut r, u16::MAX as usize, |x: &TypeConstruction| &x.id, |r, _, id| TypeConstruction::lire(r, &c, id))?;
     // Plateformes de largage : des constructions du catalogue.
@@ -987,6 +1001,10 @@ fn decode(b: &[u8]) -> Result<Contenu> {
     }
     c.plans = liste(&mut r, usize::MAX, |x: &Plan| &x.id, |r, _, id| Plan::lire(r, &c, id))?;
     c.regiments = liste(&mut r, u16::MAX as usize, |x: &Regiment| &x.id, |r, _, id| Regiment::lire(r, &c, id))?;
+    // Une remise en état réservée à des régiments du catalogue.
+    if c.constructions.iter().flat_map(|t| &t.regiments).any(|x| x.0 as usize >= c.regiments.len()) {
+        return Err(Invalid);
+    }
     c.formations =
         liste(&mut r, u16::MAX as usize, |x: &TypeFormation| &x.id, |r, _, id| TypeFormation::lire(r, &c, id))?;
     // Subordonnées d'un échelon plus petit (donc sans cycle), effectifs bornés.

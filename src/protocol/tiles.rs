@@ -461,6 +461,9 @@ pub const MAX_CRATERES_TILE: usize = 16_384;
 /// Ponts au plus d'une tile dans un [`CoupuresTile`].
 pub const MAX_PONTS_TILE: usize = 1_024;
 
+/// Voies ferrées coupées au plus d'une tile dans un [`CoupuresTile`].
+pub const MAX_VOIES_COUPEES: usize = 4_096;
+
 /// Pont endommagé : sa charge limite est réduite de moitié.
 pub const PONT_ENDOMMAGE: u8 = 1;
 
@@ -492,7 +495,7 @@ pub struct PontVue {
     pub tabliers: Vec<u64>,
 }
 
-/// Cratères et ponts touchés d'une tile (B-05) ; deux listes vides : il n'y en a plus.
+/// Cratères, ponts touchés et voies ferrées coupées d'une tile (B-05) ; trois listes vides : il n'y en a plus.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CoupuresTile {
     /// Tile.
@@ -501,13 +504,15 @@ pub struct CoupuresTile {
     pub crateres: Vec<CratereVue>,
     /// Ponts touchés, [`MAX_PONTS_TILE`] au plus.
     pub ponts: Vec<PontVue>,
+    /// Voies ferrées coupées (D-03) : où, en position locale de la tile ; [`MAX_VOIES_COUPEES`] au plus.
+    pub voies: Vec<[f32; 2]>,
 }
 
 impl CoupuresTile {
     /// Taille encodée (octets), au plus.
     pub fn taille(&self) -> usize {
         let ponts: usize = self.ponts.iter().map(|p| 10 + 8 * p.tabliers.len()).sum();
-        8 + 6 + self.crateres.len() * 13 + ponts
+        8 + 9 + self.crateres.len() * 13 + ponts + self.voies.len() * 8
     }
 }
 
@@ -529,7 +534,8 @@ codec_struct!(CoupuresTile {
     tile: Tuile,
     crateres: Liste<Lui, MAX_CRATERES_TILE>,
     ponts: Liste<Lui, MAX_PONTS_TILE>,
-});
+    voies: Liste<Paire<F32>, MAX_VOIES_COUPEES>,
+} si voies.iter().all(dans_la_tile));
 
 /// Portée des logements de colons envoyés autour de la vue du client (m).
 pub const RAYON_HABITANTS: f32 = 3_000.0;
