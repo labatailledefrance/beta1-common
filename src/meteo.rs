@@ -4,8 +4,9 @@
 //!
 //! Une **prévision** : l'heure du run, des échéances régulières (une par heure),
 //! et quelques **grilles** en latitude et longitude (une par territoire). Chaque
-//! point de chaque grille porte, à chaque échéance, une [`MeteoLocale`] de 8
-//! octets. Le corps :
+//! point de chaque grille porte, à chaque échéance, une [`MeteoLocale`] de
+//! [`MeteoLocale::TAILLE`] octets. S'y ajoutent des **mers** ([`Mer`]) : la hauteur des
+//! vagues, sur des grilles plus fines, pour que l'abri d'une baie s'y voie. Le corps :
 //!
 //! ```text
 //! heure du run (i64, ms UTC), pas des échéances (u32, ms), échéances (u16),
@@ -13,7 +14,10 @@
 //!   latitude sud, longitude ouest, pas (i32, i32, u32, en millièmes de degré),
 //!   lignes, colonnes (u16, u16, 2 au moins)
 //! puis par échéance, par grille, par ligne (du sud au nord), par colonne
-//! (d'ouest en est) : une MeteoLocale (8 octets)
+//! (d'ouest en est) : une MeteoLocale, vagues à zéro ;
+//! puis mers (u8) et, par mer : sa grille (comme ci-dessus), pas de ses échéances (u32, ms),
+//!   échéances (u16), puis par échéance, par ligne, par colonne : hauteur (u8, 1/10 m ;
+//!   255 : pas de mer ici)
 //! ```
 //!
 //! Enveloppe : [`crate::fichier`], signature `B1ME`. Entre deux échéances et
@@ -22,18 +26,24 @@
 use crate::codec::{Codec, Invalid, Reader, Result, Writer};
 use crate::fichier;
 use crate::geodesie::Geo;
-use crate::protocol::{CarteMeteo, MAX_ECHEANCES, MAX_POINTS_METEO, MeteoLocale, PrevisionVue};
+use crate::protocol::{
+    CarteMeteo, ETAGES, MAX_ECHEANCES, MAX_POINTS_METEO, MeteoLocale, PAS_PLAFOND, PrevisionVue, SANS_PLAFOND,
+};
 
 /// Signature du fichier.
 pub const MAGIC: &[u8; 4] = b"B1ME";
 /// Version du format.
-pub const VERSION: u8 = 1;
+pub const VERSION: u8 = 2;
 /// Échéances au plus.
 pub const ECHEANCES_MAX: usize = 240;
 /// Grilles au plus.
 pub const GRILLES_MAX: usize = 16;
 /// Points au plus d'une grille.
 pub const POINTS_MAX: usize = 1 << 16;
+/// Points au plus d'une mer.
+pub const POINTS_MER_MAX: usize = 1 << 20;
+/// Point d'une mer qui n'en est pas : la terre, ou une eau trop abritée pour le modèle.
+pub const PAS_DE_MER: u8 = u8::MAX;
 
 /// Grille régulière en latitude et longitude.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -71,25 +81,41 @@ impl Grille {
         let dans = |v: f64, n: u16| (0.0..=f64::from(n - 1)).contains(&v);
         (dans(l, self.lignes) && dans(c, self.colonnes)).then_some((l, c))
     }
-    /// Mesure en `g`, bilinéaire entre les quatre points qui l'entourent ; `valeur` : celle d'un point (ligne puis
-    /// colonne). `None` hors de la grille.
-    fn mesure(&self, g: Geo, valeur: impl Fn(usize) -> Mesure) -> Option<Mesure> {
+    /// Les quatre points qui entourent `g` (sud-ouest, sud-est, nord-ouest, nord-est ; ligne puis colonne), et où il est
+    /// entre eux (vers le nord, vers l'est). `None` hors de la grille.
+    fn autour(&self, g: Geo) -> Option<([usize; 4], f32, f32)> {
         let (l, c) = self.dedans(g)?;
         let (l0, c0) = (
             (l.floor() as usize).min(usize::from(self.lignes) - 2),
             (c.floor() as usize).min(usize::from(self.colonnes) - 2),
         );
-        let (fl, fc) = ((l - l0 as f64) as f32, (c - c0 as f64) as f32);
-        let v = |dl: usize, dc: usize| valeur((l0 + dl) * usize::from(self.colonnes) + c0 + dc);
-        let bas = Mesure::melange(&v(0, 0), &v(0, 1), fc);
-        let haut = Mesure::melange(&v(1, 0), &v(1, 1), fc);
+        let n = usize::from(self.colonnes);
+        let so = l0 * n + c0;
+        Some(([so, so + 1, so + n, so + n + 1], (l - l0 as f64) as f32, (c - c0 as f64) as f32))
+    }
+    /// Mesure en `g`, bilinéaire entre les quatre points qui l'entourent ; `valeur` : celle d'un point (ligne puis
+    /// colonne). `None` hors de la grille.
+    fn mesure(&self, g: Geo, valeur: impl Fn(usize) -> Mesure) -> Option<Mesure> {
+        let ([so, se, no, ne], fl, fc) = self.autour(g)?;
+        let bas = Mesure::melange(&valeur(so), &valeur(se), fc);
+        let haut = Mesure::melange(&valeur(no), &valeur(ne), fc);
         Some(Mesure::melange(&bas, &haut, fl))
     }
-    fn valide(&self) -> bool {
+    fn ecrire(&self, w: &mut Writer) {
+        w.i32(self.sud);
+        w.i32(self.ouest);
+        w.u32(self.pas);
+        w.u16(self.lignes);
+        w.u16(self.colonnes);
+    }
+    fn lire(r: &mut Reader<'_>) -> Result<Grille> {
+        Ok(Grille { sud: r.i32()?, ouest: r.i32()?, pas: r.u32()?, lignes: r.u16()?, colonnes: r.u16()? })
+    }
+    fn valide(&self, points_max: usize) -> bool {
         self.pas > 0
             && self.lignes >= 2
             && self.colonnes >= 2
-            && self.points() <= POINTS_MAX
+            && self.points() <= points_max
             && (-90_000..=90_000).contains(&self.sud)
             && i64::from(self.sud) + i64::from(self.lignes - 1) * i64::from(self.pas) <= 90_000
             && (-180_000..=180_000).contains(&self.ouest)
@@ -98,7 +124,7 @@ impl Grille {
 }
 
 /// Mesure physique d'un point, avant quantification.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Mesure {
     /// Vent à 10 m vers l'est et vers le nord (m/s).
     pub vent: [f32; 2],
@@ -114,6 +140,33 @@ pub struct Mesure {
     pub pluie: f32,
     /// Neige (mm/h d'eau).
     pub neige: f32,
+    /// Nébulosité des étages bas, moyen et haut (%).
+    pub etages: [f32; ETAGES],
+    /// Plafond (m au-dessus du sol) ; l'infini : aucun.
+    pub plafond: f32,
+    /// Vent à la hauteur de chaque étage, vers l'est et vers le nord (m/s).
+    pub vents: [[f32; 2]; ETAGES],
+    /// Hauteur significative des vagues (m).
+    pub vagues: f32,
+}
+
+impl Default for Mesure {
+    /// Air immobile à 0 °C, ciel sans nuage.
+    fn default() -> Mesure {
+        Mesure {
+            vent: [0.0; 2],
+            rafales: 0.0,
+            temperature: 0.0,
+            humidite: 0.0,
+            nuages: 0.0,
+            pluie: 0.0,
+            neige: 0.0,
+            etages: [0.0; ETAGES],
+            plafond: f32::INFINITY,
+            vents: [[0.0; 2]; ETAGES],
+            vagues: 0.0,
+        }
+    }
 }
 
 impl Mesure {
@@ -131,6 +184,14 @@ impl Mesure {
             nuages: q(self.nuages, 1.0, 0.0, 100.0) as u8,
             pluie: q(self.pluie, 10.0, 0.0, 255.0) as u8,
             neige: q(self.neige, 10.0, 0.0, 255.0) as u8,
+            etages: self.etages.map(|x| q(x, 1.0, 0.0, 100.0) as u8),
+            plafond: if self.plafond.is_finite() {
+                q(self.plafond, 1.0 / PAS_PLAFOND, 0.0, f32::from(SANS_PLAFOND - 1)) as u8
+            } else {
+                SANS_PLAFOND
+            },
+            vents: self.vents.map(|v| v.map(|x| q(x, 1.0, -128.0, 127.0) as i8)),
+            vagues: q(self.vagues, 10.0, 0.0, 255.0) as u8,
         }
     }
     /// Mesure d'une météo quantifiée.
@@ -143,6 +204,10 @@ impl Mesure {
             nuages: f32::from(m.nuages),
             pluie: m.pluie_mmh(),
             neige: m.neige_mmh(),
+            etages: m.etages.map(f32::from),
+            plafond: m.plafond_m().unwrap_or(f32::INFINITY),
+            vents: m.vents.map(|v| v.map(f32::from)),
+            vagues: m.vagues_m(),
         }
     }
     fn melange(a: &Mesure, b: &Mesure, f: f32) -> Mesure {
@@ -155,11 +220,86 @@ impl Mesure {
             nuages: m(a.nuages, b.nuages),
             pluie: m(a.pluie, b.pluie),
             neige: m(a.neige, b.neige),
+            etages: std::array::from_fn(|k| m(a.etages[k], b.etages[k])),
+            // Entre un ciel bouché et un ciel ouvert, pas de plafond moyen : le plus proche des deux.
+            plafond: match (a.plafond.is_finite(), b.plafond.is_finite()) {
+                (true, true) => m(a.plafond, b.plafond),
+                _ if f < 0.5 => a.plafond,
+                _ => b.plafond,
+            },
+            vents: std::array::from_fn(|k| std::array::from_fn(|i| m(a.vents[k][i], b.vents[k][i]))),
+            vagues: m(a.vagues, b.vagues),
         }
     }
 }
 
-/// Prévision : run, échéances, grilles et valeurs.
+/// Hauteur des vagues d'un territoire (A-11), sur une grille assez fine pour que l'abri de la côte s'y voie.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Mer {
+    /// Grille.
+    pub grille: Grille,
+    /// Pas entre deux échéances (ms) ; la première est celle de la prévision.
+    pub pas: u32,
+    /// Nombre d'échéances.
+    pub echeances: usize,
+    /// Hauteur significative (1/10 m), par échéance, par point (ligne puis colonne) ; [`PAS_DE_MER`] : pas de mer.
+    pub hauteurs: Vec<u8>,
+}
+
+impl Mer {
+    /// Mer sans eau (tout à [`PAS_DE_MER`]) ; `None` hors des bornes du format.
+    pub fn new(grille: Grille, pas: u32, echeances: usize) -> Option<Mer> {
+        if pas == 0 || !(1..=ECHEANCES_MAX).contains(&echeances) || !grille.valide(POINTS_MER_MAX) {
+            return None;
+        }
+        Some(Mer { grille, pas, echeances, hauteurs: vec![PAS_DE_MER; echeances * grille.points()] })
+    }
+
+    /// Hauteur des vagues (m) en `g`, `depuis` ms après la première échéance : entre les points de mer qui l'entourent.
+    /// `None` hors de la grille, ou si aucun n'est en mer : la terre, une rade, un estuaire, où l'eau est abritée.
+    fn au_point(&self, g: Geo, depuis: i64) -> Option<f32> {
+        let (points, fl, fc) = self.grille.autour(g)?;
+        let (e0, e1, ft) = entre(depuis, self.pas, self.echeances);
+        let (mut somme, mut poids) = (0.0, 0.0);
+        for (e, pe) in [(e0, 1.0 - ft), (e1, ft)] {
+            let coins = [(1.0 - fl) * (1.0 - fc), (1.0 - fl) * fc, fl * (1.0 - fc), fl * fc];
+            for (&k, p) in points.iter().zip(coins) {
+                let h = self.hauteurs[e * self.grille.points() + k];
+                if h != PAS_DE_MER {
+                    somme += f32::from(h) / 10.0 * p * pe;
+                    poids += p * pe;
+                }
+            }
+        }
+        (poids > 1e-3).then(|| somme / poids)
+    }
+
+    fn ecrire(&self, w: &mut Writer) {
+        self.grille.ecrire(w);
+        w.u32(self.pas);
+        w.u16(self.echeances as u16);
+        w.bytes(&self.hauteurs);
+    }
+
+    fn lire(r: &mut Reader<'_>) -> Result<Mer> {
+        let (grille, pas, echeances) = (Grille::lire(r)?, r.u32()?, usize::from(r.u16()?));
+        // La place est prise une fois la taille vérifiée.
+        if pas == 0 || !(1..=ECHEANCES_MAX).contains(&echeances) || !grille.valide(POINTS_MER_MAX) {
+            return Err(Invalid);
+        }
+        Ok(Mer { grille, pas, echeances, hauteurs: r.slice(echeances * grille.points())?.to_vec() })
+    }
+}
+
+/// Les deux échéances d'une suite de `echeances`, une toutes les `pas` ms, qui entourent l'instant `depuis` (ms après la
+/// première), et où il est entre elles (de 0 à 1) ; bornées à la première et à la dernière.
+fn entre(depuis: i64, pas: u32, echeances: usize) -> (usize, usize, f32) {
+    let t = (depuis as f64 / f64::from(pas)).clamp(0.0, (echeances - 1) as f64);
+    let e0 = (t.floor() as usize).min(echeances.saturating_sub(2));
+    (e0, (e0 + 1).min(echeances - 1), (t - e0 as f64).clamp(0.0, 1.0) as f32)
+}
+
+/// Prévision : run, échéances, grilles, valeurs et mers.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Prevision {
     /// Heure du run (ms UTC) : celle de la première échéance.
@@ -172,22 +312,24 @@ pub struct Prevision {
     pub grilles: Vec<Grille>,
     /// Valeurs : par échéance, par grille, par point (ligne puis colonne).
     pub valeurs: Vec<MeteoLocale>,
+    /// Mers : la première qui contient un point y donne les vagues.
+    pub mers: Vec<Mer>,
 }
 
 impl Prevision {
-    /// Prévision vide (toutes les valeurs à [`MeteoLocale::CALME`]) ; `None` hors des bornes du format.
+    /// Prévision vide (toutes les valeurs à [`MeteoLocale::CALME`], sans mer) ; `None` hors des bornes du format.
     pub fn new(run: i64, pas: u32, echeances: usize, grilles: Vec<Grille>) -> Option<Prevision> {
         if pas == 0
             || echeances == 0
             || echeances > ECHEANCES_MAX
             || grilles.is_empty()
             || grilles.len() > GRILLES_MAX
-            || !grilles.iter().all(Grille::valide)
+            || !grilles.iter().all(|g| g.valide(POINTS_MAX))
         {
             return None;
         }
         let n = echeances * grilles.iter().map(Grille::points).sum::<usize>();
-        Some(Prevision { run, pas, echeances, grilles, valeurs: vec![MeteoLocale::CALME; n] })
+        Some(Prevision { run, pas, echeances, grilles, valeurs: vec![MeteoLocale::CALME; n], mers: Vec::new() })
     }
 
     /// Indice de la valeur (échéance, grille, point).
@@ -206,12 +348,10 @@ impl Prevision {
         self.grilles.iter().position(|x| x.dedans(g).is_some())
     }
 
-    /// Les deux échéances qui entourent l'heure `heure` (ms UTC), et où elle est entre elles (de 0 à 1) ; bornée à la
-    /// première et à la dernière.
-    fn entre(&self, heure: i64) -> (usize, usize, f32) {
-        let t = ((heure - self.run) as f64 / f64::from(self.pas)).clamp(0.0, (self.echeances - 1) as f64);
-        let e0 = (t.floor() as usize).min(self.echeances.saturating_sub(2));
-        (e0, (e0 + 1).min(self.echeances - 1), (t - e0 as f64).clamp(0.0, 1.0) as f32)
+    /// Hauteur des vagues (m) en `g` à l'heure `heure` (ms UTC) ; 0 à terre et dans les eaux abritées.
+    pub fn vagues(&self, g: Geo, heure: i64) -> f32 {
+        let mer = self.mers.iter().find(|m| m.grille.dedans(g).is_some());
+        mer.and_then(|m| m.au_point(g, heure.saturating_sub(self.run))).unwrap_or(0.0)
     }
 
     /// Météo en `g` à l'heure `heure` (ms UTC) : bilinéaire dans la première
@@ -219,9 +359,9 @@ impl Prevision {
     /// première et à la dernière ; `None` hors de toutes les grilles.
     pub fn au_point(&self, g: Geo, heure: i64) -> Option<MeteoLocale> {
         let k = self.grille(g)?;
-        let (e0, e1, ft) = self.entre(heure);
+        let (e0, e1, ft) = entre(heure.saturating_sub(self.run), self.pas, self.echeances);
         let a = |e: usize| self.grilles[k].mesure(g, |p| Mesure::de(&self.valeurs[self.indice(e, k, p)]));
-        Some(Mesure::melange(&a(e0)?, &a(e1)?, ft).quantifier())
+        Some(Mesure { vagues: self.vagues(g, heure), ..Mesure::melange(&a(e0)?, &a(e1)?, ft) }.quantifier())
     }
 
     /// Météo de tout le territoire de `g` à l'heure `heure` (ms UTC) : la grille qui le contient ; `None` hors de
@@ -232,9 +372,13 @@ impl Prevision {
         if gr.points() > MAX_POINTS_METEO {
             return None;
         }
-        let (e0, e1, ft) = self.entre(heure);
+        let (e0, e1, ft) = entre(heure.saturating_sub(self.run), self.pas, self.echeances);
         let v = |e: usize, p: usize| Mesure::de(&self.valeurs[self.indice(e, k, p)]);
-        let points = (0..gr.points()).map(|p| Mesure::melange(&v(e0, p), &v(e1, p), ft).quantifier()).collect();
+        let point = |p: usize| {
+            let ici = gr.geo(p / usize::from(gr.colonnes), p % usize::from(gr.colonnes));
+            Mesure { vagues: self.vagues(ici, heure), ..Mesure::melange(&v(e0, p), &v(e1, p), ft) }.quantifier()
+        };
+        let points = (0..gr.points()).map(point).collect();
         let Grille { sud, ouest, pas, lignes, colonnes } = gr;
         Some(CarteMeteo { sud, ouest, pas, lignes, colonnes, points })
     }
@@ -263,14 +407,14 @@ impl Prevision {
         w.u16(self.echeances as u16);
         w.u8(self.grilles.len() as u8);
         for g in &self.grilles {
-            w.i32(g.sud);
-            w.i32(g.ouest);
-            w.u32(g.pas);
-            w.u16(g.lignes);
-            w.u16(g.colonnes);
+            g.ecrire(&mut w);
         }
         for v in &self.valeurs {
             v.ecrire(&mut w);
+        }
+        w.u8(self.mers.len() as u8);
+        for m in &self.mers {
+            m.ecrire(&mut w);
         }
         w.buf
     }
@@ -281,20 +425,21 @@ impl Prevision {
         let (run, pas, echeances, n) = (r.i64()?, r.u32()?, usize::from(r.u16()?), usize::from(r.u8()?));
         let mut grilles = Vec::with_capacity(n);
         for _ in 0..n {
-            grilles.push(Grille {
-                sud: r.i32()?,
-                ouest: r.i32()?,
-                pas: r.u32()?,
-                lignes: r.u16()?,
-                colonnes: r.u16()?,
-            });
+            grilles.push(Grille::lire(&mut r)?);
         }
         let mut p = Prevision::new(run, pas, echeances, grilles).ok_or(Invalid)?;
-        if r.remaining() != p.valeurs.len() * 8 {
+        if r.remaining() < p.valeurs.len() * MeteoLocale::TAILLE {
             return Err(Invalid);
         }
         for v in &mut p.valeurs {
             *v = MeteoLocale::lire(&mut r)?;
+        }
+        let mers = usize::from(r.u8()?);
+        if mers > GRILLES_MAX {
+            return Err(Invalid);
+        }
+        for _ in 0..mers {
+            p.mers.push(Mer::lire(&mut r)?);
         }
         r.finish()?;
         Ok(p)
@@ -330,6 +475,13 @@ mod tests {
         let g = Grille { sud: 41_000, ouest: -5_500, pas: 250, lignes: 43, colonnes: 63 };
         let antilles = Grille { sud: 14_000, ouest: -63_500, pas: 250, lignes: 18, colonnes: 15 };
         let mut p = Prevision::new(1_795_867_200_000, 3_600_000, 2, vec![g, antilles]).unwrap();
+        // Une côte au milieu de la mer d'Iroise : à l'ouest, 2 puis 4 m de vagues ; à l'est, la terre.
+        let mer = Grille { sud: 48_000, ouest: -5_000, pas: 100, lignes: 6, colonnes: 5 };
+        let mut m = Mer::new(mer, 10_800_000, 2).unwrap();
+        for (k, h) in m.hauteurs.iter_mut().enumerate().filter(|(k, _)| k % 5 < 2) {
+            *h = if k < 30 { 20 } else { 40 };
+        }
+        p.mers.push(m);
         for e in 0..2 {
             for k in 0..g.points() {
                 let i = p.indice(e, 0, k);
@@ -340,7 +492,11 @@ mod tests {
                     humidite: 80.0,
                     nuages: (k / 63) as f32,
                     pluie: e as f32,
-                    neige: 0.0,
+                    etages: [90.0, 0.0, 30.0],
+                    // Un plafond, mais pas au nord du 44e parallèle à la première échéance.
+                    plafond: if e == 0 && k / 63 > 12 { f32::INFINITY } else { 400.0 + 200.0 * e as f32 },
+                    vents: [[10.0, 0.0], [20.0, -4.0], [40.0, -8.0]],
+                    ..Mesure::default()
                 }
                 .quantifier();
             }
@@ -377,6 +533,41 @@ mod tests {
         assert!(p.au_point(p.grilles[0].geo(42, 62), p.run).is_some());
         assert!(p.au_point(Geo { lat: 60.0, lon: 2.0 }, p.run).is_none());
         assert_eq!(p.au_point(Geo { lat: 14.6, lon: -61.0 }, p.run), Some(MeteoLocale::CALME));
+    }
+
+    #[test]
+    fn plafond_et_vent_en_altitude() {
+        let p = metropole();
+        let g = p.grilles[0].geo(4, 2);
+        let m = p.au_point(g, p.run).unwrap();
+        assert_eq!((m.etages, m.plafond_m()), ([90, 0, 30], Some(400.0)));
+        assert!(m.sol_cache(500.0) && !m.sol_cache(400.0) && !m.sol_cache(0.0));
+        assert_eq!(p.au_point(g, p.run + 1_800_000).unwrap().plafond_m(), Some(500.0));
+        // Ciel ouvert, puis bouché : l'un ou l'autre, jamais une moyenne.
+        let nord = p.grilles[0].geo(30, 2);
+        let a = |h: i64| p.au_point(nord, p.run + h).unwrap().plafond_m();
+        assert_eq!([a(0), a(1_000_000), a(2_600_000), a(3_600_000)], [None, None, Some(600.0), Some(600.0)]);
+        // Le vent, du sol au plus haut étage, et au-delà.
+        assert_eq!(m.vent_a(10.0), m.vent_ms());
+        assert_eq!(m.vent_a(3500.0), [15.0, -2.0]);
+        assert_eq!([m.vent_a(10_400.0), m.vent_a(15_000.0)], [[40.0, -8.0]; 2]);
+    }
+
+    #[test]
+    fn vagues_au_large_et_a_l_abri() {
+        let p = metropole();
+        let a = |lat, lon, h| p.vagues(Geo { lat, lon }, p.run + h);
+        assert_eq!(a(48.25, -4.95, 0), 2.0);
+        assert!((a(48.25, -4.95, 5_400_000) - 3.0).abs() < 1e-3, "à mi-chemin des deux échéances");
+        assert_eq!(a(48.25, -4.95, 99_000_000), 4.0);
+        // Contre la côte, la mer d'à côté ; derrière elle, comme hors de la grille, une eau abritée.
+        assert_eq!(a(48.25, -4.82, 0), 2.0);
+        assert_eq!([a(48.25, -4.65, 0), a(43.0, 5.0, 0)], [0.0; 2]);
+        let m = p.au_point(Geo { lat: 48.25, lon: -4.95 }, p.run).unwrap();
+        assert!(m.vagues_m() == 2.0 && m.mer_forte(1.5) && !m.mer_forte(2.0) && !m.mer_forte(0.0));
+        // La carte les montre aussi.
+        let c = p.carte(Geo { lat: 48.25, lon: -4.95 }, p.run).unwrap();
+        assert_eq!(c.points.iter().map(|m| m.vagues).max(), Some(20));
     }
 
     #[test]
@@ -429,8 +620,9 @@ mod tests {
         let mut long = b.clone();
         long.push(0);
         assert!(Prevision::decode_body(&long).is_err());
-        // Grille d'une seule ligne, pas nul, humidité hors bornes : refusés.
-        for (k, v) in [(31, 1u8), (27, 0), (b.len() - 4, 101)] {
+        // Grille d'une seule ligne, pas nul, nébulosité d'un étage hors bornes : refusés.
+        let valeurs = 15 + 2 * 16;
+        for (k, v) in [(31, 1u8), (27, 0), (valeurs + 8, 101)] {
             let mut x = b.clone();
             x[k] = v;
             if k == 27 {

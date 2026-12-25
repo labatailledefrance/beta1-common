@@ -74,6 +74,10 @@ pub struct TypeAeronef {
     /// Portée (m) de sa désignation laser (drone MALE, nacelle, viseur ; D-02) : en vol à cette distance du point visé, il
     /// rend une frappe aussi précise qu'un JTAC ; 0 : il ne guide pas.
     pub guidage: f32,
+    /// Plafond (m) qu'il lui faut pour voir le sol (A-11) : sous des nuages plus bas, il ne désigne, n'observe, ne largue
+    /// ni ne tire plus rien, sauf une arme qui vise des coordonnées ([`TypeBombe::tous_temps`](super::TypeBombe::tous_temps)) ; 0 :
+    /// il vole assez bas pour ne pas en dépendre.
+    pub plafond: f32,
     /// Rayon (m) de sa reconnaissance en vol (drone : Spy'Ranger) : les tiles à cette
     /// distance de son point d'observation s'activent ; 0 : aucune.
     pub reconnaissance: f32,
@@ -82,6 +86,9 @@ pub struct TypeAeronef {
     /// Vue de ses tireurs la nuit (A-11) ; `None` : ils ont une optique de nuit, ou il n'a pas d'arme.
     pub vue_de_nuit: Option<VueDeNuit>,
 }
+
+/// Plafond au plus dont un aéronef a besoin (m) : au-delà, la météo ne le donne pas.
+pub const PLAFOND_MAX: f32 = 3000.0;
 
 /// Longueur et envergure au plus d'un aéronef (m).
 pub const TAILLE_AERONEF_MAX: f32 = 100.0;
@@ -212,6 +219,7 @@ impl TypeAeronef {
         feu::ecrire_option(w, self.ravitailleur.as_ref(), RavitailleurEnVol::ecrire);
         w.u8(u8::from(self.perche));
         w.f32(self.guidage);
+        w.f32(self.plafond);
         w.f32(self.reconnaissance);
         w.u8(self.armes.len() as u8);
         for x in &self.armes {
@@ -313,8 +321,9 @@ impl TypeAeronef {
         if saut.is_some() && places == 0 || ravitailleur.is_some() && voilure_fixe.is_none() {
             return Err(Invalid);
         }
-        let (guidage, reconnaissance) = (fini(r)?, fini(r)?);
-        if !(0.0..=GUIDAGE_MAX).contains(&guidage) || !(0.0..=RECONNAISSANCE_MAX).contains(&reconnaissance) {
+        let (guidage, plafond, reconnaissance) = (fini(r)?, fini(r)?, fini(r)?);
+        let bornes = [(guidage, GUIDAGE_MAX), (plafond, PLAFOND_MAX), (reconnaissance, RECONNAISSANCE_MAX)];
+        if bornes.iter().any(|(v, max)| !(0.0..=*max).contains(v)) {
             return Err(Invalid);
         }
         let n_armes = usize::from(r.u8()?);
@@ -359,6 +368,7 @@ impl TypeAeronef {
             ravitailleur,
             perche,
             guidage,
+            plafond,
             reconnaissance,
             armes,
             vue_de_nuit: vue::lire(r)?,

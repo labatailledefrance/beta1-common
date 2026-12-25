@@ -7,7 +7,7 @@ use crate::geo::Pos;
 
 use super::MeteoLocale;
 
-/// Points au plus d'une [`CarteMeteo`] : 8 octets chacun, 32 ko.
+/// Points au plus d'une [`CarteMeteo`] : 19 octets chacun, 78 ko.
 pub const MAX_POINTS_METEO: usize = 4096;
 
 /// Météo de tout un territoire à une heure donnée (A-11) : une grille régulière en latitude et longitude. En un lieu :

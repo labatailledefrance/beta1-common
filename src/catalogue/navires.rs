@@ -45,6 +45,9 @@ pub struct TypeNavire {
     pub charge: f32,
     /// Pont d'envol, s'il en a un : des hélicoptères s'y posent et s'y ravitaillent.
     pub pont: Option<PontEnvol>,
+    /// Hauteur des vagues (m) au-delà de laquelle un engin de débarquement ne s'échoue plus, et rien n'apponte plus sur ce
+    /// navire (A-11) ; 0 : la mer ne le gêne pas.
+    pub mer: f32,
     /// Moteurs à carburant ; sans eux, il navigue sans compter (propulsion nucléaire).
     pub propulsion: Option<Propulsion>,
     /// Canon à tir indirect, pour les missions de feu (D-02).
@@ -119,6 +122,7 @@ impl TypeNavire {
             self.portee_bruit,
             self.chargement,
             self.charge,
+            self.mer,
         ] {
             w.f32(v);
         }
@@ -156,11 +160,11 @@ impl TypeNavire {
 
     /// Lit l'objet d'identifiant `id`, après son identifiant ; il désigne des objets déjà lus.
     pub(super) fn lire(r: &mut Reader<'_>, c: &Contenu, id: String) -> Result<TypeNavire> {
-        let mut f = [0.0f32; 8];
+        let mut f = [0.0f32; 9];
         for v in &mut f {
             *v = fini(r)?;
         }
-        let [vitesse, virage, tirant_eau, longueur, largeur, portee_bruit, chargement, charge] = f;
+        let [vitesse, virage, tirant_eau, longueur, largeur, portee_bruit, chargement, charge, mer] = f;
         let (passagers, vehicules, embarcations, lits) = (r.u16()?, r.u16()?, r.u16()?, r.u16()?);
         let embarcation = match r.u8()? {
             0 => false,
@@ -175,6 +179,7 @@ impl TypeNavire {
             || portee_bruit < 0.0
             || chargement < 0.0
             || charge < 0.0
+            || mer < 0.0
             || (!embarcation && chargement > 0.0)
         {
             return Err(Invalid);
@@ -232,6 +237,7 @@ impl TypeNavire {
             chargement,
             charge,
             pont,
+            mer,
             propulsion,
             canon,
             ravitailleur,
