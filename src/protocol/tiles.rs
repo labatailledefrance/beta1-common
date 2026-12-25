@@ -225,6 +225,21 @@ pub const C_BLOQUE: u8 = 8;
 /// avancement baisse, puis elle disparaît.
 pub const C_DEMONTAGE: u8 = 16;
 
+/// Drapeau d'une installation électrique bâtie ([`Electrique`](crate::catalogue::Electrique)) : elle sert. Le groupe
+/// tourne, l'éclairage est allumé, le point d'eau produit.
+pub const C_EN_SERVICE: u8 = 32;
+
+/// Drapeau d'une installation électrique bâtie : elle n'a pas de courant, ni de sa région, ni d'un groupe à portée qui ait
+/// du carburant.
+pub const C_SANS_COURANT: u8 = 64;
+
+/// Drapeau d'une installation électrique bâtie : ce qu'elle consomme lui manque, le carburant d'un groupe ou l'eau à
+/// traiter.
+pub const C_A_SEC: u8 = 128;
+
+/// Drapeaux d'une installation électrique bâtie : un seul à la fois ; aucun, elle n'a rien à faire.
+pub const C_INSTALLATION: u8 = C_EN_SERVICE | C_SANS_COURANT | C_A_SEC;
+
 /// Barre de vie d'une construction intacte.
 pub const INTACTE: u8 = 255;
 
@@ -254,7 +269,7 @@ pub struct ConstructionVue {
     /// Avancement du travail, en 1/255 ; [`BATIE`] : bâtie.
     pub avancement: u8,
     /// Drapeaux `C_*` d'un chantier ; bâtie, ceux de sa réparation si elle est endommagée, ou de
-    /// son démontage (0 pour une construction bâtie et intacte).
+    /// son démontage, et ceux d'une installation électrique ([`C_INSTALLATION`]).
     pub drapeaux: u8,
     /// Barre de vie, en 1/255, jamais 0 ; [`INTACTE`] : intacte (un chantier l'est toujours).
     pub vie: u8,
@@ -396,10 +411,10 @@ impl Numerote for ConstructionVue {
         let [cap, niveau, avancement, drapeaux, vie] = r.bytes::<5>()?;
         let c = ConstructionVue { numero, genre, local, cap, niveau, avancement, drapeaux, vie };
         let valide = niveau < crate::catalogue::MAX_NIVEAUX
-            && drapeaux & !(C_MATERIAUX | C_BATISSEURS | C_OCCUPEE | C_BLOQUE | C_DEMONTAGE) == 0
             && vie > 0
             && (avancement == BATIE || vie == INTACTE)
-            && (c.ouverte() || drapeaux == 0);
+            && (drapeaux & C_INSTALLATION).count_ones() <= u32::from(avancement == BATIE)
+            && (c.ouverte() || drapeaux & !C_INSTALLATION == 0);
         if !valide {
             return Err(Invalid);
         }

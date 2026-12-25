@@ -59,6 +59,7 @@ mod tests {
             logement: None,
             atelier: None,
             poste: None,
+            electrique: None,
             traitement: None,
             remise: None,
             solidite: Solidite { points: 1.0, seuils: [1.0, 2.0], demontage: 0.5, recuperation: 0.0 },

@@ -30,6 +30,7 @@ mod combustibles;
 mod constructions;
 mod crateres;
 mod eaux;
+mod electriques;
 mod emballages;
 mod epaves;
 mod feu;
@@ -59,6 +60,7 @@ pub use combustibles::TypeCombustible;
 pub use constructions::*;
 pub use crateres::ReglesCrateres;
 pub use eaux::ReglesEaux;
+pub use electriques::{Eclairage, Electrique, GroupeElectrogene, TraitementEau};
 pub use emballages::{Colis, Emballages, TypeConteneur, TypeEmballage};
 pub use epaves::{MAX_MODELES_EPAVE, ModeleEpave, ReglesEpaves, RemiseEnRoute};
 pub use feu::{Ecopage, Extinction, LargageEau, RAYON_MOUILLE_MAX, ReglesFeu};
@@ -78,7 +80,7 @@ pub use unites::*;
 pub use vue::VueDeNuit;
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 62;
+pub const FORMAT: u8 = 63;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Identifiant d'objet ou de mod : minuscules ASCII, chiffres, tirets, commence par une lettre.

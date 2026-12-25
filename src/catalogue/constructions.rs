@@ -77,6 +77,8 @@ pub struct TypeConstruction {
     pub atelier: Option<Atelier>,
     /// Tour de guet : on y monte pour voir et tirer par-dessus les constructions.
     pub poste: Option<Poste>,
+    /// Installation électrique d'une base (G-04) : groupe électrogène, éclairage de périmètre, point d'eau.
+    pub electrique: Option<Electrique>,
     /// Site de traitement des corps (A-16) : incinérateur, un par commune au plus, ou fosse commune.
     pub traitement: Option<Traitement>,
     /// Remise en état (B-05) : bâtie, elle remet en état ce que couvre son emprise, puis
@@ -101,6 +103,10 @@ pub enum RoleConstruction {
     Fosse,
     /// Atelier : on y répare les véhicules.
     Atelier,
+    /// Groupe électrogène : il alimente une base.
+    Groupe,
+    /// Point de traitement de l'eau : on y fait de l'eau potable.
+    Eau,
     /// Dépôt : on s'y ravitaille.
     Depot,
 }
@@ -385,15 +391,18 @@ impl TypeConstruction {
         self.franchissable && self.emplacement.is_none() && self.hopital.is_none() && self.hauteur >= HAUTEUR_OEIL
     }
 
-    /// Son rôle sur la carte ; `None` : un mur, une tente, un filet, qui ne se voient que de près. Un site de
+    /// Son rôle sur la carte ; `None` : un mur, une tente, un filet, un éclairage, qui ne se voient que de près. Un site de
     /// traitement des corps est aussi un dépôt : son premier rôle l'emporte.
     pub fn role(&self) -> Option<RoleConstruction> {
-        match (self.traitement, self.hopital.is_some(), self.atelier.is_some(), self.depot.is_some()) {
-            (Some(t), ..) => Some(if t.fosse() { RoleConstruction::Fosse } else { RoleConstruction::Incinerateur }),
-            (_, true, ..) => Some(RoleConstruction::Hopital),
-            (_, _, true, _) => Some(RoleConstruction::Atelier),
-            (.., true) => Some(RoleConstruction::Depot),
-            _ => None,
+        if let Some(t) = self.traitement {
+            return Some(if t.fosse() { RoleConstruction::Fosse } else { RoleConstruction::Incinerateur });
+        }
+        match self.electrique {
+            _ if self.hopital.is_some() => Some(RoleConstruction::Hopital),
+            _ if self.atelier.is_some() => Some(RoleConstruction::Atelier),
+            Some(Electrique::Groupe(_)) => Some(RoleConstruction::Groupe),
+            Some(Electrique::Eau(_)) => Some(RoleConstruction::Eau),
+            _ => self.depot.map(|_| RoleConstruction::Depot),
         }
     }
 
@@ -448,7 +457,8 @@ impl TypeConstruction {
                 | if self.atelier.is_some() { 128 } else { 0 }
                 | if self.terrassement.is_some() { 256 } else { 0 }
                 | if self.pont.is_some() { 512 } else { 0 }
-                | if self.poste.is_some() { 1024 } else { 0 },
+                | if self.poste.is_some() { 1024 } else { 0 }
+                | if self.electrique.is_some() { 2048 } else { 0 },
         );
         if let Some(e) = self.emplacement {
             w.f32(e.portee);
@@ -469,6 +479,9 @@ impl TypeConstruction {
         if let Some(p) = self.poste {
             w.u16(p.places);
             w.f32(p.hauteur);
+        }
+        if let Some(e) = self.electrique {
+            e.ecrire(w);
         }
         if let Some(t) = self.traitement {
             t.ecrire(w);
@@ -526,7 +539,7 @@ impl TypeConstruction {
         let duree = fini(r)?;
         let portee_materiaux = fini(r)?;
         let drapeaux = r.u16()?;
-        if drapeaux & !2047 != 0 {
+        if drapeaux & !4095 != 0 {
             return Err(Invalid);
         }
         let emplacement = if drapeaux & 2 != 0 {
@@ -561,6 +574,7 @@ impl TypeConstruction {
         if !poste.is_none_or(porte) {
             return Err(Invalid);
         }
+        let electrique = if drapeaux & 2048 != 0 { Some(Electrique::lire(r, c)?) } else { None };
         let traitement = if drapeaux & 8 != 0 { Some(Traitement::lire(r, c)?) } else { None };
         let terrassement = if drapeaux & 256 != 0 { Some(Terrassement::lire(r)?) } else { None };
         // Des flancs qui tiennent dans sa largeur, et le passage fermé : on ne le franchit pas sans s'y entasser.
@@ -582,7 +596,9 @@ impl TypeConstruction {
         }
         let obstacle = Obstacle { cout: cout_zombies, traversee: (traversee > 0.0).then_some(traversee) };
         let depot = if drapeaux & 32 != 0 { Some(fini(r)?) } else { None };
-        if depot.is_some_and(|rayon| rayon <= 0.0) {
+        // Un point d'eau range ce qu'il produit dans son dépôt.
+        if depot.is_some_and(|rayon| rayon <= 0.0) || depot.is_none() && matches!(electrique, Some(Electrique::Eau(_)))
+        {
             return Err(Invalid);
         }
         // Ni une remise en état, ni un terrassement, ni un pont, ni une tour ne s'empile ; on passe sur un pont, qui n'est
@@ -621,6 +637,7 @@ impl TypeConstruction {
             logement,
             atelier,
             poste,
+            electrique,
             traitement,
             remise,
             solidite,
