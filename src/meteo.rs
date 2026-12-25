@@ -22,7 +22,7 @@
 use crate::codec::{Codec, Invalid, Reader, Result, Writer};
 use crate::fichier;
 use crate::geodesie::Geo;
-use crate::protocol::{MAX_ECHEANCES, MeteoLocale, PrevisionVue};
+use crate::protocol::{CarteMeteo, MAX_ECHEANCES, MAX_POINTS_METEO, MeteoLocale, PrevisionVue};
 
 /// Signature du fichier.
 pub const MAGIC: &[u8; 4] = b"B1ME";
@@ -70,6 +70,20 @@ impl Grille {
         let c = (g.lon - f64::from(self.ouest) / 1000.0) / p;
         let dans = |v: f64, n: u16| (0.0..=f64::from(n - 1)).contains(&v);
         (dans(l, self.lignes) && dans(c, self.colonnes)).then_some((l, c))
+    }
+    /// Mesure en `g`, bilinéaire entre les quatre points qui l'entourent ; `valeur` : celle d'un point (ligne puis
+    /// colonne). `None` hors de la grille.
+    fn mesure(&self, g: Geo, valeur: impl Fn(usize) -> Mesure) -> Option<Mesure> {
+        let (l, c) = self.dedans(g)?;
+        let (l0, c0) = (
+            (l.floor() as usize).min(usize::from(self.lignes) - 2),
+            (c.floor() as usize).min(usize::from(self.colonnes) - 2),
+        );
+        let (fl, fc) = ((l - l0 as f64) as f32, (c - c0 as f64) as f32);
+        let v = |dl: usize, dc: usize| valeur((l0 + dl) * usize::from(self.colonnes) + c0 + dc);
+        let bas = Mesure::melange(&v(0, 0), &v(0, 1), fc);
+        let haut = Mesure::melange(&v(1, 0), &v(1, 1), fc);
+        Some(Mesure::melange(&bas, &haut, fl))
     }
     fn valide(&self) -> bool {
         self.pas > 0
@@ -187,29 +201,42 @@ impl Prevision {
         self.run + (self.echeances as i64 - 1) * i64::from(self.pas)
     }
 
+    /// La grille qui sert en `g` : la première qui le contient.
+    fn grille(&self, g: Geo) -> Option<usize> {
+        self.grilles.iter().position(|x| x.dedans(g).is_some())
+    }
+
+    /// Les deux échéances qui entourent l'heure `heure` (ms UTC), et où elle est entre elles (de 0 à 1) ; bornée à la
+    /// première et à la dernière.
+    fn entre(&self, heure: i64) -> (usize, usize, f32) {
+        let t = ((heure - self.run) as f64 / f64::from(self.pas)).clamp(0.0, (self.echeances - 1) as f64);
+        let e0 = (t.floor() as usize).min(self.echeances.saturating_sub(2));
+        (e0, (e0 + 1).min(self.echeances - 1), (t - e0 as f64).clamp(0.0, 1.0) as f32)
+    }
+
     /// Météo en `g` à l'heure `heure` (ms UTC) : bilinéaire dans la première
     /// grille qui contient `g`, linéaire entre deux échéances, bornée à la
     /// première et à la dernière ; `None` hors de toutes les grilles.
     pub fn au_point(&self, g: Geo, heure: i64) -> Option<MeteoLocale> {
-        let (k, (l, c)) = self.grilles.iter().enumerate().find_map(|(k, gr)| Some((k, gr.dedans(g)?)))?;
-        let gr = &self.grilles[k];
-        let t = ((heure - self.run) as f64 / f64::from(self.pas)).clamp(0.0, (self.echeances - 1) as f64);
-        let e0 = (t.floor() as usize).min(self.echeances.saturating_sub(2));
-        let e1 = (e0 + 1).min(self.echeances - 1);
-        let (l0, c0) = (
-            (l.floor() as usize).min(usize::from(gr.lignes) - 2),
-            (c.floor() as usize).min(usize::from(gr.colonnes) - 2),
-        );
-        let (fl, fc) = ((l - l0 as f64) as f32, (c - c0 as f64) as f32);
-        let cols = usize::from(gr.colonnes);
-        let point = |e: usize| {
-            let v = |dl: usize, dc: usize| Mesure::de(&self.valeurs[self.indice(e, k, (l0 + dl) * cols + c0 + dc)]);
-            let bas = Mesure::melange(&v(0, 0), &v(0, 1), fc);
-            let haut = Mesure::melange(&v(1, 0), &v(1, 1), fc);
-            Mesure::melange(&bas, &haut, fl)
-        };
-        let ft = (t - e0 as f64).clamp(0.0, 1.0) as f32;
-        Some(Mesure::melange(&point(e0), &point(e1), ft).quantifier())
+        let k = self.grille(g)?;
+        let (e0, e1, ft) = self.entre(heure);
+        let a = |e: usize| self.grilles[k].mesure(g, |p| Mesure::de(&self.valeurs[self.indice(e, k, p)]));
+        Some(Mesure::melange(&a(e0)?, &a(e1)?, ft).quantifier())
+    }
+
+    /// Météo de tout le territoire de `g` à l'heure `heure` (ms UTC) : la grille qui le contient ; `None` hors de
+    /// toutes les grilles, ou si elle est trop fine pour un message.
+    pub fn carte(&self, g: Geo, heure: i64) -> Option<CarteMeteo> {
+        let k = self.grille(g)?;
+        let gr = self.grilles[k];
+        if gr.points() > MAX_POINTS_METEO {
+            return None;
+        }
+        let (e0, e1, ft) = self.entre(heure);
+        let v = |e: usize, p: usize| Mesure::de(&self.valeurs[self.indice(e, k, p)]);
+        let points = (0..gr.points()).map(|p| Mesure::melange(&v(e0, p), &v(e1, p), ft).quantifier()).collect();
+        let Grille { sud, ouest, pas, lignes, colonnes } = gr;
+        Some(CarteMeteo { sud, ouest, pas, lignes, colonnes, points })
     }
 
     /// Les échéances à venir en `g`, à partir de celle en cours à l'heure `heure` (ms UTC) ;
@@ -284,6 +311,16 @@ impl Prevision {
     }
 }
 
+impl CarteMeteo {
+    /// Météo en `g`, bilinéaire entre les quatre points qui l'entourent ; `None` hors du territoire.
+    pub fn au_point(&self, g: Geo) -> Option<MeteoLocale> {
+        let &CarteMeteo { sud, ouest, pas, lignes, colonnes, .. } = self;
+        let gr = Grille { sud, ouest, pas, lignes, colonnes };
+        let calme = MeteoLocale::CALME;
+        gr.mesure(g, |p| Mesure::de(self.points.get(p).unwrap_or(&calme))).map(|m| m.quantifier())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -340,6 +377,27 @@ mod tests {
         assert!(p.au_point(p.grilles[0].geo(42, 62), p.run).is_some());
         assert!(p.au_point(Geo { lat: 60.0, lon: 2.0 }, p.run).is_none());
         assert_eq!(p.au_point(Geo { lat: 14.6, lon: -61.0 }, p.run), Some(MeteoLocale::CALME));
+    }
+
+    #[test]
+    fn carte_d_un_territoire() {
+        let p = metropole();
+        let brest = Geo { lat: 48.39, lon: -4.49 };
+        let h = p.run + 1_800_000;
+        let c = p.carte(brest, h).unwrap();
+        assert_eq!((c.lignes, c.colonnes, c.points.len()), (43, 63, 43 * 63));
+        // Aux points de la grille, la même météo que la prévision ; ailleurs, à un pas de quantification près.
+        for (l, k) in [(0, 0), (4, 2), (42, 62)] {
+            let g = p.grilles[0].geo(l, k);
+            assert_eq!(c.au_point(g), p.au_point(g, h));
+        }
+        let (a, b) = (c.au_point(brest).unwrap(), p.au_point(brest, h).unwrap());
+        assert!(a.vent[0].abs_diff(b.vent[0]) <= 1 && a.temperature.abs_diff(b.temperature) <= 1, "{a:?} {b:?}");
+        // Un autre territoire a la sienne ; ailleurs, rien.
+        let fort_de_france = Geo { lat: 14.6, lon: -61.0 };
+        assert_eq!(p.carte(fort_de_france, h).map(|c| c.points.len()), Some(18 * 15));
+        assert_eq!(c.au_point(fort_de_france), None);
+        assert_eq!(p.carte(Geo { lat: 60.0, lon: 2.0 }, h), None);
     }
 
     #[test]

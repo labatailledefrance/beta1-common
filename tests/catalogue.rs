@@ -10,11 +10,11 @@ use beta1_common::catalogue::{
     MAX_EFFECTIF_FORMATION, MAX_POCHES, ModeleEpave, Motorisation, MunitionArme, NavireInitial, Obstacle, Oceans,
     Ouvert, PartEssence, Passage, Plan, PocheInitiale, PontDuGenie, PontEnvol, Porte, Propulsion, Provisions,
     Ravitailleur, Recette, Redemarrage, Regiment, ReglesColons, ReglesCrateres, ReglesEaux, ReglesEpaves, ReglesFeu,
-    ReglesGravats, ReglesSante, Remise, RemiseEnRoute, Reparation, Repas, Scenario, SiteInitial, SnleInitial, Solidite,
-    SousEtage, StocksLieux, SurchargeMaree, Terrassement, Textes, TirIndirect, Traitement, Travaux, TypeAeronef,
-    TypeArme, TypeBombe, TypeCombustible, TypeConstruction, TypeConteneur, TypeEmballage, TypeEssence, TypeFormation,
-    TypeLieu, TypeNavire, TypeOuvrage, TypePeuplement, TypeRessource, TypeTrain, TypeUnite, TypeZombie, UniteCompte,
-    VoilureFixe, Voiture, VueDeNuit,
+    ReglesGravats, ReglesSante, Remise, RemiseEnRoute, Reparation, Repas, RoleConstruction, Scenario, SiteInitial,
+    SnleInitial, Solidite, SousEtage, StocksLieux, SurchargeMaree, Terrassement, Textes, TirIndirect, Traitement,
+    Travaux, TypeAeronef, TypeArme, TypeBombe, TypeCombustible, TypeConstruction, TypeConteneur, TypeEmballage,
+    TypeEssence, TypeFormation, TypeLieu, TypeNavire, TypeOuvrage, TypePeuplement, TypeRessource, TypeTrain, TypeUnite,
+    TypeZombie, UniteCompte, VoilureFixe, Voiture, VueDeNuit,
 };
 use beta1_common::emprise::{Emprise, genent};
 use beta1_common::geo::{Pos, TileId};
@@ -1251,7 +1251,27 @@ fn abri_selon_la_menace_et_les_pertes() {
     assert!(!ABRI.decide(4, 0, 1));
 }
 
-/// La pluie ralentit les roues hors route, la neige et le verglas sur la route (A-11).
+/// Ce qui se voit sur la carte (C-02) : le premier rôle d'une construction l'emporte.
+#[test]
+fn role_d_une_construction() {
+    let c = Catalogue::new(contenu()).unwrap();
+    let [mur, emplacement, fosse] = c.constructions() else { panic!("trois constructions") };
+    assert_eq!((mur.role(), fosse.role()), (None, Some(RoleConstruction::Fosse)));
+    let mut t = emplacement.clone();
+    let mut roles = vec![t.role()];
+    t.traitement = None;
+    roles.push(t.role());
+    t.hopital = None;
+    roles.push(t.role());
+    t.atelier = None;
+    roles.push(t.role());
+    t.depot = None;
+    roles.push(t.role());
+    use RoleConstruction::{Atelier, Depot, Hopital, Incinerateur};
+    assert_eq!(roles, [Some(Incinerateur), Some(Hopital), Some(Atelier), Some(Depot), None]);
+}
+
+/// On ne rouvre pas une fosse commune (A-16).
 #[test]
 fn une_fosse_commune_ne_se_demonte_pas() {
     let c = Catalogue::new(contenu()).unwrap();

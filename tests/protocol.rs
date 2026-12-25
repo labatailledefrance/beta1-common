@@ -1087,6 +1087,32 @@ fn prevision_stricte() {
 }
 
 #[test]
+fn couches_de_la_carte_strictes() {
+    use beta1_common::protocol::{CarteMeteo, InstallationVue, MAX_POINTS_METEO};
+    let carte = |lignes: u16, colonnes: u16, n: usize, pas| ServerMessage::CarteMeteo {
+        tick: 9,
+        carte: CarteMeteo { sud: 41_000, ouest: -5_750, pas, lignes, colonnes, points: vec![MeteoLocale::CALME; n] },
+    };
+    let m = carte(43, 64, 43 * 64, 250);
+    let b = m.encode();
+    assert_eq!(b.len(), 1 + 8 + 3 * 4 + 2 * 2 + 2 + 43 * 64 * 8);
+    assert_eq!(ServerMessage::decode(&b), Ok(m));
+    assert!(ServerMessage::decode(&b[..b.len() - 1]).is_err());
+    // Une ligne seule, un point de trop, un pas nul, une grille trop fine.
+    for x in [carte(1, 64, 64, 250), carte(2, 2, 5, 250), carte(2, 2, 4, 0), carte(2, 2049, MAX_POINTS_METEO + 2, 250)]
+    {
+        assert!(ServerMessage::decode(&x.encode()).is_err());
+    }
+
+    let o = |numero, x| InstallationVue { numero, genre: 3, pos: Pos { local: [x, 2.0], ..BREST } };
+    let installations = |v| ServerMessage::Installations { tick: 9, installations: v };
+    for v in [Vec::new(), vec![o(4, 1.0), o(5, 1.0), o(90, -3.5)]] {
+        let m = installations(v);
+        assert_eq!(ServerMessage::decode(&m.encode()), Ok(m));
+    }
+}
+
+#[test]
 fn meteo_stricte() {
     let b = ServerMessage::Meteo { tick: 1, meteo: MeteoLocale::CALME }.encode();
     assert_eq!(b.len(), 1 + 8 + 8);
