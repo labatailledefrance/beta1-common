@@ -694,7 +694,7 @@ fn unites_et_tirs() {
         Attelage, EtatVehicule, ExplosionVue, MAX_UNITES_VUES, PROVISIONS_PLEINES, S_GRAVE, S_INAPTE, SanteVue, Tache,
         TirVue, U_EN_MARCHE, U_MORDUE, U_TIRE, UniteVue,
     };
-    let u = |numero, but| UniteVue {
+    let u = |numero: u32, but: Option<Pos>| UniteVue {
         numero,
         genre: 2,
         pos: BREST,
