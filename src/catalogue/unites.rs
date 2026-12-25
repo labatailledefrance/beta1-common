@@ -171,6 +171,8 @@ pub struct Motorisation {
     pub fret: Option<Fret>,
     /// Dépanneur : ce qu'il remorque ; `None` : rien.
     pub depannage: Option<Depannage>,
+    /// Engin du génie : ce qu'il vaut sur un chantier ; `None` : il n'y travaille pas.
+    pub travaux: Option<Travaux>,
     /// Ce que coûte sa réparation en atelier.
     pub reparation: Reparation,
 }
@@ -185,6 +187,16 @@ pub struct Depannage {
     pub vitesse: f32,
     /// Temps qu'il met à l'atteler (s).
     pub attelage: f32,
+}
+
+/// Ce qu'un engin du génie a de plus qu'un autre véhicule (CONSTRUCTIONS.md) : il bâtit les constructions dont il
+/// est un des bâtisseurs, à la place de plusieurs personnes, et brûle du carburant à l'ouvrage.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Travaux {
+    /// Bâtisseurs qu'il vaut, au moins un.
+    pub bras: u16,
+    /// Consommation au travail, à l'arrêt (L/s).
+    pub consommation: f32,
 }
 
 /// Réparation d'un véhicule en atelier, d'une barre de vie vide à pleine ; une avarie partielle en
@@ -230,6 +242,23 @@ fn lire_depannage(r: &mut Reader<'_>, c: &Contenu) -> Result<Option<Depannage>> 
         return Err(Invalid);
     }
     Ok(Some(Depannage { classes, vitesse, attelage }))
+}
+
+fn ecrire_travaux(w: &mut Writer, travaux: Option<Travaux>) {
+    w.u16(travaux.map_or(0, |t| t.bras));
+    if let Some(t) = travaux {
+        w.f32(t.consommation);
+    }
+}
+
+fn lire_travaux(r: &mut Reader<'_>) -> Result<Option<Travaux>> {
+    match r.u16()? {
+        0 => Ok(None),
+        bras => match fini(r)? {
+            consommation if consommation >= 0.0 => Ok(Some(Travaux { bras, consommation })),
+            _ => Err(Invalid),
+        },
+    }
 }
 
 /// Barre de vie perdue (sur 255) à partir de laquelle un véhicule est immobilisé : la moitié.
@@ -283,6 +312,12 @@ pub(super) fn lire_fret(r: &mut Reader<'_>) -> Result<Option<Fret>> {
 }
 
 impl TypeUnite {
+    /// Bâtisseurs qu'elle vaut sur un chantier : une personne, un ; un engin du génie, plusieurs ; un autre véhicule,
+    /// aucun.
+    pub fn bras(&self) -> u16 {
+        self.vehicule.as_ref().map_or(1, |v| v.travaux.map_or(0, |t| t.bras))
+    }
+
     /// Écrit l'objet, après son identifiant.
     pub(super) fn ecrire(&self, w: &mut Writer, c: &Contenu) {
         w.u8(self.itineraire.0);
@@ -308,6 +343,7 @@ impl TypeUnite {
                 }
                 ecrire_fret(w, &v.fret);
                 ecrire_depannage(w, &v.depannage);
+                ecrire_travaux(w, v.travaux);
                 ecrire_lots(w, &v.reparation.cout);
                 w.f32(v.reparation.duree);
             }
@@ -366,6 +402,7 @@ impl TypeUnite {
                 let gue = fini(r)?;
                 let fret = lire_fret(r)?;
                 let depannage = lire_depannage(r, c)?;
+                let travaux = lire_travaux(r)?;
                 let reparation = Reparation { cout: lire_lots(r, c)?, duree: fini(r)? };
                 let valide = vitesse_tourelle >= 0.0
                     && (0.0..=1.0).contains(&seuil_alerte)
@@ -396,6 +433,7 @@ impl TypeUnite {
                     gue,
                     fret,
                     depannage,
+                    travaux,
                     reparation,
                 })
             }

@@ -54,7 +54,7 @@ impl Emprise {
     }
 
     /// Coordonnées de `p` dans le repère de l'élément (le long de l'axe, en travers).
-    fn repere(&self, p: Pos) -> [f32; 2] {
+    pub fn repere(&self, p: Pos) -> [f32; 2] {
         let v = self.centre.vector_to(p);
         let [ax, ay] = self.axe;
         [v[0] * ax + v[1] * ay, -v[0] * ay + v[1] * ax]
