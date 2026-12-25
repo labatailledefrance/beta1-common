@@ -784,8 +784,12 @@ fn unites_et_tirs() {
     }
     .encode();
     let k = 1 + 8 + 1 + 1 + 2 + 12 + 1;
+    let mut z = x.clone();
     x[k] |= 0x08;
     assert!(ServerMessage::decode(&x).is_err());
+    // Tâche inconnue, juste après les drapeaux.
+    z[k + 1] = Tache::TOUTES.len() as u8;
+    assert!(ServerMessage::decode(&z).is_err());
     // Munitions : de 1 à 4 armes, pas 0 ni 5.
     for n in [0u8, 5] {
         let mut y = ServerMessage::Unites {
@@ -800,7 +804,7 @@ fn unites_et_tirs() {
             batiments: vec![],
         }
         .encode();
-        y[k + 1] = n;
+        y[k + 2] = n;
         assert!(ServerMessage::decode(&y).is_err());
     }
     let trop = ServerMessage::Unites {
