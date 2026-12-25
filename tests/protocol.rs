@@ -691,8 +691,8 @@ fn ordres() {
 #[test]
 fn unites_et_tirs() {
     use beta1_common::protocol::{
-        Attelage, EtatVehicule, ExplosionVue, MAX_UNITES_VUES, PROVISIONS_PLEINES, S_GRAVE, S_INAPTE, SanteVue, TirVue,
-        U_EN_MARCHE, U_MORDUE, U_TIRE, UniteVue,
+        Attelage, EtatVehicule, ExplosionVue, MAX_UNITES_VUES, PROVISIONS_PLEINES, S_GRAVE, S_INAPTE, SanteVue, Tache,
+        TirVue, U_EN_MARCHE, U_MORDUE, U_TIRE, UniteVue,
     };
     let u = |numero, but| UniteVue {
         numero,
@@ -700,6 +700,7 @@ fn unites_et_tirs() {
         pos: BREST,
         cap: 200,
         drapeaux: U_EN_MARCHE | U_TIRE,
+        tache: if but.is_some() { Tache::Rejoindre } else { Tache::Tenir },
         but,
         vehicule: None,
         munitions: [None; 4],
@@ -718,7 +719,7 @@ fn unites_et_tirs() {
             u(5, Some(BREST.offset([10.0, 10.0]))),
             UniteVue { drapeaux: U_MORDUE, ..u(6, None) },
             UniteVue { vehicule: Some(vbci), ..u(7, None) },
-            UniteVue { vehicule: Some(depanneur), ..u(8, Some(BREST)) },
+            UniteVue { vehicule: Some(depanneur), tache: Tache::Depanner, ..u(8, Some(BREST)) },
             UniteVue { munitions: [Some(87), None, None, None], ..u(9, None) },
             UniteVue {
                 munitions: [Some(0), None, None, None],
@@ -1444,6 +1445,7 @@ fn cargaisons_et_alertes() {
     assert!(!GenreAlerte::ChantierBloque.d_unite() && GenreAlerte::ChantierBloque.de_construction());
     assert!(!GenreAlerte::Vote.d_unite() && !GenreAlerte::Vote.de_construction());
     assert!(!GenreAlerte::ColonieAffamee.d_unite() && !GenreAlerte::ColonieAffamee.de_construction());
+    assert!(!GenreAlerte::PocheABout.d_unite() && !GenreAlerte::PocheABout.de_construction());
     // Trop d'alertes : les plus pressantes restent (D-04).
     assert!(GenreAlerte::Vote.priorite() > GenreAlerte::PontDetruit.priorite());
     assert!(GenreAlerte::PontDetruit.priorite() > GenreAlerte::Releve.priorite());
@@ -1472,6 +1474,7 @@ fn cargaisons_et_alertes() {
             a(42, GenreAlerte::Incendie),
             a(29_238, GenreAlerte::ColonieMenacee),
             a(29_238, GenreAlerte::ColonieAffamee),
+            a(29_238, GenreAlerte::PocheABout),
         ],
     };
     let b = m.encode();
@@ -1997,6 +2000,34 @@ fn logements_par_tile() {
     refuse(vec![t(147, 1), t(146, 1)]);
     refuse((0..MAX_TILES_HABITANTS as i32 + 1).map(|i| t(i, 1)).collect());
     refuse(vec![t(146, MAX_LOGEMENTS_TILE as u64 + 1)]);
+}
+
+#[test]
+fn poches_de_survivants() {
+    use beta1_common::catalogue::MAX_POCHES;
+    use beta1_common::protocol::{EtatPoche, PocheVue};
+    let p = |etat, survivants| PocheVue { etat, survivants, jusqu_au: 9_000_000 };
+    for (k, e) in EtatPoche::TOUS.into_iter().enumerate() {
+        assert_eq!(e as usize, k);
+    }
+    let poches = EtatPoche::TOUS.map(|e| p(e, 300)).to_vec();
+    let m = ServerMessage::Poches { tick: 9, poches };
+    let b = m.encode();
+    assert_eq!(ServerMessage::decode(&b), Ok(m));
+    for n in 0..b.len() {
+        assert!(ServerMessage::decode(&b[..n]).is_err());
+    }
+    let trop = ServerMessage::Poches { tick: 9, poches: vec![p(EtatPoche::Tient, 1); MAX_POCHES + 1] };
+    assert!(ServerMessage::decode(&trop.encode()).is_err());
+    assert!(ServerMessage::decode(&ServerMessage::Poches { tick: 9, poches: vec![] }.encode()).is_ok());
+}
+
+#[test]
+fn taches_dans_l_ordre_de_leur_octet() {
+    use beta1_common::protocol::Tache;
+    for (k, t) in Tache::TOUTES.into_iter().enumerate() {
+        assert_eq!(t as usize, k);
+    }
 }
 
 #[test]

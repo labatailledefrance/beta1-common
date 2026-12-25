@@ -261,7 +261,7 @@ impl TypeConstruction {
             w.f32(v);
         }
         w.u8(self.niveaux);
-        ecrire_cout(w, &self.cout);
+        ecrire_lots(w, &self.cout);
         w.varint(self.batisseurs.len() as u64);
         for b in &self.batisseurs {
             w.u16(b.0);
@@ -331,7 +331,7 @@ impl TypeConstruction {
         };
         let (longueur, largeur, hauteur) = (fini(r)?, fini(r)?, fini(r)?);
         let niveaux = r.u8()?;
-        let cout = lire_cout(r, c)?;
+        let cout = lire_lots(r, c)?;
         let k = r.count()?;
         let mut batisseurs: Vec<IdUnite> = Vec::with_capacity(k / 2);
         for _ in 0..k {

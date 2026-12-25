@@ -6,12 +6,12 @@ use beta1_common::catalogue::{
     Echelon, Eclats, Ecopage, ElementFormation, ElementPlan, Emballages, Emplacement, Essence, Extinction,
     FormationInitiale, Fret, Gabarit, GroupeInitial, Hopital, IdAeronef, IdArme, IdBombe, IdCombustible,
     IdConstruction, IdFormation, IdItineraire, IdNavire, IdRegiment, IdRessource, IdUnite, IdZombie, Inventaire,
-    LargageEau, LargageFret, Logement, MAX_EFFECTIF_FORMATION, Motorisation, MunitionArme, NavireInitial, Obstacle,
-    PartEssence, Plan, PontEnvol, Provisions, Regiment, ReglesColons, ReglesCrateres, ReglesCtm, ReglesFeu,
-    ReglesGravats, ReglesSante, Remise, Reparation, Scenario, SnleInitial, Solidite, SousEtage, StocksLieux,
-    SurchargeMaree, Textes, TirIndirect, Traitement, TypeAeronef, TypeArme, TypeBombe, TypeCombustible,
-    TypeConstruction, TypeConteneur, TypeEmballage, TypeEssence, TypeFormation, TypeNavire, TypeOuvrage,
-    TypePeuplement, TypeRessource, TypeUnite, TypeZombie, UniteCompte, VoilureFixe, VueDeNuit,
+    LargageEau, LargageFret, Logement, MAX_EFFECTIF_FORMATION, MAX_POCHES, Motorisation, MunitionArme, NavireInitial,
+    Obstacle, PartEssence, Plan, PocheInitiale, PontEnvol, Provisions, Regiment, ReglesColons, ReglesCrateres,
+    ReglesCtm, ReglesFeu, ReglesGravats, ReglesSante, Remise, Reparation, Scenario, SiteInitial, SnleInitial, Solidite,
+    SousEtage, StocksLieux, SurchargeMaree, Textes, TirIndirect, Traitement, TypeAeronef, TypeArme, TypeBombe,
+    TypeCombustible, TypeConstruction, TypeConteneur, TypeEmballage, TypeEssence, TypeFormation, TypeNavire,
+    TypeOuvrage, TypePeuplement, TypeRessource, TypeUnite, TypeZombie, UniteCompte, VoilureFixe, VueDeNuit,
 };
 use beta1_common::emprise::{Emprise, genent};
 use beta1_common::geo::{Pos, TileId};
@@ -36,6 +36,8 @@ const COLONS: ReglesColons = ReglesColons {
     marche: 1.3,
     detour: 1.3,
     privation: 4.0,
+    secours: 40.0,
+    preavis: 86_400.0,
 };
 /// Ce qui abat un feuillu (B-04, G-05).
 const CHUTE: Chute = Chute { seuils: [1.6, 2.0], reponse: 0.2, encombrement: 0.7 };
@@ -249,6 +251,19 @@ fn contenu() -> Contenu {
                 StocksLieux { categorie: 10, rayon: 300.0, stocks: vec![(IdRessource(2), 100_000.0)] },
             ],
             snle: vec![SnleInitial { nom: "Le Triomphant".into(), missile: IdBombe(2), nombre: 16 }],
+            fob: vec![SiteInitial {
+                nom: "FOB Ouessant".into(),
+                position: Pos { tile: TileId { ix: 102, iy: 6847 }, local: [-250.0, 40.0] },
+            }],
+            poches: vec![PocheInitiale {
+                site: SiteInitial {
+                    nom: "Mont-Saint-Michel".into(),
+                    position: Pos { tile: TileId { ix: 370, iy: 6846 }, local: [12.0, -90.0] },
+                },
+                batiment: 240_000_123,
+                survivants: 300,
+                stocks: vec![(IdRessource(2), 5000.0), (IdRessource(5), 80.0)],
+            }],
         }],
         itineraires: vec![ClasseItineraire {
             id: "camion".into(),
@@ -963,6 +978,8 @@ fn refus() {
         |c| c.colons = Some(ReglesColons { detour: 0.9, ..COLONS }),
         |c| c.colons = Some(ReglesColons { rayon: 5_000.0, ..COLONS }),
         |c| c.colons = Some(ReglesColons { privation: f32::NAN, ..COLONS }),
+        |c| c.colons = Some(ReglesColons { secours: 0.0, ..COLONS }),
+        |c| c.colons = Some(ReglesColons { preavis: -1.0, ..COLONS }),
         |c| c.colons = Some(ReglesColons { vivres: IdRessource(999), ..COLONS }),
         |c| c.scenarios[0].navires[0].colons = 451,
         // Seuils du réflexe d'abri.
@@ -1063,6 +1080,12 @@ fn refus() {
         |c| c.scenarios[0].stocks_lieux[0].categorie = 14,
         |c| c.scenarios[0].stocks_lieux[0].rayon = -1.0,
         |c| c.scenarios[0].stocks_lieux[0].stocks.reverse(),
+        |c| c.scenarios[0].fob[0].nom.clear(),
+        |c| c.scenarios[0].fob = vec![c.scenarios[0].fob[0].clone(); MAX_POCHES + 1],
+        |c| c.scenarios[0].poches[0].survivants = 0,
+        |c| c.scenarios[0].poches[0].stocks[0].1 = 0.0,
+        |c| c.scenarios[0].poches[0].stocks.reverse(),
+        |c| c.scenarios[0].poches = vec![c.scenarios[0].poches[0].clone(); MAX_POCHES + 1],
         |c| c.unites[0].seuil_alerte = 1.5,
         |c| c.unites[2].vehicule.as_mut().unwrap().seuil_alerte = -0.1,
         |c| c.unites[2].vehicule.as_mut().unwrap().gue = -0.1,

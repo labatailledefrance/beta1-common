@@ -23,20 +23,27 @@ pub const MAX_NOM: usize = 200;
 /// Catégories, une par fiche de lieux ([LOCATIONS](https://github.com/labatailledefrance/documentation/blob/main/game-elements/locations/LOCATIONS.md)).
 pub const CATEGORIES: [&str; 14] = [
     "ctm",
-    "fob",
+    FOB,
     "cnpe",
     "barrages",
     "aerien",
     "gares",
     "ports",
     "mairies",
-    "survivants",
+    SURVIVANTS,
     "militaire",
     "raffineries",
     "armement",
     "hopitaux",
     "eau",
 ];
+
+/// Catégorie des bases avancées.
+pub const FOB: &str = "fob";
+/// Catégorie des poches de survivants.
+pub const SURVIVANTS: &str = "survivants";
+/// Catégories que pose le scénario, pas la chaîne de données, qui ignore les mods (C-02).
+pub const DU_SCENARIO: [&str; 2] = [FOB, SURVIVANTS];
 
 /// Un lieu.
 #[derive(Clone, Debug, PartialEq)]
@@ -83,6 +90,14 @@ impl Lieux {
     /// Lieux, dans l'ordre.
     pub fn lieux(&self) -> &[Lieu] {
         &self.lieux
+    }
+
+    /// Les mêmes, avec les lieux du scénario à la place de ceux de leurs catégories ([`DU_SCENARIO`]).
+    pub fn avec_scenario(self, du_scenario: Vec<Lieu>) -> Result<Lieux> {
+        let mut lieux = self.lieux;
+        lieux.retain(|l| CATEGORIES.get(usize::from(l.categorie)).is_none_or(|c| !DU_SCENARIO.contains(c)));
+        lieux.extend(du_scenario);
+        Lieux::new(lieux)
     }
 
     /// Corps non compressé.
@@ -140,6 +155,17 @@ mod tests {
 
     fn lieu(c: u8, ix: i32, nom: &str) -> Lieu {
         Lieu { categorie: c, pos: Pos { tile: TileId { ix, iy: 6848 }, local: [10.3, -2.0] }, nom: nom.into() }
+    }
+
+    /// Les lieux du scénario remplacent ceux de leurs catégories dans la publication, et eux seuls.
+    #[test]
+    fn lieux_du_scenario() {
+        let rang = |c: &str| CATEGORIES.iter().position(|x| *x == c).unwrap_or_default() as u8;
+        let publies =
+            vec![lieu(rang("ctm"), 400, "CTM"), lieu(rang(FOB), 1, "ancienne"), lieu(rang("eau"), 5, "usine")];
+        let l = Lieux::new(publies).and_then(|l| l.avec_scenario(vec![lieu(rang(SURVIVANTS), 370, "Mont")]));
+        let noms: Vec<String> = l.iter().flat_map(|l| l.lieux()).map(|x| x.nom.clone()).collect();
+        assert_eq!(noms, ["CTM", "Mont", "usine"]);
     }
 
     #[test]

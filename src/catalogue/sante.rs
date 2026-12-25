@@ -96,6 +96,8 @@ regles_sante! {
         moral_perte_ami,
         /// Moral perdu par le groupe à la mort de son chef.
         moral_perte_chef,
+        /// Moral perdu à la mort d'un civil à portée (`rayon_pertes`) ; pas plus, d'un coup, que pour un ami.
+        moral_perte_civil,
         /// Moral perdu par heure de manipulation des corps (personne ne s'y habitue).
         moral_corps_par_heure,
         /// Portée où la mort d'un ami se ressent (m).

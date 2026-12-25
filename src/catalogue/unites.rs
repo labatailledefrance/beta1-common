@@ -279,7 +279,7 @@ impl TypeUnite {
                 }
                 ecrire_fret(w, &v.fret);
                 ecrire_depannage(w, &v.depannage);
-                ecrire_cout(w, &v.reparation.cout);
+                ecrire_lots(w, &v.reparation.cout);
                 w.f32(v.reparation.duree);
             }
         }
@@ -335,7 +335,7 @@ impl TypeUnite {
                 let gue = fini(r)?;
                 let fret = lire_fret(r)?;
                 let depannage = lire_depannage(r, c)?;
-                let reparation = Reparation { cout: lire_cout(r, c)?, duree: fini(r)? };
+                let reparation = Reparation { cout: lire_lots(r, c)?, duree: fini(r)? };
                 let valide = vitesse_tourelle >= 0.0
                     && (0.0..=1.0).contains(&seuil_alerte)
                     && reservoir.min(debit_plein).min(ecart).min(largeur) > 0.0

@@ -64,7 +64,7 @@ pub use unites::*;
 pub use vue::VueDeNuit;
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 45;
+pub const FORMAT: u8 = 46;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Identifiant d'objet ou de mod : minuscules ASCII, chiffres, tirets, commence par une lettre.
@@ -878,8 +878,8 @@ fn ressource(r: &mut Reader<'_>, c: &Contenu) -> Result<IdRessource> {
     if (x.0 as usize) < c.ressources.len() { Ok(x) } else { Err(Invalid) }
 }
 
-/// Écrit ce que coûte un chantier ou une réparation : (ressource, quantité).
-fn ecrire_cout(w: &mut Writer, cout: &[(IdRessource, f32)]) {
+/// Écrit un coût, un stock ou une cargaison : leur compte, puis (ressource, quantité).
+fn ecrire_lots(w: &mut Writer, cout: &[(IdRessource, f32)]) {
     w.varint(cout.len() as u64);
     for (ressource, quantite) in cout {
         w.u16(ressource.0);
@@ -887,19 +887,24 @@ fn ecrire_cout(w: &mut Writer, cout: &[(IdRessource, f32)]) {
     }
 }
 
-/// Lit ce qu'écrit [`ecrire_cout`] : ressources strictement croissantes, quantités positives.
-fn lire_cout(r: &mut Reader<'_>, c: &Contenu) -> Result<Vec<(IdRessource, f32)>> {
+/// Lit ce qu'écrit [`ecrire_lots`] : ressources strictement croissantes, quantités de 0 ou plus (un dépôt vide).
+fn lire_stocks(r: &mut Reader<'_>, c: &Contenu) -> Result<Vec<(IdRessource, f32)>> {
     let k = r.count()?;
-    let mut cout: Vec<(IdRessource, f32)> = Vec::with_capacity(k / 8);
+    let mut stocks: Vec<(IdRessource, f32)> = Vec::with_capacity(k / 8);
     for _ in 0..k {
-        let x = ressource(r, c)?;
-        let quantite = fini(r)?;
-        if quantite <= 0.0 || cout.last().is_some_and(|(p, _)| *p >= x) {
+        let (x, q) = (ressource(r, c)?, fini(r)?);
+        if q < 0.0 || stocks.last().is_some_and(|(p, _)| *p >= x) {
             return Err(Invalid);
         }
-        cout.push((x, quantite));
+        stocks.push((x, q));
     }
-    Ok(cout)
+    Ok(stocks)
+}
+
+/// Des lots sans quantité nulle : un coût, ce qu'on porte.
+fn lire_lots(r: &mut Reader<'_>, c: &Contenu) -> Result<Vec<(IdRessource, f32)>> {
+    let lots = lire_stocks(r, c)?;
+    if lots.iter().any(|(_, q)| *q <= 0.0) { Err(Invalid) } else { Ok(lots) }
 }
 
 fn decode(b: &[u8]) -> Result<Contenu> {

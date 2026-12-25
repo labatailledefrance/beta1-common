@@ -32,6 +32,47 @@ pub struct EtatCommune {
     pub colons: u32,
 }
 
+/// Où en est une poche de survivants (A-10).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EtatPoche {
+    /// Retranchés sur leur stock : les zombies les ignorent.
+    Tient = 0,
+    /// Le stock est épuisé, personne n'est venu : ils sont sortis, à découvert.
+    Sortie = 1,
+    /// Une unité les a secourus : ce sont des colons comme les autres.
+    Secourue = 2,
+    /// Il n'y a plus personne.
+    Perdue = 3,
+}
+
+impl EtatPoche {
+    /// Tous, dans l'ordre de leur octet.
+    pub const TOUS: [EtatPoche; 4] = [EtatPoche::Tient, EtatPoche::Sortie, EtatPoche::Secourue, EtatPoche::Perdue];
+}
+
+impl Codec for EtatPoche {
+    fn ecrire(&self, w: &mut Writer) {
+        w.u8(*self as u8);
+    }
+    fn lire(r: &mut Reader<'_>) -> Result<EtatPoche> {
+        EtatPoche::TOUS.get(usize::from(r.u8()?)).copied().ok_or(Invalid)
+    }
+}
+
+/// Une poche de survivants vue par le client, au rang de celle du scénario
+/// ([`crate::catalogue::PocheInitiale`]), qui en donne le nom et la place.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PocheVue {
+    /// Où elle en est.
+    pub etat: EtatPoche,
+    /// Survivants encore en vie dans leur bâtiment.
+    pub survivants: u16,
+    /// Tick où son stock est, ou a été, épuisé.
+    pub jusqu_au: u64,
+}
+
+codec_struct!(PocheVue { etat: Lui, survivants: U16, jusqu_au: U64 });
+
 /// Communes au plus dans un [`ServerMessage::Controle`] : environ 7 octets chacune.
 pub const MAX_COMMUNES_CONTROLE: usize = 4096;
 
