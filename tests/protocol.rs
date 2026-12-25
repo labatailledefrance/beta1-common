@@ -590,6 +590,7 @@ fn ordres() {
         ClientMessage::Ordre { unites: vec![7, 8], consigne: Consigne::Eteindre { zone: BREST } },
         ClientMessage::Ordre { unites: vec![7], consigne: Consigne::Installer { zone: BREST } },
         ClientMessage::Ordre { unites: vec![], consigne: Consigne::Mobiliser { zone: BREST, modele: 12 } },
+        ClientMessage::Ordre { unites: vec![7, 8], consigne: Consigne::Instruire { modele: 12 } },
         ClientMessage::Ordre { unites: vec![], consigne: Consigne::Demonter { construction: 70_000, annuler: false } },
         ClientMessage::Ordre { unites: vec![7], consigne: Consigne::Demonter { construction: 4, annuler: true } },
         ClientMessage::Ordre { unites: vec![8, 9, 31], consigne: Consigne::TraiterCorps { site: 70_000 } },

@@ -326,11 +326,13 @@ pub enum Tache {
     Depanner = 14,
     /// Éteint un feu.
     Eteindre = 15,
+    /// S'instruit dans un camp.
+    Instruire = 16,
 }
 
 impl Tache {
     /// Toutes, dans l'ordre de leur octet.
-    pub const TOUTES: [Tache; 16] = [
+    pub const TOUTES: [Tache; 17] = [
         Tache::Tenir,
         Tache::Rejoindre,
         Tache::Embarquer,
@@ -347,6 +349,7 @@ impl Tache {
         Tache::Transvaser,
         Tache::Depanner,
         Tache::Eteindre,
+        Tache::Instruire,
     ];
 }
 
