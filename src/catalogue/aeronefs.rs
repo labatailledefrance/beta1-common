@@ -62,6 +62,9 @@ pub struct TypeAeronef {
     /// Fret : des lots de ressources, comme un véhicule logistique (un avion de transport) ;
     /// chargés et déchargés posé, à un dépôt à portée.
     pub fret: Option<Fret>,
+    /// Portée (m) de sa désignation laser (drone MALE, nacelle, viseur ; D-02) : en vol à cette distance du point visé, il
+    /// rend une frappe aussi précise qu'un JTAC ; 0 : il ne guide pas.
+    pub guidage: f32,
     /// Rayon (m) de sa reconnaissance en vol (drone : Spy'Ranger) : les tiles à cette
     /// distance de son point d'observation s'activent ; 0 : aucune.
     pub reconnaissance: f32,
@@ -195,6 +198,7 @@ impl TypeAeronef {
             }
         }
         feu::ecrire_option(w, self.ecopage.as_ref(), Ecopage::ecrire);
+        w.f32(self.guidage);
         w.f32(self.reconnaissance);
         w.u8(self.armes.len() as u8);
         for x in &self.armes {
@@ -290,8 +294,8 @@ impl TypeAeronef {
         if ecopage.is_some() && !ecope {
             return Err(Invalid);
         }
-        let reconnaissance = fini(r)?;
-        if !(0.0..=RECONNAISSANCE_MAX).contains(&reconnaissance) {
+        let (guidage, reconnaissance) = (fini(r)?, fini(r)?);
+        if !(0.0..=GUIDAGE_MAX).contains(&guidage) || !(0.0..=RECONNAISSANCE_MAX).contains(&reconnaissance) {
             return Err(Invalid);
         }
         let n_armes = usize::from(r.u8()?);
@@ -331,6 +335,7 @@ impl TypeAeronef {
             fret,
             largage,
             ecopage,
+            guidage,
             reconnaissance,
             armes,
             vue_de_nuit: vue::lire(r)?,
