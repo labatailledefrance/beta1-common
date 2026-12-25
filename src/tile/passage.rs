@@ -16,7 +16,7 @@ pub const P_PIETON: u8 = 1;
 pub const P_ZOMBIE: u8 = 2;
 /// Bâti ou obstacle : personne ne passe, la vue est coupée.
 pub const P_BATI: u8 = 4;
-/// Eau (mer, cours d'eau, plan d'eau) : déplacement ralenti.
+/// Eau (mer, cours d'eau, plan d'eau) : déplacement ralenti ; un piéton n'y passe qu'à gué ([`gues`]).
 pub const P_EAU: u8 = 8;
 /// Sous le tablier d'un pont debout, au-dessus de l'eau : de la terre, hors de la marée
 /// (C-09, B-05). L'eau de l'occupation n'y sert qu'à l'affichage ; détruit, le pont rend
@@ -28,6 +28,8 @@ pub const P_TABLIER: u8 = 16;
 /// les cases exclues de la zone accessible (section `Zone`) et les cases sous les tabliers
 /// des ponts debout (`water` des ponts de la tile, dans n'importe quel ordre).
 ///
+/// L'eau douce arrête les piétons, sauf aux `gues` ([`gues`]) ; `None` : ils passent partout.
+///
 /// L'étranger ne laisse passer personne (G-01). La mer (hors des communes) n'est que de
 /// l'eau : ni piéton ni zombie (G-02) ; son estran, que la marée couvre et découvre, se
 /// calcule à part, depuis le relief ([`estran`], [`passage_estran`]). L'estran de la BD
@@ -38,6 +40,7 @@ pub fn calculer(
     franchissable: Option<&Bitmap>,
     exclues: Option<&Bitmap>,
     tabliers: &[u32],
+    gues: Option<&Bitmap>,
 ) -> Vec<u8> {
     let bit = |b: &Bitmap, k: usize| b.words.get(k >> 6).is_some_and(|w| w >> (k & 63) & 1 == 1);
     let mut sous_tablier = vec![false; CELLS];
@@ -50,13 +53,54 @@ pub fn calculer(
         .map(|k| {
             let o = occupation.get(k).copied().unwrap_or(OCC_SEA);
             let franchissable = franchissable.is_none_or(|f| bit(f, k));
-            case(o, franchissable, exclues.is_none_or(|e| !bit(e, k)), sous_tablier[k])
+            let pietons = [exclues.is_none_or(|e| !bit(e, k)), gues.is_none_or(|g| bit(g, k))];
+            case(o, franchissable, pietons, sous_tablier[k])
         })
         .collect()
 }
 
-/// Passage d'une case d'occupation `o` ([`calculer`]).
-fn case(o: u8, franchissable: bool, dans_la_zone: bool, sous_tablier: bool) -> u8 {
+/// Largeur d'un cours d'eau dans quatre directions : (colonnes, lignes) d'un pas, et sa longueur (m).
+const TRAVERS: [(i32, i32, f32); 4] =
+    [(1, 0, 2.0), (0, 1, 2.0), (1, 1, 2.0 * std::f32::consts::SQRT_2), (1, -1, 2.0 * std::f32::consts::SQRT_2)];
+
+/// Gués d'une tile (A-08) : les cases d'eau d'où l'on atteint les deux rives en ligne droite sur `largeur` m d'eau au plus,
+/// d'est en ouest, du nord au sud ou en diagonale. Un fossé, un ruisseau en est un partout ; un fleuve, nulle part.
+///
+/// Ce que devient l'eau au-delà du bord de la tile, on ne le sait pas : on la tient pour large.
+pub fn gues(occupation: &[u8], largeur: f32) -> Bitmap {
+    let mut words = vec![0u64; BITMAP_LEN / 8];
+    let g = GRID as i32;
+    let eau = |i: i32, j: i32| -> Option<bool> {
+        let dedans = (0..g).contains(&i) && (0..g).contains(&j);
+        let o = *occupation.get(dedans.then_some((j * g + i) as usize)?)?;
+        Some(o != OCC_FOREIGN && o & (OCC_WATER | OCC_SALT | OCC_SEA) != 0)
+    };
+    for (di, dj, pas) in TRAVERS {
+        for k in 0..CELLS as i32 {
+            let (i, j) = (k % g, k / g);
+            // Une rive derrière elle : la traversée commence là.
+            if eau(i, j) != Some(true) || eau(i - di, j - dj) != Some(false) {
+                continue;
+            }
+            let n = (1..).find(|n| eau(i + n * di, j + n * dj) != Some(true)).unwrap_or(1);
+            if n as f32 * pas > largeur || eau(i + n * di, j + n * dj).is_none() {
+                continue;
+            }
+            for c in (0..n).map(|n| ((j + n * dj) * g + i + n * di) as usize) {
+                words[c >> 6] |= 1 << (c & 63);
+            }
+        }
+    }
+    Bitmap { words }
+}
+
+/// De l'eau douce, hors de la mer : un pont flottant du génie y tient ([`crate::pont`]).
+pub fn eau_douce(occupation: u8) -> bool {
+    occupation != OCC_FOREIGN && occupation & OCC_WATER != 0 && occupation & OCC_SEA == 0
+}
+
+/// Passage d'une case d'occupation `o` ([`calculer`]) ; piétons : dans la zone accessible, et l'eau s'y passe à gué.
+fn case(o: u8, franchissable: bool, [dans_la_zone, gue]: [bool; 2], sous_tablier: bool) -> u8 {
     if o == OCC_FOREIGN {
         return 0;
     }
@@ -72,15 +116,15 @@ fn case(o: u8, franchissable: bool, dans_la_zone: bool, sous_tablier: bool) -> u
     // Eau salée dans les terres (lagune, marais salant) : de l'eau, pas un chemin à pied.
     let salee = o & OCC_SALT != 0;
     let eau = if salee || o & OCC_WATER != 0 { P_EAU } else { 0 };
-    let pieton = if !salee && dans_la_zone { P_PIETON } else { 0 };
+    let pieton = if !salee && dans_la_zone && (eau == 0 || gue) { P_PIETON } else { 0 };
     P_ZOMBIE | eau | pieton
 }
 
 /// Passage d'une case sous le tablier d'un pont détruit (B-05) : l'eau de son occupation `o`,
 /// comme si le pont n'avait jamais été là ; le serveur la remet à son passage d'avant quand le
-/// pont est réparé.
-pub fn sans_tablier(o: u8) -> u8 {
-    case(o, true, true, false)
+/// pont est réparé. `gue` : cette eau se passe à gué ([`gues`]).
+pub fn sans_tablier(o: u8, gue: bool) -> u8 {
+    case(o, true, [true, gue], false)
 }
 
 /// Altitude d'une case de 2 m (cm) : la moyenne des quatre nœuds de ses coins dans la
@@ -151,14 +195,14 @@ pub fn couvertes(estran: &[(u32, i32)], hauteur: i32) -> usize {
 
 /// Passage d'une case d'estran : couverte, de l'eau où le zombie marche au fond (il ne va
 /// pas au-delà, G-02) ; découverte, une case à terre garde son passage de [`calculer`]
-/// (`statique`), une case de mer devient de la grève (eau douce gardée : un ruisseau).
-pub fn passage_estran(statique: u8, occupation: u8, couverte: bool) -> u8 {
+/// (`statique`), une case de mer devient de la grève (eau douce gardée : un ruisseau, qui se passe à `gue` ou non).
+pub fn passage_estran(statique: u8, occupation: u8, gue: bool, couverte: bool) -> u8 {
     if couverte {
         P_ZOMBIE | P_EAU
     } else if occupation & OCC_SEA == 0 {
         statique
     } else if occupation & OCC_WATER != 0 {
-        P_ZOMBIE | P_EAU | P_PIETON
+        P_ZOMBIE | P_EAU | if gue { P_PIETON } else { 0 }
     } else {
         P_ZOMBIE | P_PIETON
     }
@@ -199,7 +243,7 @@ mod tests {
         franchissable.words[0] &= !(1 << 4);
         let mut exclues = Bitmap { words: vec![0; BITMAP_LEN / 8] };
         exclues.words[0] |= 1 << 5;
-        let p = calculer(&occ, Some(&franchissable), Some(&exclues), &[]);
+        let p = calculer(&occ, Some(&franchissable), Some(&exclues), &[], None);
         // Terre, mer (ni piéton ni zombie), eau douce, estran de la BD TOPO (de la terre), bâti,
         // hors de la zone, étranger (personne), eau salée dans les terres.
         assert_eq!(
@@ -222,7 +266,7 @@ mod tests {
         );
         assert_eq!(c.count(), CELLS - 6);
         // Sans sections : tout est franchissable et dans la zone.
-        assert!(calculer(&vec![0; CELLS], None, None, &[]).iter().all(|&x| x == P_ZOMBIE | P_PIETON));
+        assert!(calculer(&vec![0; CELLS], None, None, &[], None).iter().all(|&x| x == P_ZOMBIE | P_PIETON));
     }
 
     #[test]
@@ -236,13 +280,13 @@ mod tests {
         occ[4] = OCC_SEA;
         let mut exclues = Bitmap { words: vec![0; BITMAP_LEN / 8] };
         exclues.words[0] |= 1 << 4;
-        let debout = calculer(&occ, None, Some(&exclues), &[4, 1, 2, 3, CELLS as u32]);
+        let debout = calculer(&occ, None, Some(&exclues), &[4, 1, 2, 3, CELLS as u32], None);
         let terre = P_ZOMBIE | P_PIETON | P_TABLIER;
         assert_eq!(debout[..5], [P_ZOMBIE | P_PIETON, terre, terre, terre, P_ZOMBIE | P_TABLIER]);
         assert!(constructible(debout[1]), "on bâtit sur un pont, comme avant");
-        let detruit = calculer(&occ, None, Some(&exclues), &[]);
+        let detruit = calculer(&occ, None, Some(&exclues), &[], None);
         assert_eq!(detruit[..5], [P_ZOMBIE | P_PIETON, P_EAU, P_ZOMBIE | P_EAU | P_PIETON, P_ZOMBIE | P_EAU, P_EAU]);
-        assert_eq!((1..5).map(|k| sans_tablier(occ[k])).collect::<Vec<_>>(), detruit[1..5]);
+        assert_eq!((1..5).map(|k| sans_tablier(occ[k], true)).collect::<Vec<_>>(), detruit[1..5]);
     }
 
     #[test]
@@ -253,7 +297,7 @@ mod tests {
         let tablier: Vec<u32> = (90..130).map(|i| (10 * GRID + i) as u32).collect();
         let mut franchissable = constructibles(&vec![P_PIETON; CELLS]);
         franchissable.words[150 >> 6] &= !(1 << (150 & 63));
-        let passage = calculer(&occ, Some(&franchissable), None, &tablier);
+        let passage = calculer(&occ, Some(&franchissable), None, &tablier, None);
         let e = estran(&occ, &passage, &relief, 400);
         assert!(!e.iter().any(|&(k, _)| tablier.contains(&k)));
         assert_eq!(e.len(), 70 * GRID - 1 - 30, "moins les 30 cases de grève sous le pont");
@@ -283,7 +327,7 @@ mod tests {
         let mut franchissable = constructibles(&vec![P_PIETON; CELLS]);
         // Le mur : la case (150, 0) seulement.
         franchissable.words[150 >> 6] &= !(1 << (150 & 63));
-        let passage = calculer(&occ, Some(&franchissable), None, &[]);
+        let passage = calculer(&occ, Some(&franchissable), None, &[], None);
         (occ, passage, relief)
     }
 
@@ -311,9 +355,36 @@ mod tests {
     #[test]
     fn passage_de_l_estran() {
         let t = P_ZOMBIE | P_PIETON;
-        assert_eq!(passage_estran(t, 0, true), P_ZOMBIE | P_EAU);
-        assert_eq!(passage_estran(P_ZOMBIE, 0, false), P_ZOMBIE, "une case à terre garde son passage");
-        assert_eq!(passage_estran(P_EAU, OCC_SEA, false), P_ZOMBIE | P_PIETON);
-        assert_eq!(passage_estran(P_EAU, OCC_SEA | OCC_WATER, false), P_ZOMBIE | P_EAU | P_PIETON);
+        assert_eq!(passage_estran(t, 0, true, true), P_ZOMBIE | P_EAU);
+        assert_eq!(passage_estran(P_ZOMBIE, 0, true, false), P_ZOMBIE, "une case à terre garde son passage");
+        assert_eq!(passage_estran(P_EAU, OCC_SEA, true, false), P_ZOMBIE | P_PIETON);
+        let ruisseau = |gue| passage_estran(P_EAU, OCC_SEA | OCC_WATER, gue, false);
+        assert_eq!([true, false].map(ruisseau), [P_ZOMBIE | P_EAU | P_PIETON, P_ZOMBIE | P_EAU]);
+    }
+
+    #[test]
+    fn on_passe_a_gue_les_seuls_cours_d_eau_etroits() {
+        let mut occ = vec![0u8; CELLS];
+        for t in 0..GRID {
+            // Un ruisseau de 2 m en biais, un canal de 4 m et un fleuve de 40 m d'ouest en est ; un fossé au bord de la
+            // tile, dont l'autre rive est chez la voisine.
+            occ[t * GRID + t] = OCC_WATER;
+            for j in [100, 101].into_iter().chain(300..320) {
+                occ[j * GRID + t] = OCC_WATER;
+            }
+            occ[t * GRID + GRID - 1] = OCC_WATER;
+        }
+        let g = gues(&occ, 6.0);
+        assert!(g.get(50, 50) && g.get(250, 250), "le ruisseau");
+        assert!(g.get(400, 100) && g.get(400, 101), "le canal");
+        assert!((300..320).all(|j| !g.get(400, j)), "le fleuve");
+        assert!(!g.get(GRID - 1, 200) && !g.get(400, 200), "ni le bord de la tile, ni la terre");
+        assert!(!gues(&occ, 3.0).get(400, 100), "un gué plus court");
+        // Les piétons y passent, lentement ; ailleurs, les zombies seuls.
+        let p = calculer(&occ, None, None, &[], Some(&g));
+        assert_eq!(p[100 * GRID + 400], P_ZOMBIE | P_EAU | P_PIETON);
+        assert_eq!(p[310 * GRID + 400], P_ZOMBIE | P_EAU);
+        assert_eq!(sans_tablier(OCC_WATER, false), P_ZOMBIE | P_EAU);
+        assert_eq!([OCC_WATER, OCC_WATER | OCC_SEA, OCC_SALT, 0].map(eau_douce), [true, false, false, false]);
     }
 }
