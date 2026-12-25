@@ -2043,7 +2043,8 @@ fn nucleaire_tir_et_degats() {
 #[test]
 fn coupures_par_tile() {
     use beta1_common::protocol::{
-        CoupuresTile, CratereVue, MAX_TABLIERS_PONT, MAX_TILES_COUPURES, PONT_DETRUIT, PONT_ENDOMMAGE, PontVue,
+        CoupuresTile, CratereVue, MAX_EPAVES_TILE, MAX_TABLIERS_PONT, MAX_TILES_COUPURES, PONT_DETRUIT, PONT_ENDOMMAGE,
+        PontVue,
     };
     let pont = |local, etat, n: usize| PontVue { local, etat, tabliers: (0..n as u64).map(|k| 7 << 40 | k).collect() };
     let t = |ix, n: usize| CoupuresTile {
@@ -2051,6 +2052,8 @@ fn coupures_par_tile() {
         crateres: (0..n).map(|k| CratereVue { local: [k as f32, -3.5], rayon: 1.7, coupe: k % 2 == 0 }).collect(),
         ponts: (0..n % 3).map(|k| pont([12.0, k as f32], PONT_ENDOMMAGE + (k % 2) as u8, 3 * k)).collect(),
         voies: (0..n % 4).map(|k| [k as f32, 7.25]).collect(),
+        epaves_degagees: (0..n as u32).map(|k| 3 * k).collect(),
+        barrages: (0..n % 5).map(|k| [-8.5, k as f32]).collect(),
     };
     let tiles = vec![t(146, 0), t(147, 5), t(148, 40)];
     let m = ServerMessage::Coupures { tick: 9, tiles: tiles.clone() };
@@ -2069,6 +2072,12 @@ fn coupures_par_tile() {
     refuse(ServerMessage::Coupures { tick: 1, tiles: vec![cratere([0.0, f32::NAN], 2.0)] });
     refuse(ServerMessage::Coupures { tick: 1, tiles: vec![cratere([900.0, 0.0], 2.0)] });
     refuse(ServerMessage::Coupures { tick: 1, tiles: vec![CoupuresTile { voies: vec![[0.0, 502.0]], ..t(146, 0) }] });
+    refuse(ServerMessage::Coupures {
+        tick: 1,
+        tiles: vec![CoupuresTile { barrages: vec![[0.0, 502.0]], ..t(146, 0) }],
+    });
+    let trop = (0..=MAX_EPAVES_TILE as u32).collect();
+    refuse(ServerMessage::Coupures { tick: 1, tiles: vec![CoupuresTile { epaves_degagees: trop, ..t(146, 0) }] });
     let seul = |etat, n| {
         let tiles = vec![CoupuresTile { ponts: vec![pont([0.0, 0.0], etat, n)], ..t(146, 0) }];
         ServerMessage::Coupures { tick: 1, tiles }

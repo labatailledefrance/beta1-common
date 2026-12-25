@@ -39,6 +39,7 @@ pub mod codec;
 pub mod communes;
 pub mod crateres;
 pub mod emprise;
+pub mod epaves;
 mod fichier;
 pub mod formation;
 pub mod fragments;

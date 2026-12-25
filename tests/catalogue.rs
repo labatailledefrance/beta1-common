@@ -7,13 +7,14 @@ use beta1_common::catalogue::{
     Essence, Extinction, FormationInitiale, Fret, Gabarit, GroupeInitial, Groupes, Hopital, IdAeronef, IdArme, IdBombe,
     IdCombustible, IdConstruction, IdFormation, IdItineraire, IdNavire, IdRecette, IdRegiment, IdRessource, IdTrain,
     IdUnite, IdZombie, Instruction, Inventaire, LONGUEUR_VOITURE_MAX, LargageEau, LargageFret, LienMer, Logement,
-    MAX_EFFECTIF_FORMATION, MAX_POCHES, Motorisation, MunitionArme, NavireInitial, Obstacle, Oceans, PartEssence,
-    Passage, Plan, PocheInitiale, PontDuGenie, PontEnvol, Porte, Propulsion, Provisions, Ravitailleur, Recette,
-    Redemarrage, Regiment, ReglesColons, ReglesCrateres, ReglesEaux, ReglesFeu, ReglesGravats, ReglesSante, Remise,
-    Reparation, Repas, Scenario, SiteInitial, SnleInitial, Solidite, SousEtage, StocksLieux, SurchargeMaree,
-    Terrassement, Textes, TirIndirect, Traitement, Travaux, TypeAeronef, TypeArme, TypeBombe, TypeCombustible,
-    TypeConstruction, TypeConteneur, TypeEmballage, TypeEssence, TypeFormation, TypeLieu, TypeNavire, TypeOuvrage,
-    TypePeuplement, TypeRessource, TypeTrain, TypeUnite, TypeZombie, UniteCompte, VoilureFixe, Voiture, VueDeNuit,
+    MAX_EFFECTIF_FORMATION, MAX_POCHES, ModeleEpave, Motorisation, MunitionArme, NavireInitial, Obstacle, Oceans,
+    PartEssence, Passage, Plan, PocheInitiale, PontDuGenie, PontEnvol, Porte, Propulsion, Provisions, Ravitailleur,
+    Recette, Redemarrage, Regiment, ReglesColons, ReglesCrateres, ReglesEaux, ReglesEpaves, ReglesFeu, ReglesGravats,
+    ReglesSante, Remise, Reparation, Repas, Scenario, SiteInitial, SnleInitial, Solidite, SousEtage, StocksLieux,
+    SurchargeMaree, Terrassement, Textes, TirIndirect, Traitement, Travaux, TypeAeronef, TypeArme, TypeBombe,
+    TypeCombustible, TypeConstruction, TypeConteneur, TypeEmballage, TypeEssence, TypeFormation, TypeLieu, TypeNavire,
+    TypeOuvrage, TypePeuplement, TypeRessource, TypeTrain, TypeUnite, TypeZombie, UniteCompte, VoilureFixe, Voiture,
+    VueDeNuit,
 };
 use beta1_common::emprise::{Emprise, genent};
 use beta1_common::geo::{Pos, TileId};
@@ -29,6 +30,29 @@ const ABRI: Abri = Abri { menace: 1.0, rayon_menace: 60.0, pertes: 0.5, portee: 
 const GRAVATS: ReglesGravats = ReglesGravats { etalement: 0.3, hauteur: 1.5, cout: 40 };
 /// Règles des cratères (B-05).
 const EAUX: ReglesEaux = ReglesEaux { gue: 6.0, allure: 0.4 };
+
+/// Règles des épaves (B-05), avec un seul modèle.
+fn epaves() -> ReglesEpaves {
+    let modele = |modele: &str, poids| ModeleEpave {
+        modele: modele.into(),
+        longueur: 4.0,
+        largeur: 1.75,
+        hauteur: 1.5,
+        poids,
+        pieces: 1,
+    };
+    ReglesEpaves {
+        ecart: 40.0,
+        parts: [0.3, 0.3, 0.25, 0.2, 0.05, 0.0],
+        travers: 0.02,
+        largeur_min: 5.0,
+        libre: 1.6,
+        empiete: 1.0,
+        cout: 4,
+        ressource: IdRessource(5),
+        modeles: vec![modele("epave-citadine", 9), modele("epave-berline", 5)],
+    }
+}
 const CRATERES: ReglesCrateres = ReglesCrateres { profondeur: 0.4, levre: 0.1, etendue: 1.6, bande: 12.0 };
 /// Règles des colons (A-15).
 const COLONS: ReglesColons = ReglesColons {
@@ -810,6 +834,7 @@ fn contenu() -> Contenu {
         gravats: Some(GRAVATS),
         crateres: Some(CRATERES),
         eaux: Some(EAUX),
+        epaves: Some(epaves()),
         colons: Some(COLONS),
         oceans: Some(oceans()),
         // Un port, plus gardé s'il est de commerce, tenu par la légion seule ; un camp d'entraînement.
@@ -1146,7 +1171,7 @@ fn aller_retour() {
     assert_eq!(d.constructions()[2].obstacle, Obstacle { cout: 4, traversee: Some(0.2) });
     assert_eq!([0, 1, 2].map(|k| d.constructions()[k].depot), [None, Some(40.0), None]);
     assert_eq!([0, 1, 2].map(|k| d.constructions()[k].terrassement), [Some(TRANCHEE), None, None]);
-    assert_eq!(d.eaux(), Some(&EAUX));
+    assert_eq!((d.eaux(), d.epaves()), (Some(&EAUX), Some(&epaves())));
     // Une personne vaut un bâtisseur ; un engin du génie, plusieurs.
     assert_eq!([0, 2].map(|k| d.unite(IdUnite(k)).map(|u| u.bras())), [Some(1), Some(10)]);
     // Franchissable et plus haute que l'œil, elle passe par-dessus les autres : plus rien ne se gêne.
@@ -1321,6 +1346,11 @@ fn refus() {
         |c| c.crateres = Some(ReglesCrateres { etendue: 1.0, ..CRATERES }),
         |c| c.eaux = Some(ReglesEaux { gue: -1.0, ..EAUX }),
         |c| c.eaux = Some(ReglesEaux { allure: 0.0, ..EAUX }),
+        // Épaves les unes sur les autres, part de plus d'une, sans modèle, d'une ressource inconnue.
+        |c| c.epaves = Some(ReglesEpaves { ecart: 1.0, ..epaves() }),
+        |c| c.epaves = Some(ReglesEpaves { parts: [1.5; 6], ..epaves() }),
+        |c| c.epaves = Some(ReglesEpaves { modeles: vec![], ..epaves() }),
+        |c| c.epaves = Some(ReglesEpaves { ressource: IdRessource(60), ..epaves() }),
         |c| c.crateres = Some(ReglesCrateres { bande: f32::NAN, ..CRATERES }),
         // Colons sans logement, trajet plus court que la ligne droite, vivres inconnus, trop à bord.
         |c| c.colons = Some(ReglesColons { surface: 0.0, ..COLONS }),
