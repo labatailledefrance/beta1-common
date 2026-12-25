@@ -58,10 +58,11 @@
 //!
 //! La logistique (G-03, D-03, D-05) : un véhicule qui a du fret reçoit l'ordre
 //! [`Consigne::Charger`] (charger à un dépôt, décharger à un dépôt, en un point
-//! ou auprès d'une unité). Le client reçoit la cargaison des unités qu'il suit
+//! ou auprès d'une unité, ou tout garder à bord). Le client reçoit la cargaison des unités qu'il suit
 //! quand elle change ([`ServerMessage::Cargaisons`]), sa part emballée comprise
 //! ([`Consigne::Emballer`], [`Consigne::Deballer`]), et, comme tous les autres,
-//! les alertes communes ([`ServerMessage::Alertes`], D-04).
+//! les alertes communes ([`ServerMessage::Alertes`], D-04). Il peut demander où il reste d'une
+//! ressource dans le monde entier ([`ClientMessage::Chercher`]).
 //!
 //! Le dépannage (SYSTEMES, véhicules) : un dépanneur ramène un véhicule immobilisé à l'atelier
 //! ([`Consigne::Depanner`]) ; qui remorque qui est dans l'état des véhicules ([`Attelage`]), la
@@ -107,6 +108,8 @@ mod haute_mer;
 pub use haute_mer::*;
 mod fret;
 pub use fret::*;
+mod recherche;
+pub use recherche::*;
 mod trains;
 pub use trains::*;
 mod zombies;
@@ -273,6 +276,12 @@ pub enum ClientMessage {
         vote: u32,
         /// Pour (`true`) ou contre.
         pour: bool,
+    },
+    /// Ressource que ce client cherche (D-05), indice dans celles du catalogue ; `None` : plus aucune. Tant qu'il la
+    /// cherche, il reçoit ce qu'il en reste ([`ServerMessage::Trouvailles`]).
+    Chercher {
+        /// La ressource.
+        ressource: Option<u16>,
     },
 }
 
@@ -494,6 +503,14 @@ pub enum ServerMessage {
         /// Constructions, numéros strictement croissants, [`MAX_INSTALLATIONS`] au plus.
         installations: Vec<InstallationVue>,
     },
+    /// Ce qu'il reste, partout, de la ressource que ce client cherche ([`ClientMessage::Chercher`]) ; à la demande, puis
+    /// quand cela change, une fois toutes les deux secondes au plus.
+    Trouvailles {
+        /// Tick de cet état.
+        tick: u64,
+        /// Ce qu'il en reste.
+        trouvailles: Trouvailles,
+    },
     /// État du feu des tiles proches de la vue qui ont changé depuis le dernier envoi
     /// (ou qu'il n'a jamais reçues) ; une tile absente est inchangée.
     Feux {
@@ -646,6 +663,7 @@ const C_SUIVRE: u8 = 4;
 const C_ORDRE_FORMATION: u8 = 5;
 const C_DEMANDER: u8 = 6;
 const C_VOTER: u8 = 7;
+const C_CHERCHER: u8 = 8;
 const S_WELCOME: u8 = 1;
 const S_REJECTED: u8 = 2;
 const S_STATE: u8 = 3;
@@ -685,6 +703,7 @@ const S_TRAVERSEES: u8 = 36;
 const S_CALES: u8 = 37;
 const S_CARTE_METEO: u8 = 38;
 const S_INSTALLATIONS: u8 = 39;
+const S_TROUVAILLES: u8 = 40;
 /// Zones de projection valides (bits de [`Depart::zones`]).
 const ZONES_VALIDES: u8 = (1 << crate::geo::ZONES.len()) - 1;
 
@@ -725,6 +744,7 @@ codec_enum!(ClientMessage {
     C_SUIVRE => Suivre { unites: Suite<MAX_SUIVIES> },
     C_DEMANDER => Demander(demande: Lui),
     C_VOTER => Voter { vote: Varint, pour: Booleen },
+    C_CHERCHER => Chercher { ressource: Peut<U16> },
 });
 
 impl ServerMessage {
@@ -815,6 +835,7 @@ codec_enum!(ServerMessage {
     S_CALES => Cales { tick: U64, navires: Croissants<Lui, MAX_CALES> },
     S_CARTE_METEO => CarteMeteo { tick: U64, carte: Lui },
     S_INSTALLATIONS => Installations { tick: U64, installations: Numerotes<MAX_INSTALLATIONS> },
+    S_TROUVAILLES => Trouvailles { tick: U64, trouvailles: Lui },
 });
 
 /// Réponse du serveur au premier message d'un client ; `heure` : heure UTC du

@@ -1706,6 +1706,87 @@ fn munitions_en_vol() {
 }
 
 #[test]
+fn recherche_d_une_ressource() {
+    use beta1_common::protocol::{DepotVue, EndroitVu, FosseVue, Garde, MAX_ENDROITS, Trouvailles};
+    for ressource in [None, Some(0), Some(u16::MAX)] {
+        let m = ClientMessage::Chercher { ressource };
+        assert_eq!(ClientMessage::decode(&m.encode()), Ok(m));
+    }
+    // Un navire peut être en haute mer, hors de toute tile.
+    let ou = |garde| (!matches!(garde, Garde::Cale(_))).then_some(BREST);
+    let endroit = |garde, quantite, ferme| EndroitVu { garde, pos: ou(garde), quantite, ferme };
+    let t = Trouvailles::nouvelles(
+        12,
+        vec![
+            endroit(Garde::Mairie(40), 9000.0, true),
+            endroit(Garde::Depot(3), 500.0, false),
+            endroit(Garde::Vehicule(7), 0.0, false),
+            endroit(Garde::Cale(9), 2500.0, false),
+            endroit(Garde::Fosse(4), 500.0, false),
+        ],
+    );
+    // Ceux où l'on peut en prendre d'abord, du plus gros au plus petit ; les vides ne comptent pas.
+    let ordre: Vec<Garde> = t.gros.iter().map(|e| e.garde).collect();
+    assert_eq!(ordre, [Garde::Cale(9), Garde::Depot(3), Garde::Fosse(4), Garde::Mairie(40)]);
+    assert_eq!((t.ressource, t.total, t.ferme, t.endroits), (12, 3500.0, 9000.0, 4));
+    let m = |trouvailles| ServerMessage::Trouvailles { tick: 9, trouvailles };
+    let b = m(t.clone()).encode();
+    assert_eq!(ServerMessage::decode(&b), Ok(m(t.clone())));
+    for n in 0..b.len() {
+        assert!(ServerMessage::decode(&b[..n]).is_err());
+    }
+    // Plus d'endroits qu'il n'en tient : les plus gros, et le compte de tous.
+    let beaucoup = |n: u32| (0..n).map(|k| endroit(Garde::Depot(k), 1.0 + k as f32, false)).collect();
+    let n = MAX_ENDROITS as u32 + 10;
+    let plein = Trouvailles::nouvelles(1, beaucoup(n));
+    assert_eq!((plein.gros.len(), plein.endroits, plein.gros[0].garde), (MAX_ENDROITS, n, Garde::Depot(n - 1)));
+    assert_eq!(ServerMessage::decode(&m(plein.clone()).encode()), Ok(m(plein.clone())));
+    // Un endroit de trop, ou plus d'endroits montrés que comptés.
+    let mut trop = plein.clone();
+    trop.gros.push(plein.gros[0]);
+    assert!(ServerMessage::decode(&m(trop).encode()).is_err());
+    assert!(ServerMessage::decode(&m(Trouvailles { endroits: 1, ..t }).encode()).is_err());
+    // Ce qui garde les stocks d'un dépôt.
+    let depot = DepotVue {
+        numero: 5,
+        pos: BREST,
+        rayon: 40.0,
+        stocks: vec![],
+        emballes: vec![],
+        conteneurs: vec![],
+        mairie: false,
+        ferme: false,
+        ruine: None,
+        navire: None,
+        fosse: None,
+    };
+    let fosse = Some(FosseVue { corps: 1, capacite: 500 });
+    let gardes = [
+        depot.clone(),
+        DepotVue { mairie: true, ..depot.clone() },
+        DepotVue { fosse, ..depot.clone() },
+        DepotVue { navire: Some(9), ..depot },
+    ];
+    let attendues = [Garde::Depot(5), Garde::Mairie(5), Garde::Fosse(5), Garde::Cale(9)];
+    assert_eq!(gardes.each_ref().map(Garde::du_depot), attendues);
+    // Plus rien nulle part.
+    let rien = m(Trouvailles::nouvelles(1, vec![]));
+    assert_eq!(ServerMessage::decode(&rien.encode()), Ok(rien));
+}
+
+#[test]
+fn charger_et_garder_a_bord() {
+    use beta1_common::protocol::Consigne;
+    let ordre = |navette| ClientMessage::Ordre {
+        unites: vec![7],
+        consigne: Consigne::Charger { depot: 1, ressource: 12, quantite: 0.0, vers: Destination::ABord, navette },
+    };
+    assert_eq!(ClientMessage::decode(&ordre(false).encode()), Ok(ordre(false)));
+    // En navette, il faut bien décharger quelque part.
+    assert_eq!(ClientMessage::decode(&ordre(true).encode()), Err(Invalid));
+}
+
+#[test]
 fn suivre_et_itineraires() {
     use beta1_common::protocol::{
         EtatItineraire, ItineraireVue, MAX_POINTS_ITINERAIRE, MAX_POINTS_PARCOURS, MAX_SUIVIES, Parcours,
