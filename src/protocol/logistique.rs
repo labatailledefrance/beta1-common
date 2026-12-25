@@ -53,6 +53,9 @@ pub struct DepotVue {
     pub conteneurs: Vec<ConteneurVue>,
     /// Dépôt d'une mairie (LOCATIONS.md) : utilisable une fois la mairie reprise.
     pub mairie: bool,
+    /// Cette mairie a brûlé ou s'est effondrée : où poser le chantier de sa reconstruction. Rien n'y
+    /// entre et rien n'en sort d'ici là.
+    pub ruine: Option<Pos>,
     /// Soute d'aviation de ce navire (son numéro) : elle ne sert que ce qui est sur son pont.
     pub navire: Option<u32>,
     /// Dépôt d'une fosse commune (A-16) : ce qu'elle a déjà reçu.
@@ -395,17 +398,21 @@ impl Numerote for DepotVue {
     fn ecrire_reste(&self, w: &mut Writer) {
         w.pos(self.pos);
         w.f32(self.rayon);
-        // Mairie, soute d'aviation d'un navire, ou fosse commune : jamais deux à la fois.
-        match (self.navire, self.fosse) {
-            (Some(n), _) => {
+        // Soute d'aviation d'un navire, fosse commune, ou mairie, en ruine ou non : jamais deux à la fois.
+        match (self.navire, self.fosse, self.ruine) {
+            (Some(n), ..) => {
                 w.u8(2);
                 w.varint(u64::from(n));
             }
-            (None, Some(f)) => {
+            (None, Some(f), _) => {
                 w.u8(3);
                 f.ecrire(w);
             }
-            (None, None) => w.u8(u8::from(self.mairie)),
+            (None, None, Some(p)) => {
+                w.u8(4);
+                w.pos(p);
+            }
+            (None, None, None) => w.u8(u8::from(self.mairie)),
         }
         Lots::<MAX_STOCKS_DEPOT>::ecrire(w, &self.stocks);
         Croissants::<Lui, MAX_STOCKS_DEPOT>::ecrire(w, &self.emballes);
@@ -413,12 +420,13 @@ impl Numerote for DepotVue {
     }
     fn lire_reste(r: &mut Reader<'_>, numero: u32) -> Result<DepotVue> {
         let (pos, rayon) = (r.pos()?, Quantite::lire(r)?);
-        let (mut mairie, mut navire, mut fosse) = (false, None, None);
+        let (mut mairie, mut ruine, mut navire, mut fosse) = (false, None, None, None);
         match r.u8()? {
             0 => {}
             1 => mairie = true,
             2 => navire = Some(Varint::lire(r)?),
             3 => fosse = Some(FosseVue::lire(r)?),
+            4 => (mairie, ruine) = (true, Some(r.pos()?)),
             _ => return Err(Invalid),
         }
         Ok(DepotVue {
@@ -429,6 +437,7 @@ impl Numerote for DepotVue {
             emballes: Croissants::<Lui, MAX_STOCKS_DEPOT>::lire(r)?,
             conteneurs: Conteneurs::lire(r)?,
             mairie,
+            ruine,
             navire,
             fosse,
         })

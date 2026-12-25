@@ -589,6 +589,7 @@ fn ordres() {
         ClientMessage::Ordre { unites: vec![7], consigne: Consigne::Deteler },
         ClientMessage::Ordre { unites: vec![7, 8], consigne: Consigne::Eteindre { zone: BREST } },
         ClientMessage::Ordre { unites: vec![7], consigne: Consigne::Installer { zone: BREST } },
+        ClientMessage::Ordre { unites: vec![], consigne: Consigne::Mobiliser { zone: BREST, modele: 12 } },
         ClientMessage::Ordre { unites: vec![], consigne: Consigne::Demonter { construction: 70_000, annuler: false } },
         ClientMessage::Ordre { unites: vec![7], consigne: Consigne::Demonter { construction: 4, annuler: true } },
         ClientMessage::Ordre { unites: vec![8, 9, 31], consigne: Consigne::TraiterCorps { site: 70_000 } },
@@ -1316,6 +1317,7 @@ fn constructions_et_depots() {
         emballes: vec![EmballeVue { ressource: 3, caisses: 500.0, palettes: 20_000.0 }],
         conteneurs: vec![k(&[(3, 9000.0), (12, 40.0)]), k(&[(3, 9000.0)])],
         mairie: false,
+        ruine: None,
         navire: None,
         fosse: None,
     };
@@ -1327,6 +1329,7 @@ fn constructions_et_depots() {
             DepotVue { stocks: vec![], emballes: vec![], conteneurs: vec![], mairie: true, ..d(8) },
             DepotVue { navire: Some(70_000), ..d(9) },
             DepotVue { fosse: Some(FosseVue { corps: 312, capacite: 800 }), ..d(10) },
+            DepotVue { mairie: true, ruine: Some(BREST.offset([12.0, -4.0])), ..d(11) },
         ],
     };
     let b = m.encode();
