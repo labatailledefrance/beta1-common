@@ -75,6 +75,8 @@ pub struct TypeConstruction {
     pub logement: Option<Logement>,
     /// Atelier de maintenance : on y répare les véhicules (SYSTEMES, véhicules).
     pub atelier: Option<Atelier>,
+    /// Tour de guet : on y monte pour voir et tirer par-dessus les constructions.
+    pub poste: Option<Poste>,
     /// Site de traitement des corps (A-16) : incinérateur, un par commune au plus, ou fosse commune.
     pub traitement: Option<Traitement>,
     /// Remise en état (B-05) : bâtie, elle remet en état ce que couvre son emprise, puis
@@ -302,6 +304,16 @@ pub struct Atelier {
     pub rayon: f32,
 }
 
+/// Ce qu'une tour de guet a de plus qu'une autre construction (CONSTRUCTIONS.md) : on y monte
+/// ([`Consigne::Poster`](crate::protocol::Consigne::Poster)), et tant qu'elle tient, les zombies n'y mordent personne.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Poste {
+    /// Tireurs à la fois, au plus.
+    pub places: u16,
+    /// Hauteur (m) de sa plateforme : au plus la sienne.
+    pub hauteur: f32,
+}
+
 /// Ce qu'un emplacement d'avion a de plus qu'une autre construction.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Emplacement {
@@ -435,7 +447,8 @@ impl TypeConstruction {
                 | if self.logement.is_some() { 64 } else { 0 }
                 | if self.atelier.is_some() { 128 } else { 0 }
                 | if self.terrassement.is_some() { 256 } else { 0 }
-                | if self.pont.is_some() { 512 } else { 0 },
+                | if self.pont.is_some() { 512 } else { 0 }
+                | if self.poste.is_some() { 1024 } else { 0 },
         );
         if let Some(e) = self.emplacement {
             w.f32(e.portee);
@@ -452,6 +465,10 @@ impl TypeConstruction {
         if let Some(a) = self.atelier {
             w.u16(a.postes);
             w.f32(a.rayon);
+        }
+        if let Some(p) = self.poste {
+            w.u16(p.places);
+            w.f32(p.hauteur);
         }
         if let Some(t) = self.traitement {
             t.ecrire(w);
@@ -509,7 +526,7 @@ impl TypeConstruction {
         let duree = fini(r)?;
         let portee_materiaux = fini(r)?;
         let drapeaux = r.u16()?;
-        if drapeaux & !1023 != 0 {
+        if drapeaux & !2047 != 0 {
             return Err(Invalid);
         }
         let emplacement = if drapeaux & 2 != 0 {
@@ -538,6 +555,12 @@ impl TypeConstruction {
         if atelier.is_some_and(|a| a.postes == 0 || a.rayon <= 0.0) {
             return Err(Invalid);
         }
+        let poste = if drapeaux & 1024 != 0 { Some(Poste { places: r.u16()?, hauteur: fini(r)? }) } else { None };
+        // Une plateforme sur une construction qui se dresse et que l'on ne traverse pas.
+        let porte = |p: Poste| p.places > 0 && p.hauteur > 0.0 && p.hauteur <= hauteur && drapeaux & 1 == 0;
+        if !poste.is_none_or(porte) {
+            return Err(Invalid);
+        }
         let traitement = if drapeaux & 8 != 0 { Some(Traitement::lire(r, c)?) } else { None };
         let terrassement = if drapeaux & 256 != 0 { Some(Terrassement::lire(r)?) } else { None };
         // Des flancs qui tiennent dans sa largeur, et le passage fermé : on ne le franchit pas sans s'y entasser.
@@ -562,9 +585,11 @@ impl TypeConstruction {
         if depot.is_some_and(|rayon| rayon <= 0.0) {
             return Err(Invalid);
         }
-        // Ni une remise en état, ni un terrassement, ni un pont ne s'empile ; on passe sur un pont, qui n'est rien d'autre.
+        // Ni une remise en état, ni un terrassement, ni un pont, ni une tour ne s'empile ; on passe sur un pont, qui n'est
+        // rien d'autre.
+        let au_sol = remise.is_some() || terrassement.is_some() || pont.is_some() || poste.is_some();
         let valide = solide
-            && (niveaux == 1 || (remise.is_none() && terrassement.is_none() && pont.is_none()))
+            && (niveaux == 1 || !au_sol)
             && (pont.is_none() || (drapeaux & 1 != 0 && remise.is_none()))
             && [longueur, largeur, hauteur].iter().all(|v| *v > 0.0)
             && (1..=MAX_NIVEAUX).contains(&niveaux)
@@ -595,6 +620,7 @@ impl TypeConstruction {
             hopital,
             logement,
             atelier,
+            poste,
             traitement,
             remise,
             solidite,

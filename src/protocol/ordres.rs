@@ -304,6 +304,12 @@ pub enum Consigne {
         /// Identifiant du bâtiment (BD TOPO, celui de la tile).
         batiment: u64,
     },
+    /// Monter à une tour de guet bâtie ([`Poste`](crate::catalogue::Poste)), et y rester : les unités à pied seulement,
+    /// jusqu'à ses places ; les autres attendent au pied. Un autre ordre que `Tenir` les en fait descendre.
+    Poster {
+        /// Numéro de la construction.
+        construction: u32,
+    },
     /// Un aéronef patrouille ce circuit à sa hauteur de croisière, jusqu'à sa réserve de
     /// carburant ; plusieurs aéronefs s'y espacent. Un navire le parcourt sans fin, là où
     /// la mer le porte. Les unités au sol l'ignorent.
@@ -607,6 +613,7 @@ impl Consigne {
             Consigne::Embarquer { .. } => CONSIGNE_EMBARQUER,
             Consigne::Debarquer => CONSIGNE_DEBARQUER,
             Consigne::Entrer { .. } => CONSIGNE_ENTRER,
+            Consigne::Poster { .. } => CONSIGNE_POSTER,
             Consigne::Patrouiller(_) => CONSIGNE_PATROUILLER,
             Consigne::Frapper { .. } => CONSIGNE_FRAPPER,
             Consigne::Construire { .. } => CONSIGNE_CONSTRUIRE,
@@ -766,8 +773,11 @@ pub const CONSIGNE_PRODUIRE: u8 = 33;
 /// Genre de [`Consigne::Fret`].
 pub const CONSIGNE_FRET: u8 = 34;
 
-/// Genre de [`Consigne::RemettreEnRoute`] (le plus grand).
+/// Genre de [`Consigne::RemettreEnRoute`].
 pub const CONSIGNE_REMETTRE_EN_ROUTE: u8 = 35;
+
+/// Genre de [`Consigne::Poster`] (le plus grand).
+pub const CONSIGNE_POSTER: u8 = 36;
 
 pub(super) const VERS_DEPOT: u8 = 0;
 
@@ -863,6 +873,7 @@ impl Codec for Consigne {
             | Consigne::Decontaminer { zone: p } => w.pos(*p),
             Consigne::Embarquer { vehicule: n }
             | Consigne::Depanner { vehicule: n }
+            | Consigne::Poster { construction: n }
             | Consigne::TraiterCorps { site: n }
             | Consigne::Rattacher { formation: n }
             | Consigne::Transvaser { vers: n } => w.varint(u64::from(*n)),
@@ -1016,6 +1027,7 @@ impl Codec for Consigne {
                 Consigne::Deballer { depot: Varint::lire(r)?, ressource: r.u16()?, quantite: Quantite::lire(r)? }
             }
             CONSIGNE_TRANSVASER => Consigne::Transvaser { vers: Varint::lire(r)? },
+            CONSIGNE_POSTER => Consigne::Poster { construction: Varint::lire(r)? },
             CONSIGNE_DEMONTER => {
                 let construction = Varint::lire(r)?;
                 let annuler = match r.u8()? {
