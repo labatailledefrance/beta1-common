@@ -72,7 +72,7 @@ pub use unites::*;
 pub use vue::VueDeNuit;
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 54;
+pub const FORMAT: u8 = 55;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Identifiant d'objet ou de mod : minuscules ASCII, chiffres, tirets, commence par une lettre.
@@ -526,6 +526,10 @@ impl Catalogue {
     /// Type d'unité ; l'indice vient du catalogue lui-même.
     pub fn unite(&self, id: IdUnite) -> Option<&TypeUnite> {
         self.contenu.unites.get(id.0 as usize)
+    }
+    /// Ce type d'unité est un véhicule.
+    pub fn est_vehicule(&self, id: IdUnite) -> bool {
+        self.unite(id).is_some_and(|t| t.vehicule.is_some())
     }
     /// Plans, triés par identifiant.
     pub fn plans(&self) -> &[Plan] {

@@ -632,6 +632,7 @@ fn contenu() -> Contenu {
                 passagers: 30,
                 vehicules: 4,
                 embarcations: 0,
+                lits: 0,
                 embarcation: true,
                 portee_bruit: 1500.0,
                 chargement: 300.0,
@@ -651,6 +652,7 @@ fn contenu() -> Contenu {
                 passagers: 450,
                 vehicules: 40,
                 embarcations: 2,
+                lits: 69,
                 embarcation: false,
                 portee_bruit: 3000.0,
                 chargement: 0.0,
@@ -855,7 +857,7 @@ fn contenu() -> Contenu {
                 groupes: None,
                 recettes: vec![],
                 arrivages: Some(Arrivages { periode: 1.2e6, stocks: vec![(IdRessource(2), 5e5)] }),
-                escale: Some(Escale { portee: 3000.0, debit: 100.0 }),
+                escale: Some(Escale { portee: 3000.0, debit: 100.0, passages: 60.0 }),
             },
             TypeLieu {
                 id: "port".into(),
@@ -976,10 +978,11 @@ fn seule_une_centrale_se_redemarre() {
     assert!(!avec(1, &|t| t.redemarrage = Some(Redemarrage { ressource: IdRessource(99), ..r })));
     assert!(!avec(0, &|t| t.groupes = Some(Groupes { ressource: IdRessource(2), par_heure: -1.0 })));
     // Une base navale a son port, comme les ports ; on y mouille à une distance, et on y charge à un débit.
-    let e = Escale { portee: 3000.0, debit: 100.0 };
+    let e = Escale { portee: 3000.0, debit: 100.0, passages: 60.0 };
     assert!(avec(0, &|t| t.escale = Some(e)));
     assert!(!avec(3, &|t| t.escale = Some(Escale { portee: 0.0, ..e })));
     assert!(!avec(3, &|t| t.escale = Some(Escale { debit: f32::INFINITY, ..e })));
+    assert!(!avec(3, &|t| t.escale = Some(Escale { passages: 0.0, ..e })));
 }
 
 #[test]

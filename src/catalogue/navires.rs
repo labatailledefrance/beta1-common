@@ -31,6 +31,8 @@ pub struct TypeNavire {
     pub vehicules: u16,
     /// Embarcations à bord au plus (radier), mises à l'eau par `Debarquer`.
     pub embarcations: u16,
+    /// Lits de son hôpital de bord (A-18), avec de quoi opérer ; 0 : il n'en a pas.
+    pub lits: u16,
     /// Engin de débarquement : il s'échoue sur l'estran pour débarquer ses unités, et se
     /// met à l'eau depuis le radier d'un autre navire.
     pub embarcation: bool,
@@ -120,7 +122,7 @@ impl TypeNavire {
         ] {
             w.f32(v);
         }
-        for v in [self.passagers, self.vehicules, self.embarcations] {
+        for v in [self.passagers, self.vehicules, self.embarcations, self.lits] {
             w.u16(v);
         }
         w.u8(u8::from(self.embarcation));
@@ -159,7 +161,7 @@ impl TypeNavire {
             *v = fini(r)?;
         }
         let [vitesse, virage, tirant_eau, longueur, largeur, portee_bruit, chargement, charge] = f;
-        let (passagers, vehicules, embarcations) = (r.u16()?, r.u16()?, r.u16()?);
+        let (passagers, vehicules, embarcations, lits) = (r.u16()?, r.u16()?, r.u16()?, r.u16()?);
         let embarcation = match r.u8()? {
             0 => false,
             1 => true,
@@ -224,6 +226,7 @@ impl TypeNavire {
             passagers,
             vehicules,
             embarcations,
+            lits,
             embarcation,
             portee_bruit,
             chargement,
