@@ -73,6 +73,30 @@ pub struct PocheVue {
 
 codec_struct!(PocheVue { etat: Lui, survivants: U16, jusqu_au: U64 });
 
+/// Lieux au plus dans un [`ServerMessage::Garnisons`] : environ 4 octets chacun.
+pub const MAX_GARNISONS: usize = 4096;
+
+/// Qui garde un lieu de la publication.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct GarnisonVue {
+    /// Catégorie du lieu (indice dans [`crate::lieux::CATEGORIES`]).
+    pub categorie: u8,
+    /// Son rang dans sa catégorie ([`crate::lieux::Lieux::rang`]).
+    pub rang: u32,
+    /// Combien d'unités de son emprise comptent dans sa garnison, au moins une.
+    pub nombre: u16,
+}
+
+codec_struct!(GarnisonVue { categorie: U8, rang: Varint, nombre: U16 }
+    si usize::from(categorie) < crate::lieux::CATEGORIES.len() && nombre > 0);
+
+impl Cle for GarnisonVue {
+    type Cle = (u8, u32);
+    fn cle(&self) -> (u8, u32) {
+        (self.categorie, self.rang)
+    }
+}
+
 /// Communes au plus dans un [`ServerMessage::Controle`] : environ 7 octets chacune.
 pub const MAX_COMMUNES_CONTROLE: usize = 4096;
 

@@ -66,6 +66,13 @@ pub struct Lieux {
     lieux: Vec<Lieu>,
 }
 
+impl Lieu {
+    /// Tenu d'office, sans garnison : outre-mer, que ses habitants n'ont jamais quitté (G-06).
+    pub fn d_office(&self) -> bool {
+        self.pos.tile.zone() != 0
+    }
+}
+
 impl Lieux {
     /// Trie et dédoublonne (même catégorie, tile et nom) ; refuse une catégorie inconnue, un nom trop long.
     pub fn new(mut lieux: Vec<Lieu>) -> Result<Lieux> {
@@ -90,6 +97,24 @@ impl Lieux {
     /// Lieux, dans l'ordre.
     pub fn lieux(&self) -> &[Lieu] {
         &self.lieux
+    }
+
+    /// Rang d'un lieu, par son indice : sa catégorie, et combien de lieux de celle-ci le précèdent. Le même
+    /// au serveur et au client, que le scénario ait posé les siens ou non (hors de ses catégories).
+    pub fn rang(&self, indice: usize) -> Option<(u8, u32)> {
+        let categorie = self.lieux.get(indice)?.categorie;
+        Some((categorie, (indice - self.debut(categorie)) as u32))
+    }
+
+    /// Indice du lieu de rang `rang` dans sa catégorie : l'inverse de [`Self::rang`].
+    pub fn indice(&self, categorie: u8, rang: u32) -> Option<usize> {
+        let indice = self.debut(categorie) + rang as usize;
+        self.lieux.get(indice).filter(|l| l.categorie == categorie).map(|_| indice)
+    }
+
+    /// Indice du premier lieu de la catégorie, ou de ce qui la suit.
+    fn debut(&self, categorie: u8) -> usize {
+        self.lieux.partition_point(|l| l.categorie < categorie)
     }
 
     /// Les mêmes, avec les lieux du scénario à la place de ceux de leurs catégories ([`DU_SCENARIO`]).
@@ -166,6 +191,27 @@ mod tests {
         let l = Lieux::new(publies).and_then(|l| l.avec_scenario(vec![lieu(rang(SURVIVANTS), 370, "Mont")]));
         let noms: Vec<String> = l.iter().flat_map(|l| l.lieux()).map(|x| x.nom.clone()).collect();
         assert_eq!(noms, ["CTM", "Mont", "usine"]);
+    }
+
+    /// Le rang d'un lieu dans sa catégorie survit aux lieux que pose le scénario.
+    #[test]
+    fn rang_dans_la_categorie() {
+        let l = Lieux::new(vec![lieu(4, 1, "a"), lieu(6, 1, "b"), lieu(6, 2, "c"), lieu(13, 1, "d")]).unwrap();
+        for k in 0..4 {
+            let (c, rang) = l.rang(k).unwrap();
+            assert_eq!(l.indice(c, rang), Some(k));
+        }
+        assert_eq!((l.rang(2), l.rang(4)), (Some((6, 1)), None));
+        assert_eq!((l.indice(6, 2), l.indice(5, 0), l.indice(13, 1)), (None, None, None));
+        let avec = l.avec_scenario(vec![lieu(1, 5, "FOB")]).unwrap();
+        assert_eq!((avec.indice(6, 1), avec.lieux()[3].nom.as_str()), (Some(3), "c"));
+    }
+
+    /// Outre-mer, un lieu est tenu d'office.
+    #[test]
+    fn tenu_d_office() {
+        assert!(!lieu(4, 400, "Brest").d_office());
+        assert!(lieu(4, 3 * crate::geo::ZONE_STRIDE + 345, "Roland-Garros").d_office());
     }
 
     #[test]

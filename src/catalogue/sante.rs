@@ -164,7 +164,9 @@ regles_sante! {
         lits_hopital,
         /// Rayon où un hôpital fixe prend les blessés (m).
         rayon_hopital,
-        /// Un hôpital fixe opère s'il n'a aucun zombie à moins de cette distance (m).
+        /// Lits que tient un soignant présent dans un hôpital fixe.
+        lits_par_soignant,
+        /// Un lieu est repris s'il n'a aucun zombie à moins de cette distance (m).
         rayon_tenu,
         /// Expérience gagnée par zombie abattu.
         xp_abattu,

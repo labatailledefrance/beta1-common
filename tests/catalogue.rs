@@ -7,16 +7,16 @@ use beta1_common::catalogue::{
     FormationInitiale, Fret, Gabarit, GroupeInitial, Hopital, IdAeronef, IdArme, IdBombe, IdCombustible,
     IdConstruction, IdFormation, IdItineraire, IdNavire, IdRegiment, IdRessource, IdUnite, IdZombie, Instruction,
     Inventaire, LargageEau, LargageFret, Logement, MAX_EFFECTIF_FORMATION, MAX_POCHES, Motorisation, MunitionArme,
-    NavireInitial, Obstacle, PartEssence, Plan, PocheInitiale, PontEnvol, Provisions, Regiment, ReglesCamps,
-    ReglesColons, ReglesCrateres, ReglesCtm, ReglesFeu, ReglesGravats, ReglesSante, Remise, Reparation, Repas,
-    Scenario, SiteInitial, SnleInitial, Solidite, SousEtage, StocksLieux, SurchargeMaree, Textes, TirIndirect,
-    Traitement, TypeAeronef, TypeArme, TypeBombe, TypeCombustible, TypeConstruction, TypeConteneur, TypeEmballage,
-    TypeEssence, TypeFormation, TypeNavire, TypeOuvrage, TypePeuplement, TypeRessource, TypeUnite, TypeZombie,
-    UniteCompte, VoilureFixe, VueDeNuit,
+    NavireInitial, Obstacle, PartEssence, Plan, PocheInitiale, PontEnvol, Provisions, Regiment, ReglesColons,
+    ReglesCrateres, ReglesCtm, ReglesFeu, ReglesGravats, ReglesSante, Remise, Reparation, Repas, Scenario, SiteInitial,
+    SnleInitial, Solidite, SousEtage, StocksLieux, SurchargeMaree, Textes, TirIndirect, Traitement, TypeAeronef,
+    TypeArme, TypeBombe, TypeCombustible, TypeConstruction, TypeConteneur, TypeEmballage, TypeEssence, TypeFormation,
+    TypeLieu, TypeNavire, TypeOuvrage, TypePeuplement, TypeRessource, TypeUnite, TypeZombie, UniteCompte, VoilureFixe,
+    VueDeNuit,
 };
 use beta1_common::emprise::{Emprise, genent};
 use beta1_common::geo::{Pos, TileId};
-use beta1_common::lieux::{Lieu, Lieux};
+use beta1_common::lieux::Lieu;
 
 const YEUX: VueDeNuit = VueDeNuit { noire: 50.0, pleine_lune: 150.0 };
 
@@ -526,13 +526,7 @@ fn contenu() -> Contenu {
                         transmission: 300.0,
                         vol: 1200.0,
                         ecart_tetes: 2.0,
-                        ctm: ReglesCtm {
-                            rayon: 500.0,
-                            garnison: 10,
-                            unites: vec![IdUnite(1)],
-                            carburant: IdRessource(2),
-                            consommation: 100.0,
-                        },
+                        ctm: ReglesCtm { carburant: IdRessource(2), consommation: 100.0 },
                     }),
                 }),
                 eau: None,
@@ -793,12 +787,39 @@ fn contenu() -> Contenu {
         gravats: Some(GRAVATS),
         crateres: Some(CRATERES),
         colons: Some(COLONS),
-        camps: Some(ReglesCamps {
-            lieux: vec!["Camp de Canjuers".into(), "Camp de Coëtquidan".into()],
-            rayon: 1500.0,
-            garnison: 10,
-            unites: vec![IdUnite(1)],
-        }),
+        // Un port, plus gardé s'il est de commerce, tenu par la légion seule ; un camp d'entraînement.
+        lieux: vec![
+            TypeLieu {
+                id: "camp".into(),
+                categorie: 9,
+                noms: vec![],
+                rayon: 1500.0,
+                garnison: 10,
+                unites: vec![IdUnite(1)],
+                regiments: vec![],
+                instruction: true,
+            },
+            TypeLieu {
+                id: "grand-port".into(),
+                categorie: 6,
+                noms: vec!["naval".into(), "port de commerce".into()],
+                rayon: 500.0,
+                garnison: 100,
+                unites: vec![],
+                regiments: vec![IdRegiment(0)],
+                instruction: false,
+            },
+            TypeLieu {
+                id: "port".into(),
+                categorie: 6,
+                noms: vec![],
+                rayon: 300.0,
+                garnison: 10,
+                unites: vec![],
+                regiments: vec![IdRegiment(0)],
+                instruction: false,
+            },
+        ],
         sante: Some(ReglesSante { eau: IdRessource(2), ..ReglesSante::uniformes(IdRessource(5), 0.5) }),
         textes: vec![Textes { module: "base".into(), chemin: "locales/fr/base.ftl".into(), source: "a = b\n".into() }],
     }
@@ -834,11 +855,26 @@ fn instruction_dans_un_camp() {
     let groupe = c.formation(c.id_formation("groupe-de-combat").unwrap()).unwrap();
     let i = groupe.instruction.as_ref().unwrap();
     assert!(i.admet(IdUnite(1), 0.25) && !i.admet(IdUnite(1), 0.24) && !i.admet(IdUnite(2), 1.0));
-    // Les camps de la carte, par leur nom : un lieu d'un autre nom n'en est pas un.
-    let lieu = |nom: &str, x| Lieu { categorie: 9, pos: Pos::new(141, 6829, x, 0.0), nom: nom.into() };
-    let lieux = Lieux::new(vec![lieu("Quartier Foch", 1.0), lieu("Camp de Coëtquidan", 2.0)]).unwrap();
-    let camps: Vec<&str> = c.camps().unwrap().camps(&lieux).map(|l| l.nom.as_str()).collect();
-    assert_eq!(camps, ["Camp de Coëtquidan"]);
+}
+
+#[test]
+fn types_de_lieux_et_leurs_gardes() {
+    let c = Catalogue::new(contenu()).unwrap();
+    let type_de = |categorie, nom: &str| {
+        let l = Lieu { categorie, pos: Pos::new(141, 6829, 0.0, 0.0), nom: nom.into() };
+        c.type_lieu(&l).map(|t| t.id.as_str())
+    };
+    // Reconnu par un morceau de son nom, sans égard aux capitales ; sinon, le type courant de la catégorie.
+    assert_eq!(type_de(6, "Port de Commerce de Redon"), Some("grand-port"));
+    assert_eq!((type_de(6, "Porspaul"), type_de(6, "")), (Some("port"), Some("port")));
+    assert_eq!((type_de(9, "Camp de Canjuers"), type_de(12, "Hôpital")), (Some("camp"), None));
+    // Un port : son régiment, de tout métier, à pied. Ce régiment ne compte dans aucun autre lieu.
+    let [camp, port] = [&c.lieux()[0], &c.lieux()[2]];
+    let (chef, fusilier, vbci) = (IdUnite(0), IdUnite(1), IdUnite(2));
+    let legion = Some(IdRegiment(0));
+    assert!(c.garde(port, chef, legion) && c.garde(port, fusilier, legion));
+    assert!(!c.garde(port, fusilier, None) && !c.garde(port, vbci, legion));
+    assert!(c.garde(camp, fusilier, None) && !c.garde(camp, chef, None) && !c.garde(camp, fusilier, legion));
 }
 
 #[test]
@@ -1104,11 +1140,11 @@ fn refus() {
         |c| c.aeronefs[1].chargements[0].bombe = IdBombe(2),
         |c| c.aeronefs[1].chargements[1].id = "aasm".into(),
         |c| c.aeronefs[1].chargements[0].nombre = 0,
-        // Plusieurs têtes sans être balistique ; une charge hors bornes ; garnison d'une unité inconnue.
+        // Plusieurs têtes sans être balistique ; une charge hors bornes ; un CTM au carburant inconnu.
         |c| c.bombes[1].nucleaire.as_mut().unwrap().tetes = 2,
         |c| c.bombes[0].nucleaire = Some(ArmeNucleaire { tetes: 1, balistique: None }),
         |c| c.bombes[1].nucleaire.as_mut().unwrap().tetes = 17,
-        |c| c.bombes[2].nucleaire.as_mut().unwrap().balistique.as_mut().unwrap().ctm.unites = vec![IdUnite(99)],
+        |c| c.bombes[2].nucleaire.as_mut().unwrap().balistique.as_mut().unwrap().ctm.carburant = IdRessource(99),
         |c| c.combustibles[0].seuils_allumage = [0.0, 5.0],
         // Cratère négatif ; ouvrages de même charge, seuils inversés, non triés.
         |c| c.bombes[0].charge.cratere = Some(-1.0),
@@ -1273,11 +1309,16 @@ fn refus() {
             c.formations[2].instruction = c.formations[1].instruction.take();
             c.formations[1].membres[2] = IdUnite(2);
         },
-        // Camps : dans le désordre, sans emprise, garnison de personne ou d'un type inconnu.
-        |c| c.camps.as_mut().unwrap().lieux.reverse(),
-        |c| c.camps.as_mut().unwrap().rayon = 0.0,
-        |c| c.camps.as_mut().unwrap().unites.clear(),
-        |c| c.camps.as_mut().unwrap().unites = vec![IdUnite(9)],
+        // Types de lieux : catégorie inconnue, noms dans le désordre, vides ou en capitales, sans emprise,
+        // gardé par un véhicule ou un régiment inconnu, deux sans nom dans la même catégorie.
+        |c| c.lieux[0].categorie = 14,
+        |c| c.lieux[1].noms.reverse(),
+        |c| c.lieux[1].noms[0].clear(),
+        |c| c.lieux[1].noms[1] = "Naval".into(),
+        |c| c.lieux[0].rayon = 0.0,
+        |c| c.lieux[0].unites = vec![IdUnite(9)],
+        |c| c.lieux[2].regiments = vec![IdRegiment(9)],
+        |c| c.lieux[1].noms.clear(),
         |c| c.scenarios[0].formations[0].modele = IdFormation(3),
         |c| c.scenarios[0].formations[0].regiment = Some(IdRegiment(1)),
         |c| c.scenarios[0].formations[0].navire = Some(2),
