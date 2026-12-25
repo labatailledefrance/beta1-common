@@ -591,6 +591,11 @@ fn ordres() {
         ClientMessage::Ordre { unites: vec![7], consigne: Consigne::Installer { zone: BREST } },
         ClientMessage::Ordre { unites: vec![], consigne: Consigne::Mobiliser { zone: BREST, modele: 12 } },
         ClientMessage::Ordre { unites: vec![7, 8], consigne: Consigne::Instruire { modele: 12 } },
+        ClientMessage::Ordre {
+            unites: vec![],
+            consigne: Consigne::Produire { categorie: 11, rang: 300, recette: Some(4) },
+        },
+        ClientMessage::Ordre { unites: vec![], consigne: Consigne::Produire { categorie: 10, rang: 0, recette: None } },
         ClientMessage::Ordre { unites: vec![], consigne: Consigne::Demonter { construction: 70_000, annuler: false } },
         ClientMessage::Ordre { unites: vec![7], consigne: Consigne::Demonter { construction: 4, annuler: true } },
         ClientMessage::Ordre { unites: vec![8, 9, 31], consigne: Consigne::TraiterCorps { site: 70_000 } },
@@ -2030,6 +2035,38 @@ fn energie_et_secours() {
     refuse(vec![], vec![s(13, 0, true), s(12, 0, true)]);
     refuse(vec![], vec![s(12, 5, true), s(12, 5, false)]);
     refuse(vec![0; beta1_common::communes::MAX_CENTRALES + 1], vec![]);
+}
+
+#[test]
+fn production_des_sites() {
+    use beta1_common::protocol::{Consigne, EtatProduction, ProductionVue};
+    let p = |categorie, rang, etat| ProductionVue { categorie, rang, recette: 3, etat, avancement: 128, lots: 70_000 };
+    let m = |sites: Vec<ProductionVue>| ServerMessage::Production { tick: 9, sites };
+    let etats = [
+        p(10, 4, EtatProduction::Marche),
+        p(10, 5, EtatProduction::SansGarnison),
+        p(11, 0, EtatProduction::SansCourant),
+        p(11, 900, EtatProduction::Manque(65_535)),
+    ];
+    for x in [m(vec![]), m(etats.to_vec())] {
+        let b = x.encode();
+        assert_eq!(ServerMessage::decode(&b), Ok(x));
+        for n in 0..b.len() {
+            assert!(ServerMessage::decode(&b[..n]).is_err());
+        }
+    }
+    // Catégorie inconnue, désordre, double.
+    let marche = EtatProduction::Marche;
+    let refuse = |sites: Vec<ProductionVue>| assert!(ServerMessage::decode(&m(sites).encode()).is_err());
+    refuse(vec![p(14, 0, marche)]);
+    refuse(vec![p(11, 0, marche), p(10, 0, marche)]);
+    refuse(vec![p(11, 5, marche), p(11, 5, marche)]);
+    // Un ordre à un site d'une catégorie inconnue.
+    for (categorie, valide) in [(13, true), (14, false)] {
+        let consigne = Consigne::Produire { categorie, rang: 0, recette: Some(0) };
+        let b = ClientMessage::Ordre { unites: vec![], consigne }.encode();
+        assert_eq!(ClientMessage::decode(&b).is_ok(), valide);
+    }
 }
 
 #[test]

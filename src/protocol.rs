@@ -99,6 +99,8 @@ mod carte;
 pub use carte::*;
 mod ordres;
 pub use ordres::*;
+mod production;
+pub use production::*;
 mod zombies;
 pub use zombies::*;
 
@@ -430,6 +432,14 @@ pub enum ServerMessage {
         /// Lieux tenus des régions éteintes qui ont besoin de courant, [`MAX_GARNISONS`] au plus.
         secours: Vec<SecoursVue>,
     },
+    /// Production (A-09), à la connexion puis quand elle change : remplace la précédente. Un site qui n'y est
+    /// pas ne produit rien.
+    Production {
+        /// Tick.
+        tick: u64,
+        /// Sites dont la production est choisie, [`MAX_GARNISONS`] au plus.
+        sites: Vec<ProductionVue>,
+    },
     /// Météo au centre de la vue, envoyée quand elle change (et après chaque
     /// nouvelle vue lointaine) ; à défaut, le client garde [`MeteoLocale::CALME`].
     Meteo {
@@ -627,6 +637,7 @@ const S_HABITANTS: u8 = 31;
 const S_POCHES: u8 = 32;
 const S_GARNISONS: u8 = 33;
 const S_ENERGIE: u8 = 34;
+const S_PRODUCTION: u8 = 35;
 /// Zones de projection valides (bits de [`Depart::zones`]).
 const ZONES_VALIDES: u8 = (1 << crate::geo::ZONES.len()) - 1;
 
@@ -751,6 +762,7 @@ codec_enum!(ServerMessage {
     S_ENERGIE => Energie {
         tick: U64, centrales: Liste<U8, { crate::communes::MAX_CENTRALES }>, secours: Croissants<Lui, MAX_GARNISONS>
     },
+    S_PRODUCTION => Production { tick: U64, sites: Croissants<Lui, MAX_GARNISONS> },
 });
 
 /// Réponse du serveur au premier message d'un client ; `heure` : heure UTC du

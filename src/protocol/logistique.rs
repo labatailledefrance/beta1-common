@@ -266,6 +266,11 @@ pub enum GenreAlerte {
     /// Un lieu tenu n'a plus de courant (G-04) : sa région est éteinte et ses groupes n'ont plus de
     /// carburant ; `unite` est son indice dans les lieux du serveur.
     LieuSansCourant = 25,
+    /// Une usine tenue s'arrête (A-09), faute de courant ou de matières ; `unite` est son indice dans les lieux
+    /// du serveur.
+    UsineArretee = 26,
+    /// Un arrivage dans un port d'outre-mer (G-03) ; `unite` est son indice dans les lieux du serveur.
+    Arrivage = 27,
 }
 
 /// Priorité d'une alerte (D-04) : la plus haute se montre d'abord, et s'envoie quand elles sont trop.
@@ -281,7 +286,7 @@ pub enum Priorite {
 
 impl GenreAlerte {
     /// Tous les genres, dans l'ordre de leur code.
-    pub const TOUS: [GenreAlerte; 26] = [
+    pub const TOUS: [GenreAlerte; 28] = [
         GenreAlerte::MunitionsBasses,
         GenreAlerte::CarburantBas,
         GenreAlerte::PisteBloquee,
@@ -308,6 +313,8 @@ impl GenreAlerte {
         GenreAlerte::InstructionFinie,
         GenreAlerte::CentraleEnMarche,
         GenreAlerte::LieuSansCourant,
+        GenreAlerte::UsineArretee,
+        GenreAlerte::Arrivage,
     ];
 
     /// Elle concerne une construction : [`AlerteVue::unite`] en est le numéro.
@@ -333,6 +340,8 @@ impl GenreAlerte {
                 | GenreAlerte::PocheABout
                 | GenreAlerte::CentraleEnMarche
                 | GenreAlerte::LieuSansCourant
+                | GenreAlerte::UsineArretee
+                | GenreAlerte::Arrivage
         );
         !lieu && !self.de_construction()
     }
@@ -355,6 +364,7 @@ impl GenreAlerte {
             | GenreAlerte::ColonieAffamee
             | GenreAlerte::PocheABout
             | GenreAlerte::LieuSansCourant
+            | GenreAlerte::UsineArretee
             | GenreAlerte::ConstructionAttaquee
             | GenreAlerte::ConstructionDetruite
             | GenreAlerte::PontDetruit => Priorite::Haute,
@@ -365,7 +375,8 @@ impl GenreAlerte {
             | GenreAlerte::VehiculeImmobilise
             | GenreAlerte::FossePleine
             | GenreAlerte::InstructionFinie
-            | GenreAlerte::CentraleEnMarche => Priorite::Normale,
+            | GenreAlerte::CentraleEnMarche
+            | GenreAlerte::Arrivage => Priorite::Normale,
         }
     }
 }

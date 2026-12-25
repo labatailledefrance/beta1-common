@@ -1,18 +1,18 @@
 //! Catalogue compilé : aller-retour, hash, refus du décodage strict.
 
 use beta1_common::catalogue::{
-    Abri, AeronefInitial, ArmeDeBord, ArmeNucleaire, Atelier, Balistique, Catalogue, Categorie, Charge, ChargePont,
-    Chargement, Chute, ClasseItineraire, ConstructionInitiale, Contenance, Contenu, Depannage, DepotInitial, Dotation,
-    Echelon, Eclats, Ecopage, ElementFormation, ElementPlan, Emballages, Emplacement, Essence, Extinction,
-    FormationInitiale, Fret, Gabarit, GroupeInitial, Groupes, Hopital, IdAeronef, IdArme, IdBombe, IdCombustible,
-    IdConstruction, IdFormation, IdItineraire, IdNavire, IdRegiment, IdRessource, IdUnite, IdZombie, Instruction,
-    Inventaire, LargageEau, LargageFret, Logement, MAX_EFFECTIF_FORMATION, MAX_POCHES, Motorisation, MunitionArme,
-    NavireInitial, Obstacle, PartEssence, Plan, PocheInitiale, PontEnvol, Provisions, Redemarrage, Regiment,
-    ReglesColons, ReglesCrateres, ReglesFeu, ReglesGravats, ReglesSante, Remise, Reparation, Repas, Scenario,
-    SiteInitial, SnleInitial, Solidite, SousEtage, StocksLieux, SurchargeMaree, Textes, TirIndirect, Traitement,
-    TypeAeronef, TypeArme, TypeBombe, TypeCombustible, TypeConstruction, TypeConteneur, TypeEmballage, TypeEssence,
-    TypeFormation, TypeLieu, TypeNavire, TypeOuvrage, TypePeuplement, TypeRessource, TypeUnite, TypeZombie,
-    UniteCompte, VoilureFixe, VueDeNuit,
+    Abri, AeronefInitial, ArmeDeBord, ArmeNucleaire, Arrivages, Atelier, Balistique, Catalogue, Categorie, Charge,
+    ChargePont, Chargement, Chute, ClasseItineraire, ConstructionInitiale, Contenance, Contenu, Depannage,
+    DepotInitial, Dotation, Echelon, Eclats, Ecopage, ElementFormation, ElementPlan, Emballages, Emplacement, Essence,
+    Extinction, FormationInitiale, Fret, Gabarit, GroupeInitial, Groupes, Hopital, IdAeronef, IdArme, IdBombe,
+    IdCombustible, IdConstruction, IdFormation, IdItineraire, IdNavire, IdRecette, IdRegiment, IdRessource, IdUnite,
+    IdZombie, Instruction, Inventaire, LargageEau, LargageFret, Logement, MAX_EFFECTIF_FORMATION, MAX_POCHES,
+    Motorisation, MunitionArme, NavireInitial, Obstacle, PartEssence, Plan, PocheInitiale, PontEnvol, Provisions,
+    Recette, Redemarrage, Regiment, ReglesColons, ReglesCrateres, ReglesFeu, ReglesGravats, ReglesSante, Remise,
+    Reparation, Repas, Scenario, SiteInitial, SnleInitial, Solidite, SousEtage, StocksLieux, SurchargeMaree, Textes,
+    TirIndirect, Traitement, TypeAeronef, TypeArme, TypeBombe, TypeCombustible, TypeConstruction, TypeConteneur,
+    TypeEmballage, TypeEssence, TypeFormation, TypeLieu, TypeNavire, TypeOuvrage, TypePeuplement, TypeRessource,
+    TypeUnite, TypeZombie, UniteCompte, VoilureFixe, VueDeNuit,
 };
 use beta1_common::emprise::{Emprise, genent};
 use beta1_common::geo::{Pos, TileId};
@@ -783,6 +783,21 @@ fn contenu() -> Contenu {
         crateres: Some(CRATERES),
         colons: Some(COLONS),
         // Un port, plus gardé s'il est de commerce, tenu par la légion seule ; un camp d'entraînement.
+        // Une raffinerie, une cartoucherie.
+        recettes: vec![
+            Recette {
+                id: "cartouches".into(),
+                intrants: vec![(IdRessource(3), 2.0), (IdRessource(4), 1.0)],
+                produits: vec![(IdRessource(5), 100.0)],
+                duree: 60.0,
+            },
+            Recette {
+                id: "raffinage".into(),
+                intrants: vec![(IdRessource(0), 1e5)],
+                produits: vec![(IdRessource(1), 4e4), (IdRessource(2), 5e4)],
+                duree: 3600.0,
+            },
+        ],
         lieux: vec![
             TypeLieu {
                 id: "camp".into(),
@@ -795,6 +810,8 @@ fn contenu() -> Contenu {
                 instruction: true,
                 redemarrage: None,
                 groupes: Some(Groupes { ressource: IdRessource(2), par_heure: 20.0 }),
+                recettes: vec![IdRecette(0), IdRecette(1)],
+                arrivages: None,
             },
             // Une centrale, à redémarrer.
             TypeLieu {
@@ -808,6 +825,8 @@ fn contenu() -> Contenu {
                 instruction: false,
                 redemarrage: Some(Redemarrage { ressource: IdRessource(2), quantite: 4e4, duree: 7200.0 }),
                 groupes: None,
+                recettes: vec![],
+                arrivages: None,
             },
             TypeLieu {
                 id: "grand-port".into(),
@@ -820,6 +839,8 @@ fn contenu() -> Contenu {
                 instruction: false,
                 redemarrage: None,
                 groupes: None,
+                recettes: vec![],
+                arrivages: Some(Arrivages { periode: 1.2e6, stocks: vec![(IdRessource(2), 5e5)] }),
             },
             TypeLieu {
                 id: "port".into(),
@@ -832,6 +853,23 @@ fn contenu() -> Contenu {
                 instruction: false,
                 redemarrage: None,
                 groupes: None,
+                recettes: vec![],
+                arrivages: None,
+            },
+            // Un port précis, aussi gardé que le grand port dont il a le nom.
+            TypeLieu {
+                id: "port-d-outre-mer".into(),
+                categorie: 6,
+                noms: vec!["port de commerce de jarry".into()],
+                rayon: 500.0,
+                garnison: 100,
+                unites: vec![],
+                regiments: vec![IdRegiment(0)],
+                instruction: false,
+                redemarrage: None,
+                groupes: None,
+                recettes: vec![],
+                arrivages: None,
             },
         ],
         sante: Some(ReglesSante { eau: IdRessource(2), ..ReglesSante::uniformes(IdRessource(5), 0.5) }),
@@ -881,6 +919,8 @@ fn types_de_lieux_et_leurs_gardes() {
     // Reconnu par un morceau de son nom, sans égard aux capitales ; sinon, le type courant de la catégorie.
     assert_eq!(type_de(6, "Port de Commerce de Redon"), Some("grand-port"));
     assert_eq!((type_de(6, "Porspaul"), type_de(6, "")), (Some("port"), Some("port")));
+    // De deux types aussi gardés, celui qui en reconnaît le plus.
+    assert_eq!(type_de(6, "Port de commerce de Jarry"), Some("port-d-outre-mer"));
     assert_eq!((type_de(9, "Camp de Canjuers"), type_de(12, "Hôpital")), (Some("camp"), None));
     // Un port : son régiment, de tout métier, à pied. Ce régiment ne compte dans aucun autre lieu.
     let [camp, port] = [&c.lieux()[0], &c.lieux()[3]];
@@ -906,6 +946,36 @@ fn seule_une_centrale_se_redemarre() {
     assert!(!avec(1, &|t| t.redemarrage = Some(Redemarrage { duree: f32::NAN, ..r })));
     assert!(!avec(1, &|t| t.redemarrage = Some(Redemarrage { ressource: IdRessource(99), ..r })));
     assert!(!avec(0, &|t| t.groupes = Some(Groupes { ressource: IdRessource(2), par_heure: -1.0 })));
+}
+
+#[test]
+fn recettes_et_arrivages() {
+    let c = Catalogue::new(contenu()).unwrap();
+    let raffinage = c.recette(IdRecette(1)).unwrap();
+    assert_eq!((raffinage.id.as_str(), raffinage.produits.len()), ("raffinage", 2));
+    assert!(c.recettes().len() == 2 && c.recette(IdRecette(2)).is_none());
+    let avec = |f: &dyn Fn(&mut Contenu)| {
+        let mut c = contenu();
+        f(&mut c);
+        Catalogue::new(c).is_ok()
+    };
+    // Rien ne sort de rien, ni en un instant ; tout ce qui entre et sort est au catalogue, une fois.
+    let r = IdRessource;
+    assert!(avec(&|c| c.recettes[0].intrants = vec![(r(0), 1.0)]));
+    assert!(!avec(&|c| c.recettes[0].intrants.clear()));
+    assert!(!avec(&|c| c.recettes[0].produits.clear()));
+    assert!(!avec(&|c| c.recettes[0].produits = vec![(r(1), 0.0)]));
+    assert!(!avec(&|c| c.recettes[0].produits = vec![(r(1), 1.0), (r(1), 2.0)]));
+    assert!(!avec(&|c| c.recettes[0].intrants = vec![(r(99), 1.0)]));
+    assert!(!avec(&|c| c.recettes[0].duree = 0.0));
+    // Les recettes d'un lieu existent, dans l'ordre.
+    assert!(!avec(&|c| c.lieux[0].recettes = vec![IdRecette(2)]));
+    assert!(!avec(&|c| c.lieux[0].recettes = vec![IdRecette(1), IdRecette(0)]));
+    let arrivage = |periode, stocks: Vec<(IdRessource, f32)>| {
+        avec(&move |c| c.lieux[2].arrivages = Some(Arrivages { periode, stocks: stocks.clone() }))
+    };
+    assert!(arrivage(60.0, vec![(r(0), 1.0)]));
+    assert!(!arrivage(0.0, vec![(r(0), 1.0)]) && !arrivage(60.0, vec![]) && !arrivage(60.0, vec![(r(0), -1.0)]));
 }
 
 #[test]
