@@ -218,9 +218,10 @@ pub struct MunitionVue {
     pub cap: u8,
     /// Numéro de l'aéronef qui l'a larguée, ou de l'unité qui a tiré l'obus.
     pub tireur: u32,
-    /// Point d'impact.
+    /// Point d'impact ; d'une fusée éclairante, celui qu'elle éclaire.
     pub but: Pos,
-    /// Ticks avant l'impact.
+    /// Ticks avant l'impact ; 0 : une fusée éclairante ouverte, qui descend en brûlant
+    /// ([`crate::catalogue::TypeBombe::fusee`]).
     pub reste: u16,
 }
 
@@ -441,14 +442,14 @@ pub struct SanteVue {
     pub experience: u8,
     /// États `S_*`.
     pub etat: u8,
-    /// Rations, eau, médicaments et matériel médical qui restent dans son inventaire, en 1/255
+    /// Rations, eau, médicaments, matériel médical et piles qui restent dans son inventaire, en 1/255
     /// de ce qu'il emporte au plein ([`crate::catalogue::Provisions`]) ; 255 : au complet, ou
     /// il n'en emporte pas.
     pub provisions: [u8; PROVISIONS_VUES],
 }
 
 /// Provisions d'une [`SanteVue`].
-pub const PROVISIONS_VUES: usize = 4;
+pub const PROVISIONS_VUES: usize = 5;
 
 /// Provisions d'une [`SanteVue`] au complet : elles ne coûtent alors qu'un octet.
 pub const PROVISIONS_PLEINES: [u8; PROVISIONS_VUES] = [u8::MAX; PROVISIONS_VUES];

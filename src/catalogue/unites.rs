@@ -88,6 +88,9 @@ pub struct TypeUnite {
     /// Vue la nuit (A-11) ; `None` : une vision ou une optique de nuit, il voit comme le jour (ou il
     /// n'a pas d'arme, sa vue ne sert pas).
     pub vue_de_nuit: Option<VueDeNuit>,
+    /// Un fantassin a une optique de nuit, qui marche sur ses piles ([`Provisions::piles`]) : `vue_de_nuit` est celle
+    /// qui lui reste sans elles ([`TypeUnite::nuit`]).
+    pub optique: bool,
 }
 
 /// Armes d'une unité au plus.
@@ -131,6 +134,10 @@ impl TypeUnite {
     /// Arme principale, s'il en a une.
     pub fn arme(&self) -> Option<IdArme> {
         self.armes.first().map(|d| d.arme)
+    }
+    /// Sa vue la nuit avec `piles` piles sur lui ; `None` : comme le jour.
+    pub fn nuit(&self, piles: f32) -> Option<VueDeNuit> {
+        self.vue_de_nuit.filter(|_| !self.optique || piles <= 0.0)
     }
     /// Une personne à pied, pas un véhicule.
     pub fn a_pied(&self) -> bool {
@@ -398,7 +405,8 @@ impl TypeUnite {
         let drapeaux = u8::from(self.sanitaire)
             | u8::from(self.reaffectation.is_some()) << 1
             | u8::from(self.infirmier) << 2
-            | u8::from(self.civil) << 3;
+            | u8::from(self.civil) << 3
+            | u8::from(self.optique) << 4;
         w.u8(drapeaux);
         if let Some(x) = self.reaffectation {
             w.u16(x.0);
@@ -499,18 +507,21 @@ impl TypeUnite {
             return Err(Invalid);
         }
         let drapeaux = r.u8()?;
-        if drapeaux & !15 != 0 {
+        if drapeaux & !31 != 0 {
             return Err(Invalid);
         }
         // Vérifiée une fois tous les types lus : elle peut viser un type d'après.
         let reaffectation = if drapeaux & 2 != 0 { Some(IdUnite(r.u16()?)) } else { None };
-        let (infirmier, civil) = (drapeaux & 4 != 0, drapeaux & 8 != 0);
+        let (infirmier, civil, optique) = (drapeaux & 4 != 0, drapeaux & 8 != 0, drapeaux & 16 != 0);
         let (guidage, reconnaissance, experience) = (fini(r)?, fini(r)?, fini(r)?);
         let inventaire = inventaire::lire(r)?;
         let vue_de_nuit = vue::lire(r)?;
         // Un infirmier, un civil est un fantassin, un inventaire est celui d'un fantassin ; drones et guidage à
-        // portée bornée.
-        let valide = !((infirmier || civil || inventaire.is_some()) && vehicule.is_some())
+        // portée bornée. Des piles vont avec une optique, et une optique avec la vue qui reste sans elles.
+        let piles = inventaire.as_ref().is_some_and(|i| i.provisions.piles > 0.0);
+        let valide = piles == optique
+            && (!optique || vue_de_nuit.is_some())
+            && !((infirmier || civil || inventaire.is_some()) && vehicule.is_some())
             && (0.0..=GUIDAGE_MAX).contains(&guidage)
             && (0.0..=RECONNAISSANCE_MAX).contains(&reconnaissance)
             && (0.0..=1.0).contains(&experience);
@@ -535,6 +546,7 @@ impl TypeUnite {
             experience,
             inventaire,
             vue_de_nuit,
+            optique,
         })
     }
 }

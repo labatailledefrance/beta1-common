@@ -35,6 +35,7 @@ mod emballages;
 mod epaves;
 mod feu;
 mod formations;
+mod fusee;
 mod gravats;
 mod instruction;
 mod inventaire;
@@ -65,6 +66,7 @@ pub use emballages::{Colis, Emballages, TypeConteneur, TypeEmballage};
 pub use epaves::{MAX_MODELES_EPAVE, ModeleEpave, ReglesEpaves, RemiseEnRoute};
 pub use feu::{Ecopage, Extinction, LargageEau, RAYON_MOUILLE_MAX, ReglesFeu};
 pub use formations::*;
+pub use fusee::{DUREE_FUSEE_MAX, Fusee};
 pub use gravats::ReglesGravats;
 pub use instruction::Instruction;
 pub use inventaire::{Contenance, Inventaire, Provisions, Repas};
@@ -80,7 +82,7 @@ pub use unites::*;
 pub use vue::VueDeNuit;
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 63;
+pub const FORMAT: u8 = 64;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Identifiant d'objet ou de mod : minuscules ASCII, chiffres, tirets, commence par une lettre.

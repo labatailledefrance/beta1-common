@@ -484,7 +484,7 @@ fn zombies_au_depart() {
 
 #[test]
 fn ordres() {
-    use beta1_common::protocol::{Consigne, MAX_UNITES_ORDRE};
+    use beta1_common::protocol::{Consigne, MAX_UNITES_ORDRE, Obus};
     let rejoindre = Consigne::Rejoindre { but: BREST };
     for c in [
         ClientMessage::Ordre { unites: vec![0], consigne: Consigne::Tenir },
@@ -615,7 +615,11 @@ fn ordres() {
         ClientMessage::Ordre { unites: vec![8, 9, 31], consigne: Consigne::TraiterCorps { site: 70_000 } },
         ClientMessage::Ordre {
             unites: vec![3, 4],
-            consigne: Consigne::MissionDeFeu { centre: BREST, rayon: 300, coups: 6 },
+            consigne: Consigne::MissionDeFeu { centre: BREST, rayon: 300, coups: 6, obus: Obus::Explosif },
+        },
+        ClientMessage::Ordre {
+            unites: vec![3],
+            consigne: Consigne::MissionDeFeu { centre: BREST, rayon: 300, coups: 2, obus: Obus::Eclairant },
         },
         ClientMessage::Ordre {
             unites: vec![12],
@@ -770,8 +774,11 @@ fn unites_et_tirs() {
                 }),
                 ..u(13, Some(BREST))
             },
-            // Une autre, qui a bu toute son eau et entamé son matériel médical.
-            UniteVue { sante: Some(SanteVue { provisions: [255, 0, 255, 254], ..SanteVue::default() }), ..u(14, None) },
+            // Une autre, qui a bu toute son eau, entamé son matériel médical et presque vidé ses piles.
+            UniteVue {
+                sante: Some(SanteVue { provisions: [255, 0, 255, 254, 12], ..SanteVue::default() }),
+                ..u(14, None)
+            },
         ],
         aeronefs: vec![],
         navires: vec![],
