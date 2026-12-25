@@ -286,6 +286,10 @@ pub enum GenreAlerte {
     /// Un groupe électrogène de base n'a plus de carburant (G-04), et des installations comptent sur lui ; `unite` est le
     /// numéro de la construction.
     GroupeASec = 32,
+    /// Les nuages sont trop bas (A-11) : l'aéronef attend qu'ils se lèvent pour frapper, larguer ou arroser.
+    PlafondBas = 33,
+    /// La mer est trop forte (A-11) : l'engin de débarquement attend pour s'échouer, l'aéronef pour apponter.
+    MerForte = 34,
 }
 
 /// Priorité d'une alerte (D-04) : la plus haute se montre d'abord, et s'envoie quand elles sont trop.
@@ -301,7 +305,7 @@ pub enum Priorite {
 
 impl GenreAlerte {
     /// Tous les genres, dans l'ordre de leur code.
-    pub const TOUS: [GenreAlerte; 33] = [
+    pub const TOUS: [GenreAlerte; 35] = [
         GenreAlerte::MunitionsBasses,
         GenreAlerte::CarburantBas,
         GenreAlerte::PisteBloquee,
@@ -335,6 +339,8 @@ impl GenreAlerte {
         GenreAlerte::Rapatriement,
         GenreAlerte::TrainArrete,
         GenreAlerte::GroupeASec,
+        GenreAlerte::PlafondBas,
+        GenreAlerte::MerForte,
     ];
 
     /// Elle concerne une construction : [`AlerteVue::unite`] en est le numéro.
@@ -398,6 +404,8 @@ impl GenreAlerte {
             | GenreAlerte::VehiculeImmobilise
             | GenreAlerte::FossePleine
             | GenreAlerte::InstructionFinie
+            | GenreAlerte::PlafondBas
+            | GenreAlerte::MerForte
             | GenreAlerte::CentraleEnMarche
             | GenreAlerte::Arrivage
             | GenreAlerte::FinDeTraversee

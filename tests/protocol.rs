@@ -70,6 +70,10 @@ fn aller_retour_des_messages() {
                 nuages: 100,
                 pluie: 255,
                 neige: 0,
+                etages: [100, 0, 50],
+                plafond: 3,
+                vents: [[-128, 127], [0, 1], [-1, 60]],
+                vagues: 142,
             },
         },
         zombies(0),
@@ -1079,7 +1083,7 @@ fn prevision_stricte() {
     };
     let m = ServerMessage::Prevision(p(3_600_000, 43));
     let b = m.encode();
-    assert_eq!(b.len(), 1 + 8 + 8 + 4 + 1 + 43 * 8);
+    assert_eq!(b.len(), 1 + 8 + 8 + 4 + 1 + 43 * MeteoLocale::TAILLE);
     assert_eq!(ServerMessage::decode(&b), Ok(m));
     for n in 0..b.len() {
         assert!(ServerMessage::decode(&b[..n]).is_err());
@@ -1103,7 +1107,7 @@ fn couches_de_la_carte_strictes() {
     };
     let m = carte(43, 64, 43 * 64, 250);
     let b = m.encode();
-    assert_eq!(b.len(), 1 + 8 + 3 * 4 + 2 * 2 + 2 + 43 * 64 * 8);
+    assert_eq!(b.len(), 1 + 8 + 3 * 4 + 2 * 2 + 2 + 43 * 64 * MeteoLocale::TAILLE);
     assert_eq!(ServerMessage::decode(&b), Ok(m));
     assert!(ServerMessage::decode(&b[..b.len() - 1]).is_err());
     // Une ligne seule, un point de trop, un pas nul, une grille trop fine.
@@ -1123,12 +1127,12 @@ fn couches_de_la_carte_strictes() {
 #[test]
 fn meteo_stricte() {
     let b = ServerMessage::Meteo { tick: 1, meteo: MeteoLocale::CALME }.encode();
-    assert_eq!(b.len(), 1 + 8 + 8);
+    assert_eq!(b.len(), 1 + 8 + MeteoLocale::TAILLE);
     for n in 0..b.len() {
         assert!(ServerMessage::decode(&b[..n]).is_err());
     }
-    // Humidité, puis nébulosité au-delà de 100 % : refusées.
-    for k in [13, 14] {
+    // Humidité, puis nébulosité totale et de chaque étage au-delà de 100 % : refusées.
+    for k in [13, 14, 17, 18, 19] {
         let mut x = b.clone();
         x[k] = 101;
         assert!(ServerMessage::decode(&x).is_err(), "{k}");

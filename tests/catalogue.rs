@@ -530,6 +530,7 @@ fn contenu() -> Contenu {
                 vitesse: 250.0,
                 precision: 10.0,
                 ecart_sans_guidage: 30.0,
+                tous_temps: false,
                 charge: Charge {
                     rendement: 100.0,
                     hauteur: 0.0,
@@ -550,6 +551,7 @@ fn contenu() -> Contenu {
                 vitesse: 1000.0,
                 precision: 50.0,
                 ecart_sans_guidage: 50.0,
+                tous_temps: true,
                 charge: Charge {
                     rendement: 3.0e8,
                     hauteur: 1500.0,
@@ -570,6 +572,7 @@ fn contenu() -> Contenu {
                 vitesse: 1.0,
                 precision: 100.0,
                 ecart_sans_guidage: 100.0,
+                tous_temps: true,
                 charge: Charge {
                     rendement: 1.0e8,
                     hauteur: 1000.0,
@@ -644,6 +647,7 @@ fn contenu() -> Contenu {
                 ravitailleur: None,
                 perche: true,
                 guidage: 0.0,
+                plafond: 0.0,
                 reconnaissance: 0.0,
                 armes: [1.57, -1.57]
                     .map(|axe| ArmeDeBord {
@@ -689,6 +693,7 @@ fn contenu() -> Contenu {
                 ravitailleur: Some(RavitailleurEnVol { tuyaux: 2, debit: 20.0 }),
                 perche: false,
                 guidage: 8000.0,
+                plafond: 600.0,
                 reconnaissance: 3000.0,
                 armes: vec![],
                 vue_de_nuit: None,
@@ -711,6 +716,7 @@ fn contenu() -> Contenu {
                 chargement: 300.0,
                 charge: 80_000.0,
                 pont: None,
+                mer: 2.0,
                 propulsion: None,
                 canon: None,
                 ravitailleur: None,
@@ -731,6 +737,7 @@ fn contenu() -> Contenu {
                 chargement: 0.0,
                 charge: 0.0,
                 pont: Some(PontEnvol { hauteur: 15.6, spots: vec![[-80.0, 8.0], [70.0, 8.0]], avions: true }),
+                mer: 4.0,
                 propulsion: Some(Propulsion {
                     carburant: IdRessource(2),
                     reservoir: 1e6,
@@ -1706,7 +1713,9 @@ fn refus() {
         |c| c.unites[0].inventaire.as_mut().unwrap().sac.as_mut().unwrap().masse = f32::NAN,
         |c| c.unites[0].inventaire.as_mut().unwrap().sac = None,
         |c| c.unites[0].inventaire.as_mut().unwrap().provisions.eau = 80.0,
-        // Reconnaissance et guidage d'un aéronef hors bornes.
+        // Plafond, reconnaissance et guidage d'un aéronef hors bornes.
+        |c| c.aeronefs[1].plafond = -1.0,
+        |c| c.aeronefs[1].plafond = 5_000.0,
         |c| c.aeronefs[1].guidage = -1.0,
         |c| c.aeronefs[1].guidage = 50_000.0,
         |c| c.aeronefs[1].reconnaissance = -1.0,
@@ -1756,12 +1765,13 @@ fn refus() {
         |c| c.scenarios[0].formations[0].modele = IdFormation(3),
         |c| c.scenarios[0].formations[0].regiment = Some(IdRegiment(1)),
         |c| c.scenarios[0].formations[0].navire = Some(2),
-        // Navires (G-06, D-03) : temps ou charge négatifs, temps bord à bord sur un autre qu'un engin ;
+        // Navires (G-06, D-03, A-11) : temps, charge ou mer négatifs, temps bord à bord sur un autre qu'un engin ;
         // stocks en cale : inconnus, en double, nuls ; nom trop long.
         |c| c.navires[0].chargement = -1.0,
         |c| c.navires[0].charge = f32::NAN,
         |c| c.navires[1].chargement = 60.0,
         |c| c.navires[1].charge = -1.0,
+        |c| c.navires[0].mer = -1.0,
         |c| c.scenarios[0].navires[0].stocks[0].0 = IdRessource(999),
         |c| c.scenarios[0].navires[0].stocks[1].0 = IdRessource(0),
         |c| c.scenarios[0].navires[0].stocks[0].1 = 0.0,

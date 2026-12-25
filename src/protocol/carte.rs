@@ -271,7 +271,19 @@ pub const NEIGE_FORTE: f32 = 1.0;
 /// Visibilité par temps clair (m), la plus grande que donne [`MeteoLocale::visibilite`].
 pub const VISIBILITE_CLAIRE: f32 = 30_000.0;
 
-/// Météo en un point (A-11), quantifiée : 8 octets.
+/// Étages de nuages (A-11) : bas, moyen, haut.
+pub const ETAGES: usize = 3;
+
+/// Hauteur (m) du vent de chaque étage de nuages : celles des niveaux de pression 850, 500 et 250 hPa.
+pub const HAUTEURS_VENT: [f32; ETAGES] = [1500.0, 5500.0, 10_400.0];
+
+/// Pas (m) de la base des nuages d'une [`MeteoLocale`].
+pub const PAS_PLAFOND: f32 = 20.0;
+
+/// [`MeteoLocale::plafond`] d'un ciel que rien ne ferme sous 3 000 m.
+pub const SANS_PLAFOND: u8 = u8::MAX;
+
+/// Météo en un point (A-11), quantifiée : [`MeteoLocale::TAILLE`] octets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MeteoLocale {
     /// Vent à 10 m, vers l'est et vers le nord géographiques, en 1/2 m/s :
@@ -289,12 +301,35 @@ pub struct MeteoLocale {
     pub pluie: u8,
     /// Neige, en 1/10 mm/h d'eau.
     pub neige: u8,
+    /// Nébulosité de chaque étage, bas, moyen et haut (%), de 0 à 100.
+    pub etages: [u8; ETAGES],
+    /// Plafond : base au-dessus du sol des nuages qui couvrent plus de la moitié du ciel, en pas de [`PAS_PLAFOND`] ;
+    /// [`SANS_PLAFOND`] : aucun sous 3 000 m.
+    pub plafond: u8,
+    /// Vent à la hauteur de chaque étage ([`HAUTEURS_VENT`]), vers l'est et vers le nord, en m/s.
+    pub vents: [[i8; 2]; ETAGES],
+    /// Hauteur significative des vagues, en 1/10 m ; 0 à terre et dans les eaux abritées.
+    pub vagues: u8,
 }
 
 impl MeteoLocale {
     /// Météo calme, sans données (partie sans météo réelle, A-11) : ciel peu nuageux, vent faible.
-    pub const CALME: MeteoLocale =
-        MeteoLocale { vent: [2, 1], rafales: 4, temperature: 14, humidite: 70, nuages: 20, pluie: 0, neige: 0 };
+    pub const CALME: MeteoLocale = MeteoLocale {
+        vent: [2, 1],
+        rafales: 4,
+        temperature: 14,
+        humidite: 70,
+        nuages: 20,
+        pluie: 0,
+        neige: 0,
+        etages: [20, 0, 0],
+        plafond: SANS_PLAFOND,
+        vents: [[2, 1], [6, 2], [12, 3]],
+        vagues: 0,
+    };
+
+    /// Octets d'une météo encodée.
+    pub const TAILLE: usize = 19;
 
     /// Vent (m/s), vers l'est et vers le nord.
     pub fn vent_ms(&self) -> [f32; 2] {
@@ -311,6 +346,35 @@ impl MeteoLocale {
     /// Neige (mm/h d'eau).
     pub fn neige_mmh(&self) -> f32 {
         f32::from(self.neige) / 10.0
+    }
+    /// Plafond (m au-dessus du sol), s'il y en a un sous 3 000 m.
+    pub fn plafond_m(&self) -> Option<f32> {
+        (self.plafond != SANS_PLAFOND).then(|| f32::from(self.plafond) * PAS_PLAFOND)
+    }
+    /// Les nuages cachent-ils le sol à un aéronef qui a besoin d'un plafond d'au moins `voulu` m pour y voir ?
+    pub fn sol_cache(&self, voulu: f32) -> bool {
+        self.plafond_m().is_some_and(|p| p < voulu)
+    }
+    /// Hauteur significative des vagues (m).
+    pub fn vagues_m(&self) -> f32 {
+        f32::from(self.vagues) / 10.0
+    }
+    /// La mer est-elle trop forte pour un navire que des vagues de `limite` m arrêtent ? 0 : rien ne l'arrête.
+    pub fn mer_forte(&self, limite: f32) -> bool {
+        limite > 0.0 && self.vagues_m() > limite
+    }
+    /// Vent (m/s) à `hauteur` m au-dessus du sol, vers l'est et vers le nord : entre celui du sol et celui des étages.
+    pub fn vent_a(&self, hauteur: f32) -> [f32; 2] {
+        let mut bas = (10.0, self.vent_ms());
+        for (h, v) in HAUTEURS_VENT.into_iter().zip(self.vents) {
+            let ici = v.map(f32::from);
+            if hauteur < h {
+                let f = ((hauteur - bas.0) / (h - bas.0)).max(0.0);
+                return [0, 1].map(|k| bas.1[k] + (ici[k] - bas.1[k]) * f);
+            }
+            bas = (h, ici);
+        }
+        bas.1
     }
     /// Sol détrempé, de 0 (sec) à 1 (forte pluie) : ce qui ralentit les roues hors route.
     pub fn boue(&self) -> f32 {
@@ -365,7 +429,7 @@ impl PrevisionVue {
 
 codec_struct!(PrevisionVue { run: I64, debut: I64, pas: U32, echeances: Liste<Lui, MAX_ECHEANCES> } si pas > 0);
 
-/// Météo locale : 8 octets ; humidité et nébulosité au-delà de 100 % refusées.
+/// Météo locale : [`MeteoLocale::TAILLE`] octets ; humidité et nébulosités au-delà de 100 % refusées.
 impl Codec for MeteoLocale {
     fn ecrire(&self, w: &mut Writer) {
         let m = self;
@@ -379,11 +443,20 @@ impl Codec for MeteoLocale {
             m.pluie,
             m.neige,
         ]);
+        w.bytes(&m.etages);
+        w.u8(m.plafond);
+        w.bytes(&m.vents.as_flattened().iter().map(|&v| v as u8).collect::<Vec<_>>());
+        w.u8(m.vagues);
     }
     fn lire(r: &mut Reader<'_>) -> Result<MeteoLocale> {
         let [v0, v1, rafales, temperature, humidite, nuages, pluie, neige] = r.bytes::<8>()?;
-        if humidite > 100 || nuages > 100 {
+        let (etages, plafond) = (r.bytes::<ETAGES>()?, r.u8()?);
+        if humidite > 100 || nuages > 100 || etages.iter().any(|&x| x > 100) {
             return Err(Invalid);
+        }
+        let mut vents = [[0; 2]; ETAGES];
+        for v in vents.as_flattened_mut() {
+            *v = r.u8()? as i8;
         }
         Ok(MeteoLocale {
             vent: [v0 as i8, v1 as i8],
@@ -393,6 +466,10 @@ impl Codec for MeteoLocale {
             nuages,
             pluie,
             neige,
+            etages,
+            plafond,
+            vents,
+            vagues: r.u8()?,
         })
     }
 }

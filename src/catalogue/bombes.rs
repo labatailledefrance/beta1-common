@@ -9,7 +9,7 @@
 //! mouille son point d'impact ([`TypeBombe::eau`]). Un obus éclairant (A-11) non plus : sa fusée brûle en l'air
 //! ([`TypeBombe::fusee`]).
 
-use super::feu::{LargageEau, ecrire_option, lire_option};
+use super::feu::{LargageEau, booleen, ecrire_option, lire_option};
 use super::fusee::Fusee;
 use super::{IdRessource, fini, ressource};
 use crate::codec::{Invalid, Reader, Result, Writer};
@@ -36,6 +36,9 @@ pub struct TypeBombe {
     pub precision: f32,
     /// Écart de l'impact au point visé, au plus (m), sans guidage : au moins la précision.
     pub ecart_sans_guidage: f32,
+    /// Elle vise des coordonnées (GPS, inertie) : un aéronef la largue même sans voir le sol (A-11). Sinon, il attend que
+    /// les nuages se lèvent.
+    pub tous_temps: bool,
     /// Sa charge : ce que fait son explosion (une par tête).
     pub charge: Charge,
     /// Arme nucléaire (G-05, H-04) : têtes, tir balistique ; sa charge est nucléaire.
@@ -128,6 +131,7 @@ pub(super) fn ecrire(w: &mut Writer, b: &TypeBombe) {
     for v in [b.portee_largage, b.vitesse, b.precision, b.ecart_sans_guidage, c.rendement, c.hauteur, c.bruit] {
         w.f32(v);
     }
+    w.u8(u8::from(b.tous_temps));
     for v in [eclats, tete, c.incendiaire.unwrap_or(0.0), c.cratere.unwrap_or(0.0)] {
         w.f32(v);
     }
@@ -156,6 +160,7 @@ pub(super) fn lire(r: &mut Reader<'_>, c: &super::Contenu, id: String) -> Result
     let munition = ressource(r, c)?;
     let (portee_largage, vitesse, precision, ecart_sans_guidage) = (fini(r)?, fini(r)?, fini(r)?, fini(r)?);
     let (rendement, hauteur, bruit) = (fini(r)?, fini(r)?, fini(r)?);
+    let tous_temps = booleen(r)?;
     let (eclats, tete, incendiaire, cratere) = (fini(r)?, fini(r)?, fini(r)?, fini(r)?);
     let charge = Charge {
         rendement,
@@ -164,11 +169,7 @@ pub(super) fn lire(r: &mut Reader<'_>, c: &super::Contenu, id: String) -> Result
         eclats: (eclats > 0.0).then_some(Eclats { rayon: eclats, tete }),
         incendiaire: (incendiaire > 0.0).then_some(incendiaire),
         cratere: (cratere > 0.0).then_some(cratere),
-        nucleaire: match r.u8()? {
-            0 => false,
-            1 => true,
-            _ => return Err(Invalid),
-        },
+        nucleaire: booleen(r)?,
     };
     let nucleaire = match r.u8()? {
         0 => None,
@@ -216,6 +217,7 @@ pub(super) fn lire(r: &mut Reader<'_>, c: &super::Contenu, id: String) -> Result
         vitesse,
         precision,
         ecart_sans_guidage,
+        tous_temps,
         charge,
         nucleaire,
         eau,
