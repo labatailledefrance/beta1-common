@@ -28,6 +28,8 @@ pub struct EtatCommune {
     pub mairie: bool,
     /// Un incinérateur y est posé, en chantier ou bâti : on n'en pose pas un second (A-16).
     pub incinerateur: bool,
+    /// Colons qui y sont logés (A-15).
+    pub colons: u32,
 }
 
 /// Communes au plus dans un [`ServerMessage::Controle`] : environ 7 octets chacune.
@@ -313,14 +315,21 @@ impl Numerote for EtatCommune {
     fn ecrire_reste(&self, w: &mut Writer) {
         w.varint(u64::from(self.zombies));
         w.varint(u64::from(self.corps));
-        w.u8(u8::from(self.mairie) | if self.incinerateur { 2 } else { 0 });
+        // Peu de communes ont des colons : un drapeau, et leur nombre s'il y en a.
+        let colons = if self.colons > 0 { 4 } else { 0 };
+        w.u8(u8::from(self.mairie) | if self.incinerateur { 2 } else { 0 } | colons);
+        if self.colons > 0 {
+            w.varint(u64::from(self.colons));
+        }
     }
     fn lire_reste(r: &mut Reader<'_>, code: u32) -> Result<EtatCommune> {
         let (zombies, corps, drapeaux) = (Varint::lire(r)?, Varint::lire(r)?, r.u8()?);
-        if drapeaux & !3 != 0 {
+        let colons = if drapeaux & 4 != 0 { Varint::lire(r)? } else { 0 };
+        if drapeaux & !7 != 0 || (drapeaux & 4 != 0 && colons == 0) {
             return Err(Invalid);
         }
-        Ok(EtatCommune { code, zombies, corps, mairie: drapeaux & 1 != 0, incinerateur: drapeaux & 2 != 0 })
+        let (mairie, incinerateur) = (drapeaux & 1 != 0, drapeaux & 2 != 0);
+        Ok(EtatCommune { code, zombies, corps, mairie, incinerateur, colons })
     }
 }
 

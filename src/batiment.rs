@@ -6,6 +6,7 @@
 //! dépend de son emprise et de son nombre d'étages. Une construction légère (abri,
 //! hangar ouvert) ou un bâtiment sans porte ne s'occupe pas.
 
+use crate::tile::codes::USAGE_RESIDENTIEL;
 use crate::tile::sections::Building;
 
 /// Surface par occupant et par étage (m²) : des soldats qui s'abritent, serrés.
@@ -67,6 +68,17 @@ pub fn capacite(b: &Building) -> u32 {
     ((emprise(b) * etages(b) as f32 / SURFACE_PAR_OCCUPANT) as u32).max(1)
 }
 
+/// Colons qu'un bâtiment loge (A-15), à `surface` m² de plancher chacun : un bâtiment occupable,
+/// résidentiel ou qui a des logements ; 0 pour les autres. Un logement trop petit en loge un.
+pub fn logement(b: &Building, surface: f32) -> u32 {
+    let habitable =
+        b.usage1 == USAGE_RESIDENTIEL || b.usage2 == USAGE_RESIDENTIEL || b.dwellings.is_some_and(|n| n > 0);
+    if !occupable(b) || !habitable {
+        return 0;
+    }
+    ((emprise(b) * etages(b) as f32 / surface) as u32).max(1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -105,5 +117,19 @@ mod tests {
         let trois = Building { floors: Some(3), ..maison() };
         assert_eq!(capacite(&trois), 60);
         assert_eq!((hauteur(&b), hauteur(&Building { height_dm: None, ..trois })), (6.5, 9.0));
+    }
+
+    #[test]
+    fn logements_des_colons() {
+        // 160 m² de plancher, à 35 m² chacun ; un studio en loge un.
+        let b = maison();
+        assert_eq!((logement(&b, 35.0), logement(&b, 500.0)), (4, 1));
+        // Une boutique ne loge personne, sauf si elle a des logements ou que l'étage est habité.
+        let boutique = Building { usage1: 3, usage2: 255, ..maison() };
+        assert_eq!(logement(&boutique, 35.0), 0);
+        assert_eq!(logement(&Building { dwellings: Some(2), ..boutique.clone() }, 35.0), 4);
+        assert_eq!(logement(&Building { usage2: USAGE_RESIDENTIEL, ..boutique.clone() }, 35.0), 4);
+        assert_eq!(logement(&Building { dwellings: Some(0), ..boutique }, 35.0), 0);
+        assert_eq!(logement(&Building { light: true, ..maison() }, 35.0), 0);
     }
 }

@@ -518,6 +518,13 @@ pub enum Consigne {
         /// Centre de la zone.
         zone: Pos,
     },
+    /// Installer autour de `zone` les colons à bord d'un navire (A-15) : il rejoint le port repris le
+    /// plus proche de ce point, les y débarque, et chacun marche jusqu'à un logement libre, le plus près
+    /// du point d'abord. Un navire sans colons, et les autres unités, l'ignorent.
+    Installer {
+        /// Où les loger.
+        zone: Pos,
+    },
 }
 
 impl Consigne {
@@ -560,6 +567,7 @@ impl Consigne {
             Consigne::Depanner { .. } => CONSIGNE_DEPANNER,
             Consigne::Deteler => CONSIGNE_DETELER,
             Consigne::Eteindre { .. } => CONSIGNE_ETEINDRE,
+            Consigne::Installer { .. } => CONSIGNE_INSTALLER,
         }
     }
 
@@ -570,7 +578,8 @@ impl Consigne {
             Consigne::Batir { zone }
             | Consigne::Decontaminer { zone }
             | Consigne::Approvisionner { zone }
-            | Consigne::Eteindre { zone } => Some(*zone),
+            | Consigne::Eteindre { zone }
+            | Consigne::Installer { zone } => Some(*zone),
             Consigne::Patrouiller(p) => Some(p.centre),
             Consigne::Parcourir(p) => p.points.first().copied(),
             Consigne::MissionDeFeu { centre, .. } => Some(*centre),
@@ -667,8 +676,11 @@ pub const CONSIGNE_DEPANNER: u8 = 27;
 /// Genre de [`Consigne::Deteler`].
 pub const CONSIGNE_DETELER: u8 = 28;
 
-/// Genre de [`Consigne::Eteindre`] (le plus grand).
+/// Genre de [`Consigne::Eteindre`].
 pub const CONSIGNE_ETEINDRE: u8 = 29;
+
+/// Genre de [`Consigne::Installer`] (le plus grand).
+pub const CONSIGNE_INSTALLER: u8 = 30;
 
 pub(super) const VERS_DEPOT: u8 = 0;
 
@@ -760,6 +772,7 @@ impl Codec for Consigne {
             | Consigne::Approvisionner { zone: p }
             | Consigne::Batir { zone: p }
             | Consigne::Eteindre { zone: p }
+            | Consigne::Installer { zone: p }
             | Consigne::Decontaminer { zone: p } => w.pos(*p),
             Consigne::Embarquer { vehicule: n }
             | Consigne::Depanner { vehicule: n }
@@ -850,6 +863,7 @@ impl Codec for Consigne {
             CONSIGNE_APPROVISIONNER => Consigne::Approvisionner { zone: r.pos()? },
             CONSIGNE_BATIR => Consigne::Batir { zone: r.pos()? },
             CONSIGNE_ETEINDRE => Consigne::Eteindre { zone: r.pos()? },
+            CONSIGNE_INSTALLER => Consigne::Installer { zone: r.pos()? },
             CONSIGNE_DECONTAMINER => Consigne::Decontaminer { zone: r.pos()? },
             CONSIGNE_TRAITER_CORPS => Consigne::TraiterCorps { site: Varint::lire(r)? },
             CONSIGNE_MISSION_DE_FEU => {
@@ -960,7 +974,7 @@ impl FormationVue {
         let but = Peut::<Position>::lire(r)?;
         let navire = peut_numero(r)?;
         if parent == Some(numero)
-            || consigne > CONSIGNE_ETEINDRE
+            || consigne > CONSIGNE_INSTALLER
             || (dissoute
                 && (!membres.is_empty() || consigne != CONSIGNE_TENIR || but.is_some() || propre || navire.is_some()))
         {

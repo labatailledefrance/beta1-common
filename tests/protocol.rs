@@ -588,6 +588,7 @@ fn ordres() {
         ClientMessage::Ordre { unites: vec![7], consigne: Consigne::Depanner { vehicule: 70_000 } },
         ClientMessage::Ordre { unites: vec![7], consigne: Consigne::Deteler },
         ClientMessage::Ordre { unites: vec![7, 8], consigne: Consigne::Eteindre { zone: BREST } },
+        ClientMessage::Ordre { unites: vec![7], consigne: Consigne::Installer { zone: BREST } },
         ClientMessage::Ordre { unites: vec![], consigne: Consigne::Demonter { construction: 70_000, annuler: false } },
         ClientMessage::Ordre { unites: vec![7], consigne: Consigne::Demonter { construction: 4, annuler: true } },
         ClientMessage::Ordre { unites: vec![8, 9, 31], consigne: Consigne::TraiterCorps { site: 70_000 } },
@@ -831,6 +832,7 @@ fn navires_vus() {
         tonnes: 0,
         rang: 0,
         navette: None,
+        colons: 0,
     };
     let vide = |navires| ServerMessage::Unites {
         tick: 5,
@@ -846,7 +848,7 @@ fn navires_vus() {
     let m = vide(vec![
         n(4),
         NavireVue { echoue: true, unites: 10, embarcations: 0, but: Some(BREST.offset([300.0, 40.0])), ..n(9) },
-        NavireVue { patrouille: Some(cercle()), unites: 2400, tonnes: 3_000, rang: 12, ..n(70_000) },
+        NavireVue { patrouille: Some(cercle()), unites: 2400, tonnes: 3_000, rang: 12, colons: 1_800, ..n(70_000) },
         NavireVue {
             navette: Some(NavetteVue { navire: 70_000, etape: EtapeNavette::VersPlage }),
             but: Some(BREST),
@@ -1441,6 +1443,7 @@ fn cargaisons_et_alertes() {
     assert!(GenreAlerte::VehiculeImmobilise.d_unite() && !GenreAlerte::VehiculeImmobilise.de_construction());
     assert!(!GenreAlerte::ChantierBloque.d_unite() && GenreAlerte::ChantierBloque.de_construction());
     assert!(!GenreAlerte::Vote.d_unite() && !GenreAlerte::Vote.de_construction());
+    assert!(!GenreAlerte::ColonieAffamee.d_unite() && !GenreAlerte::ColonieAffamee.de_construction());
     // Trop d'alertes : les plus pressantes restent (D-04).
     assert!(GenreAlerte::Vote.priorite() > GenreAlerte::PontDetruit.priorite());
     assert!(GenreAlerte::PontDetruit.priorite() > GenreAlerte::Releve.priorite());
@@ -1467,6 +1470,8 @@ fn cargaisons_et_alertes() {
             a(42, GenreAlerte::FossePleine),
             a(42, GenreAlerte::Maree),
             a(42, GenreAlerte::Incendie),
+            a(29_238, GenreAlerte::ColonieMenacee),
+            a(29_238, GenreAlerte::ColonieAffamee),
         ],
     };
     let b = m.encode();
@@ -1687,7 +1692,7 @@ fn positions_de_toutes_les_unites() {
 #[test]
 fn controle_des_communes() {
     use beta1_common::protocol::{Bilan, EtatCommune, MAX_COMMUNES_CONTROLE};
-    let c = |code, zombies, corps, mairie| EtatCommune { code, zombies, corps, mairie, incinerateur: false };
+    let c = |code, zombies, corps, mairie| EtatCommune { code, zombies, corps, mairie, incinerateur: false, colons: 0 };
     let bilan = Bilan { elimines: 1_250_000, incineres: 3_400, restants: 41_000_000 };
     let m = ServerMessage::Controle {
         tick: 72_000,
@@ -1695,6 +1700,7 @@ fn controle_des_communes() {
         communes: vec![
             c(29_022, 0, 0, true),
             EtatCommune { incinerateur: true, ..c(29_238, 812, 35, false) },
+            EtatCommune { colons: 12_400, ..c(35_288, 0, 0, true) },
             c(97_411, 0, 0, false),
         ],
     };
@@ -1708,7 +1714,7 @@ fn controle_des_communes() {
     assert_eq!(ServerMessage::decode(&seul.encode()), Ok(seul));
     // Des drapeaux inconnus ; trop de communes.
     let mut b = ServerMessage::Controle { tick: 1, bilan, communes: vec![c(1, 0, 0, true)] }.encode();
-    *b.last_mut().unwrap() = 4;
+    *b.last_mut().unwrap() = 8;
     assert!(ServerMessage::decode(&b).is_err());
     let trop = (0..MAX_COMMUNES_CONTROLE as u32 + 1).map(|k| c(k, 1, 0, false)).collect();
     assert!(ServerMessage::decode(&ServerMessage::Controle { tick: 1, bilan, communes: trop }.encode()).is_err());
@@ -1969,6 +1975,28 @@ fn coupures_par_tile() {
     refuse(seul(0, 1));
     refuse(seul(3, 1));
     refuse(seul(PONT_DETRUIT, MAX_TABLIERS_PONT + 1));
+}
+
+#[test]
+fn logements_par_tile() {
+    use beta1_common::protocol::{HabitantsTile, MAX_LOGEMENTS_TILE, MAX_TILES_HABITANTS};
+    let t = |ix, n: u64| HabitantsTile {
+        tile: TileId { ix, iy: 6839 },
+        logements: (0..n).map(|k| (240_000_000 + k * 7, 1 + (k % 300) as u32)).collect(),
+    };
+    let tiles = vec![t(146, 0), t(147, 5), t(148, 900)];
+    let m = ServerMessage::Habitants { tick: 9, tiles: tiles.clone() };
+    let b = m.encode();
+    assert!(b.len() <= 1 + 8 + 1 + tiles.iter().map(HabitantsTile::taille).sum::<usize>());
+    assert_eq!(ServerMessage::decode(&b), Ok(m));
+    for n in 0..b.len() {
+        assert!(ServerMessage::decode(&b[..n]).is_err());
+    }
+    let refuse = |tiles| assert!(ServerMessage::decode(&ServerMessage::Habitants { tick: 1, tiles }.encode()).is_err());
+    refuse(vec![]);
+    refuse(vec![t(147, 1), t(146, 1)]);
+    refuse((0..MAX_TILES_HABITANTS as i32 + 1).map(|i| t(i, 1)).collect());
+    refuse(vec![t(146, MAX_LOGEMENTS_TILE as u64 + 1)]);
 }
 
 #[test]

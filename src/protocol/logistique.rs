@@ -241,6 +241,12 @@ pub enum GenreAlerte {
     Maree = 18,
     /// Le feu a rattrapé l'unité, ou la cerne (A-06) : une personne y est brûlée.
     Incendie = 19,
+    /// Des zombies approchent des logements de colons, ou y sont entrés (A-15) ; `unite` est le code de
+    /// la commune, la position le logement le plus menacé.
+    ColonieMenacee = 20,
+    /// Des colons ont faim ou soif : la mairie de leur commune n'a plus de quoi (A-15) ; `unite` est le
+    /// code de la commune, la position sa mairie.
+    ColonieAffamee = 21,
 }
 
 /// Priorité d'une alerte (D-04) : la plus haute se montre d'abord, et s'envoie quand elles sont trop.
@@ -256,7 +262,7 @@ pub enum Priorite {
 
 impl GenreAlerte {
     /// Tous les genres, dans l'ordre de leur code.
-    pub const TOUS: [GenreAlerte; 20] = [
+    pub const TOUS: [GenreAlerte; 22] = [
         GenreAlerte::MunitionsBasses,
         GenreAlerte::CarburantBas,
         GenreAlerte::PisteBloquee,
@@ -277,6 +283,8 @@ impl GenreAlerte {
         GenreAlerte::FossePleine,
         GenreAlerte::Maree,
         GenreAlerte::Incendie,
+        GenreAlerte::ColonieMenacee,
+        GenreAlerte::ColonieAffamee,
     ];
 
     /// Elle concerne une construction : [`AlerteVue::unite`] en est le numéro.
@@ -292,7 +300,14 @@ impl GenreAlerte {
 
     /// Elle concerne une unité : [`AlerteVue::unite`] en est le numéro, et elle a pu bouger depuis.
     pub fn d_unite(self) -> bool {
-        let lieu = matches!(self, GenreAlerte::PontDetruit | GenreAlerte::Vote | GenreAlerte::ExplosionNucleaire);
+        let lieu = matches!(
+            self,
+            GenreAlerte::PontDetruit
+                | GenreAlerte::Vote
+                | GenreAlerte::ExplosionNucleaire
+                | GenreAlerte::ColonieMenacee
+                | GenreAlerte::ColonieAffamee
+        );
         !lieu && !self.de_construction()
     }
 
@@ -305,11 +320,13 @@ impl GenreAlerte {
             | GenreAlerte::BlesseGrave
             | GenreAlerte::Debandade
             | GenreAlerte::Maree
-            | GenreAlerte::Incendie => Priorite::Critique,
+            | GenreAlerte::Incendie
+            | GenreAlerte::ColonieMenacee => Priorite::Critique,
             GenreAlerte::MunitionsBasses
             | GenreAlerte::CarburantBas
             | GenreAlerte::PisteBloquee
             | GenreAlerte::Vivres
+            | GenreAlerte::ColonieAffamee
             | GenreAlerte::ConstructionAttaquee
             | GenreAlerte::ConstructionDetruite
             | GenreAlerte::PontDetruit => Priorite::Haute,

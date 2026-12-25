@@ -17,6 +17,9 @@ pub fn label<'a>(list: &[&'a str], c: u8) -> Option<&'a str> {
     list.get(c as usize).copied()
 }
 
+/// Code de l'usage « Résidentiel » dans [`USAGES`].
+pub const USAGE_RESIDENTIEL: u8 = 0;
+
 /// Usages des bâtiments (`usage_1`, `usage_2`).
 pub const USAGES: &[&str] = &[
     "Résidentiel",
