@@ -283,6 +283,9 @@ pub enum GenreAlerte {
     /// Un train attend, faute de courant, de voie ou de conducteur (D-03), ou un souffle l'a immobilisé ;
     /// [`TrainVue::etat`] dit pourquoi.
     TrainArrete = 31,
+    /// Un groupe électrogène de base n'a plus de carburant (G-04), et des installations comptent sur lui ; `unite` est le
+    /// numéro de la construction.
+    GroupeASec = 32,
 }
 
 /// Priorité d'une alerte (D-04) : la plus haute se montre d'abord, et s'envoie quand elles sont trop.
@@ -298,7 +301,7 @@ pub enum Priorite {
 
 impl GenreAlerte {
     /// Tous les genres, dans l'ordre de leur code.
-    pub const TOUS: [GenreAlerte; 32] = [
+    pub const TOUS: [GenreAlerte; 33] = [
         GenreAlerte::MunitionsBasses,
         GenreAlerte::CarburantBas,
         GenreAlerte::PisteBloquee,
@@ -331,6 +334,7 @@ impl GenreAlerte {
         GenreAlerte::TraverseeSansCarburant,
         GenreAlerte::Rapatriement,
         GenreAlerte::TrainArrete,
+        GenreAlerte::GroupeASec,
     ];
 
     /// Elle concerne une construction : [`AlerteVue::unite`] en est le numéro.
@@ -341,6 +345,7 @@ impl GenreAlerte {
                 | GenreAlerte::ConstructionAttaquee
                 | GenreAlerte::ConstructionDetruite
                 | GenreAlerte::FossePleine
+                | GenreAlerte::GroupeASec
         )
     }
 
@@ -381,6 +386,7 @@ impl GenreAlerte {
             | GenreAlerte::ColonieAffamee
             | GenreAlerte::PocheABout
             | GenreAlerte::LieuSansCourant
+            | GenreAlerte::GroupeASec
             | GenreAlerte::UsineArretee
             | GenreAlerte::ConstructionAttaquee
             | GenreAlerte::ConstructionDetruite

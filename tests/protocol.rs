@@ -1345,9 +1345,9 @@ fn corps() {
 #[test]
 fn constructions_et_depots() {
     use beta1_common::protocol::{
-        BATIE, C_BATISSEURS, C_BLOQUE, C_DEMONTAGE, C_MATERIAUX, ConstructionVue, ConstructionsTile, ConteneurVue,
-        DepotVue, EmballeVue, FosseVue, INTACTE, MAX_CONTENEURS_VUS, MAX_DEPOTS_VUS, MAX_LOTS_CONTENEUR,
-        MAX_TILES_CONSTRUCTIONS, ManqueChantier,
+        BATIE, C_A_SEC, C_BATISSEURS, C_BLOQUE, C_DEMONTAGE, C_EN_SERVICE, C_MATERIAUX, C_SANS_COURANT,
+        ConstructionVue, ConstructionsTile, ConteneurVue, DepotVue, EmballeVue, FosseVue, INTACTE, MAX_CONTENEURS_VUS,
+        MAX_DEPOTS_VUS, MAX_LOTS_CONTENEUR, MAX_TILES_CONSTRUCTIONS, ManqueChantier,
     };
     let c = |numero, avancement, drapeaux| ConstructionVue {
         numero,
@@ -1369,16 +1369,18 @@ fn constructions_et_depots() {
                 manques: vec![manque(4, 2, 1.0), manque(4, 7, 40.5), manque(u32::MAX, 0, 3.0)],
                 ..t(145, vec![c(3, BATIE, 0), c(4, 12, C_MATERIAUX | C_BATISSEURS | C_BLOQUE), c(u32::MAX, 0, 0)])
             },
-            t(146, vec![]),
+            // Installations électriques : l'une sert, l'autre pas ; la troisième sert encore, endommagée.
+            t(146, vec![c(5, BATIE, C_EN_SERVICE), c(6, BATIE, C_A_SEC), abimee(10, C_MATERIAUX | C_EN_SERVICE)]),
+            t(147, vec![]),
             // En réparation, à démonter, démontage commencé.
             ConstructionsTile {
                 manques: vec![manque(7, 2, 0.5)],
-                ..t(147, vec![abimee(7, C_MATERIAUX), c(8, BATIE, C_DEMONTAGE), c(9, 200, C_DEMONTAGE)])
+                ..t(148, vec![abimee(7, C_MATERIAUX), c(8, BATIE, C_DEMONTAGE), c(9, 200, C_DEMONTAGE)])
             },
         ],
     };
     let b = m.encode();
-    assert!(b.len() <= 1 + 8 + 1 + 3 * 14 + 6 * 16 + 4 * 11);
+    assert!(b.len() <= 1 + 8 + 1 + 4 * 14 + 9 * 16 + 4 * 11);
     assert!(
         m.clone().encode().len()
             <= 1 + 8
@@ -1424,6 +1426,12 @@ fn constructions_et_depots() {
     refuse(avec(vec![manque(5, 2, 1.0), manque(5, 1, 1.0)]));
     refuse(avec(vec![manque(5, 1, 1.0), manque(5, 1, 1.0)]));
     refuse(ServerMessage::Constructions { tick: 1, tiles: vec![t(1, vec![c(5, BATIE, C_MATERIAUX)])] });
+    // Un chantier ne sert pas encore ; une installation n'a qu'un état.
+    for (avancement, drapeaux) in
+        [(12, C_EN_SERVICE), (BATIE, C_EN_SERVICE | C_A_SEC), (BATIE, C_SANS_COURANT | C_A_SEC)]
+    {
+        refuse(ServerMessage::Constructions { tick: 1, tiles: vec![t(1, vec![c(5, avancement, drapeaux)])] });
+    }
     refuse(ServerMessage::Constructions {
         tick: 1,
         tiles: vec![t(1, vec![ConstructionVue { niveau: beta1_common::catalogue::MAX_NIVEAUX, ..c(5, 0, 0) }])],

@@ -3,18 +3,19 @@
 use beta1_common::catalogue::{
     Abri, AeronefInitial, ArmeDeBord, ArmeNucleaire, Arrivages, Atelier, Balistique, CanonNaval, Catalogue, Categorie,
     Charge, ChargePont, Chargement, Chute, ClasseItineraire, ConstructionInitiale, Contenance, Contenu, Depannage,
-    DepotInitial, Dotation, Echelon, Eclats, Ecopage, ElementFormation, ElementPlan, Emballages, Emplacement, Escale,
-    Essence, Extinction, FormationInitiale, Fret, Gabarit, GroupeInitial, Groupes, Hopital, IdAeronef, IdArme, IdBombe,
-    IdCombustible, IdConstruction, IdFormation, IdItineraire, IdNavire, IdRecette, IdRegiment, IdRessource, IdTrain,
-    IdUnite, IdZombie, Instruction, Inventaire, LONGUEUR_VOITURE_MAX, LargageEau, LargageFret, LienMer, Logement,
-    MAX_EFFECTIF_FORMATION, MAX_POCHES, ModeleEpave, Motorisation, MunitionArme, NavireInitial, Obstacle, Oceans,
-    Ouvert, PartEssence, Passage, Plan, PocheInitiale, PontDuGenie, PontEnvol, Porte, Poste, Propulsion, Provisions,
-    Ravitailleur, Recette, Redemarrage, Regiment, ReglesColons, ReglesCrateres, ReglesEaux, ReglesEpaves, ReglesFeu,
-    ReglesGravats, ReglesSante, Remise, RemiseEnRoute, Reparation, Repas, RoleConstruction, Scenario, SiteInitial,
-    SnleInitial, Solidite, SousEtage, StocksLieux, SurchargeMaree, Terrassement, Textes, TirIndirect, Traitement,
-    Travaux, TypeAeronef, TypeArme, TypeBombe, TypeCombustible, TypeConstruction, TypeConteneur, TypeEmballage,
-    TypeEssence, TypeFormation, TypeLieu, TypeNavire, TypeOuvrage, TypePeuplement, TypeRessource, TypeTrain, TypeUnite,
-    TypeZombie, UniteCompte, VoilureFixe, Voiture, VueDeNuit,
+    DepotInitial, Dotation, Echelon, Eclairage, Eclats, Ecopage, Electrique, ElementFormation, ElementPlan, Emballages,
+    Emplacement, Escale, Essence, Extinction, FormationInitiale, Fret, Gabarit, GroupeElectrogene, GroupeInitial,
+    Groupes, Hopital, IdAeronef, IdArme, IdBombe, IdCombustible, IdConstruction, IdFormation, IdItineraire, IdNavire,
+    IdRecette, IdRegiment, IdRessource, IdTrain, IdUnite, IdZombie, Instruction, Inventaire, LONGUEUR_VOITURE_MAX,
+    LargageEau, LargageFret, LienMer, Logement, MAX_EFFECTIF_FORMATION, MAX_POCHES, ModeleEpave, Motorisation,
+    MunitionArme, NavireInitial, Obstacle, Oceans, Ouvert, PartEssence, Passage, Plan, PocheInitiale, PontDuGenie,
+    PontEnvol, Porte, Poste, Propulsion, Provisions, Ravitailleur, Recette, Redemarrage, Regiment, ReglesColons,
+    ReglesCrateres, ReglesEaux, ReglesEpaves, ReglesFeu, ReglesGravats, ReglesSante, Remise, RemiseEnRoute, Reparation,
+    Repas, RoleConstruction, Scenario, SiteInitial, SnleInitial, Solidite, SousEtage, StocksLieux, SurchargeMaree,
+    Terrassement, Textes, TirIndirect, Traitement, TraitementEau, Travaux, TypeAeronef, TypeArme, TypeBombe,
+    TypeCombustible, TypeConstruction, TypeConteneur, TypeEmballage, TypeEssence, TypeFormation, TypeLieu, TypeNavire,
+    TypeOuvrage, TypePeuplement, TypeRessource, TypeTrain, TypeUnite, TypeZombie, UniteCompte, VoilureFixe, Voiture,
+    VueDeNuit,
 };
 use beta1_common::emprise::{Emprise, genent};
 use beta1_common::geo::{Pos, TileId};
@@ -162,6 +163,12 @@ const FOUR: Traitement =
     Traitement { debit: 30.0, portee: 4000.0, combustible: None, capacite: None, fumee: 1000.0, moral: 2.5 };
 const FOSSE: Traitement =
     Traitement { debit: 240.0, portee: 2500.0, combustible: None, capacite: Some(800), fumee: 0.0, moral: 1.5 };
+
+/// Installations électriques d'une base (G-04).
+const GROUPE: GroupeElectrogene = GroupeElectrogene { ressource: IdRessource(2), par_heure: 8.0, rayon: 150.0 };
+const PROJECTEURS: Eclairage = Eclairage { rayon: 45.0, attirance: 300.0 };
+const POINT_D_EAU: TraitementEau =
+    TraitementEau { brute: IdRessource(0), potable: IdRessource(2), par_heure: 1500.0, portee: 60.0, cuves: 9000.0 };
 
 fn contenu() -> Contenu {
     Contenu {
@@ -739,6 +746,7 @@ fn contenu() -> Contenu {
                 logement: None,
                 atelier: None,
                 poste: Some(Poste { places: 4, hauteur: 3.0 }),
+                electrique: Some(Electrique::Eclairage(PROJECTEURS)),
                 traitement: None,
                 remise: None,
                 solidite: solidite(60_000.0),
@@ -766,6 +774,7 @@ fn contenu() -> Contenu {
                 logement: Some(Logement { places: 12, rayon: 15.0 }),
                 atelier: Some(Atelier { postes: 2, rayon: 25.0 }),
                 poste: None,
+                electrique: Some(Electrique::Eau(POINT_D_EAU)),
                 traitement: Some(Traitement { combustible: Some((IdRessource(1), 0.5)), ..FOUR }),
                 remise: Some(Remise::Pont),
                 solidite: solidite(5000.0),
@@ -793,6 +802,7 @@ fn contenu() -> Contenu {
                 logement: None,
                 atelier: None,
                 poste: None,
+                electrique: Some(Electrique::Groupe(GROUPE)),
                 traitement: Some(FOSSE),
                 remise: None,
                 solidite: solidite(20_000.0),
@@ -1267,11 +1277,16 @@ fn role_d_une_construction() {
     t.hopital = None;
     roles.push(t.role());
     t.atelier = None;
-    roles.push(t.role());
+    for electrique in [t.electrique, Some(Electrique::Groupe(GROUPE)), Some(Electrique::Eclairage(PROJECTEURS))] {
+        t.electrique = electrique;
+        roles.push(t.role());
+    }
     t.depot = None;
     roles.push(t.role());
-    use RoleConstruction::{Atelier, Depot, Hopital, Incinerateur};
-    assert_eq!(roles, [Some(Incinerateur), Some(Hopital), Some(Atelier), Some(Depot), None]);
+    use RoleConstruction::{Atelier, Depot, Eau, Groupe, Hopital, Incinerateur};
+    // L'éclairage n'en est pas un : on n'y voit que le dépôt.
+    let attendus = [Incinerateur, Hopital, Atelier, Eau, Groupe, Depot].map(Some);
+    assert_eq!((&roles[..6], roles[6]), (&attendus[..], None));
 }
 
 /// On ne rouvre pas une fosse commune (A-16).
@@ -1313,6 +1328,11 @@ fn allure_selon_la_meteo() {
     assert!((c.allure(true, &verglas) - 0.6).abs() < 1e-6);
 }
 
+/// Donne cette installation électrique à la construction de l'essai qui a un dépôt.
+fn electrique(c: &mut Contenu, x: Electrique) {
+    c.constructions[1].electrique = Some(x);
+}
+
 /// Ce que remorque le véhicule de l'essai.
 fn depannage(c: &mut Contenu) -> &mut Depannage {
     c.unites[2].vehicule.as_mut().and_then(|v| v.depannage.as_mut()).unwrap()
@@ -1346,6 +1366,17 @@ fn refus() {
         |c| c.constructions[0].poste = Some(Poste { places: 4, hauteur: 3.7 }),
         |c| c.constructions[1].poste = Some(Poste { places: 4, hauteur: 0.1 }),
         |c| c.constructions[2].poste = Some(Poste { places: 4, hauteur: 1.0 }),
+        // Installations électriques : ce qu'elles consomment, leur portée, et un point d'eau sans dépôt.
+        |c| electrique(c, Electrique::Groupe(GroupeElectrogene { ressource: IdRessource(99), ..GROUPE })),
+        |c| electrique(c, Electrique::Groupe(GroupeElectrogene { par_heure: 0.0, ..GROUPE })),
+        |c| electrique(c, Electrique::Groupe(GroupeElectrogene { rayon: 0.0, ..GROUPE })),
+        |c| electrique(c, Electrique::Eclairage(Eclairage { rayon: -1.0, ..PROJECTEURS })),
+        |c| electrique(c, Electrique::Eclairage(Eclairage { attirance: -1.0, ..PROJECTEURS })),
+        |c| electrique(c, Electrique::Eau(TraitementEau { potable: IdRessource(0), ..POINT_D_EAU })),
+        |c| electrique(c, Electrique::Eau(TraitementEau { par_heure: f32::NAN, ..POINT_D_EAU })),
+        |c| electrique(c, Electrique::Eau(TraitementEau { portee: -1.0, ..POINT_D_EAU })),
+        |c| electrique(c, Electrique::Eau(TraitementEau { cuves: 0.0, ..POINT_D_EAU })),
+        |c| c.constructions[1].depot = None,
         |c| depannage(c).classes = vec![IdItineraire(9)],
         |c| depannage(c).classes = vec![IdItineraire(0), IdItineraire(0)],
         |c| depannage(c).vitesse = 0.0,
