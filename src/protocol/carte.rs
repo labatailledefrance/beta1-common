@@ -34,6 +34,8 @@ pub struct EtatCommune {
     pub malades: u32,
     /// Ce qui les rend malades, corps et froid à part.
     pub hygiene: Hygiene,
+    /// Ceux qui travaillent dans un lieu des environs.
+    pub travaillent: u32,
 }
 
 /// Ce qui, dans une colonie, rend malade (A-17) : autant de causes, autant de remèdes.
@@ -524,27 +526,29 @@ impl Numerote for EtatCommune {
     fn ecrire_reste(&self, w: &mut Writer) {
         w.varint(u64::from(self.zombies));
         w.varint(u64::from(self.corps));
-        // Peu de communes ont des colons : un drapeau, puis leur nombre, leurs malades et leur hygiène s'il y en a.
+        // Peu de communes ont des colons : un drapeau, puis leur nombre, leurs malades, leur hygiène et ceux
+        // qui travaillent s'il y en a.
         let colons = if self.colons > 0 { 4 } else { 0 };
         w.u8(u8::from(self.mairie) | if self.incinerateur { 2 } else { 0 } | colons);
         if self.colons > 0 {
             w.varint(u64::from(self.colons));
             w.varint(u64::from(self.malades));
             w.u8(self.hygiene.bits());
+            w.varint(u64::from(self.travaillent));
         }
     }
     fn lire_reste(r: &mut Reader<'_>, code: u32) -> Result<EtatCommune> {
         let (zombies, corps, drapeaux) = (Varint::lire(r)?, Varint::lire(r)?, r.u8()?);
-        let (colons, malades, hygiene) = if drapeaux & 4 != 0 {
-            (Varint::lire(r)?, Varint::lire(r)?, Hygiene::lire(r.u8()?)?)
+        let (colons, malades, hygiene, travaillent) = if drapeaux & 4 != 0 {
+            (Varint::lire(r)?, Varint::lire(r)?, Hygiene::lire(r.u8()?)?, Varint::lire(r)?)
         } else {
-            (0, 0, Hygiene::default())
+            (0, 0, Hygiene::default(), 0)
         };
-        if drapeaux & !7 != 0 || (drapeaux & 4 != 0 && colons == 0) || malades > colons {
+        if drapeaux & !7 != 0 || (drapeaux & 4 != 0 && colons == 0) || malades.max(travaillent) > colons {
             return Err(Invalid);
         }
         let (mairie, incinerateur) = (drapeaux & 1 != 0, drapeaux & 2 != 0);
-        Ok(EtatCommune { code, zombies, corps, mairie, incinerateur, colons, malades, hygiene })
+        Ok(EtatCommune { code, zombies, corps, mairie, incinerateur, colons, malades, hygiene, travaillent })
     }
 }
 

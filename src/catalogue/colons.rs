@@ -34,10 +34,19 @@ pub struct ReglesColons {
     pub risque_entassement: f32,
     /// Part de malades dans une commune, dans ]0, 1], à laquelle une alerte le dit.
     pub alerte_malades: f32,
+    /// Distance où l'on va travailler, de chez soi au lieu (m), dans ]0, 5 000] (A-15).
+    pub embauche: f32,
+    /// Ce que vaut, au travail, qui n'est pas du métier : part de ce que fait un colon qui en est, dans [0, 1].
+    pub novice: f32,
+    /// Allure qu'un site gagne quand des gens du métier tiennent tous ses postes, en parts de celle que donne juste sa
+    /// garnison ; au prorata s'il en manque.
+    pub plein_emploi: f32,
 }
 
 /// Rayon d'installation au plus (m) : le serveur lit les tiles qu'il touche.
 const RAYON_MAX: f32 = 3_000.0;
+/// Trajet au plus de chez soi au travail (m) : une heure à pied.
+const TRAJET_MAX: f32 = 5_000.0;
 
 impl ReglesColons {
     pub(super) fn ecrire(&self, w: &mut Writer) {
@@ -55,6 +64,9 @@ impl ReglesColons {
             self.entassement,
             self.risque_entassement,
             self.alerte_malades,
+            self.embauche,
+            self.novice,
+            self.plein_emploi,
         ] {
             w.f32(x);
         }
@@ -75,10 +87,15 @@ impl ReglesColons {
             entassement: fini(r)?,
             risque_entassement: fini(r)?,
             alerte_malades: fini(r)?,
+            embauche: fini(r)?,
+            novice: fini(r)?,
+            plein_emploi: fini(r)?,
         };
         let positifs = [x.repas, x.surface, x.rayon, x.debit, x.marche, x.secours].iter().all(|v| *v > 0.0);
         let valide = positifs && x.rayon <= RAYON_MAX && x.detour >= 1.0 && x.privation >= 0.0 && x.preavis >= 0.0;
         let hygiene = x.entassement >= 1.0 && x.risque_entassement >= 0.0 && x.alerte_malades > 0.0;
-        if valide && hygiene && x.alerte_malades <= 1.0 { Ok(x) } else { Err(Invalid) }
+        let trajet = x.embauche > 0.0 && x.embauche <= TRAJET_MAX;
+        let travail = trajet && (0.0..=1.0).contains(&x.novice) && x.plein_emploi >= 0.0;
+        if valide && hygiene && travail && x.alerte_malades <= 1.0 { Ok(x) } else { Err(Invalid) }
     }
 }

@@ -4,8 +4,8 @@
 
 use super::feu::{ecrire_option, lire_option};
 use super::{
-    Arrivages, Atelier, Bassin, Catalogue, Contenu, IdRecette, IdRegiment, IdRessource, IdUnite, Recette, ecrire_types,
-    fini, lire_types, ressource,
+    Arrivages, Atelier, Bassin, Catalogue, Contenu, Emploi, IdRecette, IdRegiment, IdRessource, IdUnite, Recette,
+    ecrire_types, fini, lire_types, ressource,
 };
 use crate::codec::{Invalid, Reader, Result, Writer};
 use crate::communes::categorie_de_centrale;
@@ -76,6 +76,8 @@ pub struct TypeLieu {
     /// Ce qu'il peut produire (A-09), une recette à la fois, strictement croissantes ; aucune : il ne produit
     /// rien.
     pub recettes: Vec<IdRecette>,
+    /// Ce qu'il offre aux colons des environs (A-15).
+    pub emploi: Option<Emploi>,
     /// Un port : ce qu'il reçoit s'il est en outre-mer (G-03).
     pub arrivages: Option<Arrivages>,
     /// Un port ou une gare : les navires, ou les trains, y font escale.
@@ -119,6 +121,7 @@ impl TypeLieu {
         for x in &self.recettes {
             w.u16(x.0);
         }
+        ecrire_option(w, self.emploi.as_ref(), Emploi::ecrire);
         ecrire_option(w, self.arrivages.as_ref(), Arrivages::ecrire);
         ecrire_option(w, self.escale.as_ref(), |x, w| {
             w.f32(x.portee);
@@ -172,6 +175,7 @@ impl TypeLieu {
             }
             recettes.push(x);
         }
+        let emploi = lire_option(r, |r| Emploi::lire(r, c))?;
         let arrivages = lire_option(r, |r| Arrivages::lire(r, c))?;
         let escale = lire_option(r, |r| {
             let (portee, debit, passages, rail) = (positif(r)?, positif(r)?, positif(r)?, booleen(r)?);
@@ -198,6 +202,7 @@ impl TypeLieu {
             redemarrage,
             groupes,
             recettes,
+            emploi,
             arrivages,
             escale,
             atelier,
