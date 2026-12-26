@@ -551,6 +551,10 @@ impl TypeUnite {
         if armes.iter().any(|d| c.armes[d.arme.0 as usize].tourelle) && !tourelle {
             return Err(Invalid);
         }
+        // Un pourvoyeur est à pied.
+        if vehicule.is_some() && armes.iter().any(|d| d.a_passer) {
+            return Err(Invalid);
+        }
         let drapeaux = r.u8()?;
         if drapeaux & !31 != 0 {
             return Err(Invalid);

@@ -1,9 +1,9 @@
 //! Catalogue compilé : aller-retour, hash, refus du décodage strict.
 
 use beta1_common::catalogue::{
-    Abri, Acces, AeronefInitial, ArmeDeBord, ArmeNucleaire, Arrivages, Atelier, Balistique, Bassin, CanonNaval,
-    Catalogue, Categorie, Charge, ChargePont, Chargement, Chute, ClasseItineraire, ConstructionInitiale, Contenance,
-    Contenu, Depannage, DepotInitial, Dotation, Echelon, Eclairage, Eclats, Ecopage, Ejection, Electrique,
+    Abri, Acces, AeronefInitial, ArmeDeBord, ArmeNucleaire, ArmeServie, Arrivages, Atelier, Balistique, Bassin,
+    CanonNaval, Catalogue, Categorie, Charge, ChargePont, Chargement, Chute, ClasseItineraire, ConstructionInitiale,
+    Contenance, Contenu, Depannage, DepotInitial, Dotation, Echelon, Eclairage, Eclats, Ecopage, Ejection, Electrique,
     ElementFormation, ElementPlan, Elingue, Emballages, Emplacement, Emploi, Engin, EnginNeuf, Entretien, Escale,
     Essence, Extinction, FormationInitiale, Fret, Fusee, Gabarit, GroupeElectrogene, GroupeInitial, Groupes,
     Heliportage, Hopital, IdAeronef, IdArme, IdBombe, IdCombustible, IdConstruction, IdFormation, IdItineraire,
@@ -378,6 +378,7 @@ fn contenu() -> Contenu {
                 tourelle: false,
                 indirect: None,
                 groupe_min: 1,
+                servie: Some(ArmeServie { portee: 5.0, rechargement_seul: 3.0, precision_seul: 0.7 }),
             },
             TypeArme {
                 id: "m811".into(),
@@ -417,6 +418,7 @@ fn contenu() -> Contenu {
                 tourelle: true,
                 indirect: None,
                 groupe_min: 3,
+                servie: None,
             },
             // Artillerie : tir indirect, un obus par munition.
             TypeArme {
@@ -446,6 +448,7 @@ fn contenu() -> Contenu {
                 tourelle: false,
                 indirect: Some(TirIndirect { portee_min: 4500.0, portee_max: 40_000.0, mise_en_batterie: 60.0 }),
                 groupe_min: 1,
+                servie: None,
             },
         ],
         unites: vec![
@@ -455,7 +458,7 @@ fn contenu() -> Contenu {
                 vitesse_marche: 1.4,
                 vitesse_course: 3.5,
                 seuil_alerte: 0.25,
-                armes: vec![Dotation { arme: IdArme(0), coups: [300, 0, 0, 0] }],
+                armes: vec![Dotation { arme: IdArme(0), coups: [300, 0, 0, 0], a_passer: false }],
                 vehicule: None,
                 sanitaire: false,
                 civil: false,
@@ -504,8 +507,8 @@ fn contenu() -> Contenu {
                 vitesse_course: 25.0,
                 seuil_alerte: 0.25,
                 armes: vec![
-                    Dotation { arme: IdArme(1), coups: [400, 50, 0, 0] },
-                    Dotation { arme: IdArme(0), coups: [0; 4] },
+                    Dotation { arme: IdArme(1), coups: [400, 50, 0, 0], a_passer: false },
+                    Dotation { arme: IdArme(0), coups: [0; 4], a_passer: false },
                 ],
                 vehicule: Some(Motorisation {
                     places: 9,
@@ -691,7 +694,7 @@ fn contenu() -> Contenu {
                 reconnaissance: 0.0,
                 armes: [1.57, -1.57]
                     .map(|axe| ArmeDeBord {
-                        dotation: Dotation { arme: IdArme(0), coups: [600, 0, 0, 0] },
+                        dotation: Dotation { arme: IdArme(0), coups: [600, 0, 0, 0], a_passer: false },
                         axe,
                         ouverture: 1.0,
                     })
@@ -794,7 +797,7 @@ fn contenu() -> Contenu {
                 }),
                 canon: Some(CanonNaval { arme: IdArme(2), dotation: 80 }),
                 armes: vec![ArmeDeBord {
-                    dotation: Dotation { arme: IdArme(0), coups: [600, 0, 0, 0] },
+                    dotation: Dotation { arme: IdArme(0), coups: [600, 0, 0, 0], a_passer: false },
                     axe: 3.0,
                     ouverture: 1.2,
                 }],
@@ -1815,7 +1818,7 @@ fn refus() {
         |c| c.unites[2].vehicule.as_mut().unwrap().vitesse_tourelle = 0.0,
         |c| c.unites[2].vehicule.as_mut().unwrap().vitesse_tourelle = -1.0,
         |c| c.unites[2].armes[1].arme = IdArme(1),
-        |c| c.unites[0].armes = vec![Dotation { arme: IdArme(0), coups: [1, 0, 0, 0] }; 5],
+        |c| c.unites[0].armes = vec![Dotation { arme: IdArme(0), coups: [1, 0, 0, 0], a_passer: false }; 5],
         |c| c.armes[1].munitions[0].rayon_effet = -1.0,
         |c| c.armes[1].munitions[1].efficacite = 1.5,
         |c| c.armes[1].munitions[1].ressource = IdRessource(3),
@@ -1887,6 +1890,16 @@ fn refus() {
         // infirmier en véhicule, guidage, drones et expérience hors bornes, stabilisation et risques > 1.
         |c| c.armes[2].munitions[0].incendiaire = true,
         |c| c.armes[1].groupe_min = 0,
+        // Arme servie à deux : distance nulle, plus prompt ou plus juste seul, en tourelle, au tir indirect.
+        |c| c.armes[0].servie.as_mut().unwrap().portee = 0.0,
+        |c| c.armes[0].servie.as_mut().unwrap().rechargement_seul = 0.5,
+        |c| c.armes[0].servie.as_mut().unwrap().precision_seul = 1.5,
+        |c| c.armes[1].servie = c.armes[0].servie,
+        |c| c.armes[2].servie = c.armes[0].servie,
+        // Des coups à passer pour une arme qui se sert seul, dans un véhicule, à bord d'un aéronef.
+        |c| (c.armes[0].servie, c.unites[0].armes[0].a_passer) = (None, true),
+        |c| c.unites[2].armes[1].a_passer = true,
+        |c| c.aeronefs[0].armes[0].dotation.a_passer = true,
         |c| c.bombes[0].ecart_sans_guidage = 5.0,
         |c| c.unites[2].infirmier = true,
         // Civil en véhicule, ou sans les règles des colons.

@@ -734,6 +734,7 @@ fn unites_et_tirs() {
         but,
         vehicule: None,
         munitions: [None; 4],
+        secondee: false,
         tourelle: None,
         sante: None,
     };
@@ -784,6 +785,8 @@ fn unites_et_tirs() {
                 sante: Some(SanteVue { provisions: [255, 0, 255, 254, 12], ..SanteVue::default() }),
                 ..u(14, None)
             },
+            // Le tireur d'une arme servie à deux, son second à côté de lui.
+            UniteVue { munitions: [Some(255), Some(3), None, None], secondee: true, ..u(15, None) },
         ],
         aeronefs: vec![],
         navires: vec![],

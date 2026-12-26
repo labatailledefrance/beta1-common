@@ -23,6 +23,9 @@ pub(super) const U_MUNITIONS: u8 = 0x20;
 /// Bit de l'encodage : l'unité a une tourelle.
 pub(super) const U_TOURELLE: u8 = 0x10;
 
+/// Bit du compte des armes, dans l'encodage : [`UniteVue::secondee`].
+const U_SECONDEE: u8 = 0x80;
+
 /// Armes d'une unité au plus (celles de son type, [`crate::catalogue::MAX_ARMES_UNITE`]).
 pub const ARMES_VUES: usize = crate::catalogue::MAX_ARMES_UNITE;
 
@@ -429,6 +432,9 @@ pub struct UniteVue {
     /// Munitions de chaque arme de son type (dans l'ordre du catalogue), en 1/255 de
     /// sa dotation ; `None` au-delà de ses armes.
     pub munitions: [Option<u8>; ARMES_VUES],
+    /// Tireur d'une arme servie à deux ([`crate::catalogue::TypeArme::servie`]) : son second est à
+    /// côté de lui. Ne s'envoie qu'avec ses munitions.
+    pub secondee: bool,
     /// Cap de sa tourelle, en 1/256 de tour, si elle en a une.
     pub tourelle: Option<u8>,
     /// État de santé, si c'est une personne (pas un véhicule).
@@ -587,7 +593,7 @@ impl Numerote for UniteVue {
             w.bytes(&[v.carburant, v.passagers, v.perte, v.attelage as u8 | u8::from(v.sans_conducteur) << 2]);
         }
         if n_mun > 0 {
-            w.u8(n_mun as u8);
+            w.u8(n_mun as u8 | if self.secondee { U_SECONDEE } else { 0 });
             for m in self.munitions.iter().map_while(|m| *m) {
                 w.u8(m);
             }
@@ -620,8 +626,11 @@ impl Numerote for UniteVue {
             None
         };
         let mut munitions = [None; ARMES_VUES];
+        let mut secondee = false;
         if d & U_MUNITIONS != 0 {
-            let n = usize::from(r.u8()?);
+            let compte = r.u8()?;
+            secondee = compte & U_SECONDEE != 0;
+            let n = usize::from(compte & !U_SECONDEE);
             if !(1..=ARMES_VUES).contains(&n) {
                 return Err(Invalid);
             }
@@ -632,7 +641,7 @@ impl Numerote for UniteVue {
         let tourelle = if d & U_TOURELLE != 0 { Some(r.u8()?) } else { None };
         let sante = if d & U_SANTE != 0 { Some(SanteVue::lire(r)?) } else { None };
         let drapeaux = d & U_TOUS;
-        Ok(UniteVue { numero, genre, pos, cap, drapeaux, tache, but, vehicule, munitions, tourelle, sante })
+        Ok(UniteVue { numero, genre, pos, cap, drapeaux, tache, but, vehicule, munitions, secondee, tourelle, sante })
     }
 }
 
