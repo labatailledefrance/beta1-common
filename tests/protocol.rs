@@ -1829,6 +1829,68 @@ fn recherche_d_une_ressource() {
 }
 
 #[test]
+fn transports_du_monde() {
+    use beta1_common::protocol::{
+        Bout, FluxVu, Garde, Libre, MAX_FLUX, MAX_LIBRES, Moyen, ParcVu, Port, Porte, TransportsVus,
+    };
+    for oui in [false, true] {
+        let m = ClientMessage::VoirTransports { oui };
+        assert_eq!(ClientMessage::decode(&m.encode()), Ok(m));
+    }
+    let parc = |moyen, genre, total, attente: u32| {
+        let libres = (0..attente.min(MAX_LIBRES as u32)).map(|k| Libre { numero: 7 + 3 * k, pos: BREST }).collect();
+        ParcVu { moyen, genre, total, attente, libres }
+    };
+    let depot = Bout::Stocks { garde: Garde::Depot(4), pos: Some(BREST) };
+    let brest = Bout::Port(Port { categorie: 5, rang: 2 });
+    let flux = |moyen, porte, de, vers, permanent| FluxVu { moyen, porte, de, vers, permanent, transports: 3 };
+    let t = TransportsVus {
+        parcs: vec![
+            parc(Moyen::Vehicule, 2, 5, 0),
+            parc(Moyen::Vehicule, 9, 40, 30),
+            parc(Moyen::Aeronef, 1, 2, 2),
+            parc(Moyen::Train, 0, 1, 1),
+        ],
+        flux: vec![
+            flux(Moyen::Vehicule, Porte::Ressources(vec![3]), Some(depot), Some(Bout::Point(BREST)), false),
+            flux(Moyen::Vehicule, Porte::Besoins, Some(depot), Some(Bout::Chantiers(BREST)), true),
+            flux(Moyen::Vehicule, Porte::Besoins, Some(depot), Some(Bout::Formation(12)), true),
+            flux(Moyen::Vehicule, Porte::Ressources(vec![3, 8]), Some(depot), Some(Bout::Unite(80)), false),
+            flux(Moyen::Navire, Porte::Ressources(vec![]), Some(brest), None, false),
+            flux(
+                Moyen::Navire,
+                Porte::Debarquement,
+                Some(Bout::Stocks { garde: Garde::Cale(9), pos: None }),
+                Some(Bout::Point(BREST)),
+                true,
+            ),
+            flux(Moyen::Navire, Porte::Colons, None, Some(Bout::Point(BREST)), true),
+        ],
+        autres: 0,
+    };
+    let m = |transports: &TransportsVus| ServerMessage::Transports { tick: 9, transports: transports.clone() };
+    let b = m(&t).encode();
+    assert_eq!(ServerMessage::decode(&b), Ok(m(&t)));
+    for n in 0..b.len() {
+        assert!(ServerMessage::decode(&b[..n]).is_err());
+    }
+    assert_eq!(ServerMessage::decode(&m(&TransportsVus::default()).encode()), Ok(m(&TransportsVus::default())));
+    let refuse = |x: &TransportsVus| assert!(ServerMessage::decode(&m(x).encode()).is_err());
+    // Deux fois le même type, plus de libres que de transports, ou moins de libres montrés que possible.
+    let parcs = |parcs| TransportsVus { parcs, ..t.clone() };
+    refuse(&parcs(vec![parc(Moyen::Vehicule, 2, 5, 0), parc(Moyen::Vehicule, 2, 5, 1)]));
+    refuse(&parcs(vec![parc(Moyen::Vehicule, 2, 1, 2)]));
+    refuse(&parcs(vec![ParcVu { libres: vec![], ..parc(Moyen::Vehicule, 2, 5, 1) }]));
+    // Un flux sans transport, des ressources en désordre, d'autres flux alors qu'il y avait la place de les dire.
+    let un = |f| TransportsVus { flux: vec![f], ..t.clone() };
+    refuse(&un(FluxVu { transports: 0, ..t.flux[0].clone() }));
+    refuse(&un(FluxVu { porte: Porte::Ressources(vec![8, 3]), ..t.flux[0].clone() }));
+    refuse(&TransportsVus { autres: 1, ..t.clone() });
+    let plein = TransportsVus { flux: vec![t.flux[0].clone(); MAX_FLUX], autres: 1, ..t.clone() };
+    assert_eq!(ServerMessage::decode(&m(&plein).encode()), Ok(m(&plein)));
+}
+
+#[test]
 fn charger_et_garder_a_bord() {
     use beta1_common::protocol::Consigne;
     let ordre = |navette| ClientMessage::Ordre {
