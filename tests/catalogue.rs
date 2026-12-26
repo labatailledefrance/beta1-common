@@ -1424,6 +1424,32 @@ fn aller_retour() {
 }
 
 #[test]
+fn groupes_d_une_formation() {
+    use beta1_common::formation::{NORD, deploiement, groupes};
+    let c = Catalogue::new(contenu()).unwrap();
+    let centre = Pos { tile: TileId { ix: 146, iy: 6839 }, local: [100.0, 0.0] };
+    for k in 0..3 {
+        let poses = groupes(&c, IdFormation(k), centre, NORD);
+        let membres: usize = poses.iter().map(|(_, m)| m.len()).sum();
+        assert_eq!(membres as u32, c.effectif(IdFormation(k)), "chaque membre a sa place");
+        // Son commandement d'abord, s'il en a un ; deux groupes ne sont jamais au même endroit.
+        let siens = &c.formation(IdFormation(k)).unwrap().membres;
+        assert!(siens.is_empty() || poses[0].1 == siens.as_slice());
+        for (i, a) in poses.iter().enumerate() {
+            assert!(poses[..i].iter().all(|b| a.0.distance(b.0) > 1.0));
+        }
+    }
+    assert!(groupes(&c, IdFormation(3), centre, NORD).is_empty());
+    // La compagnie place son chef et trois sections, qui placent leurs groupes.
+    let d = deploiement(&c, IdFormation(0), centre, NORD).unwrap();
+    assert_eq!((d.membres, d.subordonnees.len()), ([IdUnite(0)].as_slice(), 3));
+    let mut attendus = vec![(d.commandement, d.membres)];
+    attendus.extend(d.subordonnees.iter().flat_map(|(m, p)| groupes(&c, *m, *p, NORD)));
+    assert_eq!(groupes(&c, IdFormation(0), centre, NORD), attendus);
+    assert!(deploiement(&c, IdFormation(3), centre, NORD).is_none());
+}
+
+#[test]
 fn hash_change_avec_le_contenu() {
     let a = Catalogue::new(contenu()).unwrap();
     let mut x = contenu();

@@ -1,6 +1,12 @@
-//! Formation de départ d'un groupe du scénario (G-06) : l'ordre des cases de 2 m où le
-//! serveur pose ses membres, en anneaux carrés autour du point, tourné avec le cap du
-//! groupe. L'éditeur de scénario montre les mêmes places : une seule définition.
+//! Où se placent les hommes. L'éditeur de scénario montre les mêmes places que le serveur : une seule définition.
+//!
+//! - Un **groupe** (G-06) : l'ordre des cases de 2 m où le serveur pose ses membres, en anneaux carrés autour du
+//!   point, tourné avec le cap du groupe ([`cases`]).
+//! - Une **formation** (D-01) : le dispositif de ses subordonnées ([`dispositif`], [`deploiement`]), et tous les
+//!   groupes qu'elle pose, échelon par échelon ([`groupes`]).
+
+use crate::catalogue::{Catalogue, IdFormation, IdUnite};
+use crate::geo::Pos;
 
 /// Cap du nord (1/256 de tour depuis l'est, sens direct) : la formation n'est pas tournée.
 pub const NORD: u8 = 64;
@@ -47,6 +53,73 @@ pub fn cases(cap: u8, rayon: i32) -> Vec<(i32, i32)> {
     v
 }
 
+/// Largeur d'un rang du dispositif : trois subordonnées de front, les suivantes derrière (deux
+/// échelons, comme une compagnie à deux sections de tête et une de réserve).
+pub const LARGEUR_RANG: usize = 3;
+
+/// Places d'un **dispositif** de `n` subordonnées autour de `centre`, face au cap `cap`
+/// (1/256 de tour depuis l'est) : en rangs de [`LARGEUR_RANG`], de gauche à droite, le premier
+/// rang sur le centre, les suivants derrière, à `ecart` les uns des autres ; le commandement
+/// (membres directs) une demi-distance derrière le premier rang, au centre. Sans subordonnées,
+/// le commandement est au centre. Rend (place du commandement, places des subordonnées).
+pub fn dispositif(centre: Pos, cap: u8, ecart: f32, n: usize) -> (Pos, Vec<Pos>) {
+    if n == 0 {
+        return (centre, Vec::new());
+    }
+    let angle = f32::from(cap) / 256.0 * std::f32::consts::TAU;
+    let (s, c) = (libm::sinf(angle), libm::cosf(angle));
+    // Devant, et à droite (un quart de tour en sens horaire).
+    let (devant, droite) = ([c, s], [s, -c]);
+    let place = |lateral: f32, recul: f32| {
+        centre.offset([droite[0] * lateral - devant[0] * recul, droite[1] * lateral - devant[1] * recul])
+    };
+    let mut places = Vec::with_capacity(n);
+    for k in 0..n {
+        let (rang, i) = (k / LARGEUR_RANG, k % LARGEUR_RANG);
+        let dans_le_rang = (n - rang * LARGEUR_RANG).min(LARGEUR_RANG);
+        let lateral = (i as f32 - (dans_le_rang - 1) as f32 / 2.0) * ecart;
+        places.push(place(lateral, rang as f32 * ecart));
+    }
+    (place(0.0, ecart / 2.0), places)
+}
+
+/// Ce qu'une formation place elle-même : son commandement et ses subordonnées ([`deploiement`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Deploiement<'a> {
+    /// Place de son commandement.
+    pub commandement: Pos,
+    /// Ses membres directs, dans l'ordre de commandement ; aucun : le chef de sa première subordonnée la commande.
+    pub membres: &'a [IdUnite],
+    /// Modèle et centre de chacune de ses subordonnées, dans l'ordre.
+    pub subordonnees: Vec<(IdFormation, Pos)>,
+}
+
+/// Déploiement d'une formation du modèle `modele` centrée sur `centre`, face au cap `cap` ; `None` si le modèle est
+/// inconnu.
+pub fn deploiement(catalogue: &Catalogue, modele: IdFormation, centre: Pos, cap: u8) -> Option<Deploiement<'_>> {
+    let t = catalogue.formation(modele)?;
+    let modeles: Vec<IdFormation> =
+        t.elements.iter().flat_map(|e| std::iter::repeat_n(e.modele, usize::from(e.nombre))).collect();
+    let (commandement, places) = dispositif(centre, cap, t.ecart, modeles.len());
+    Some(Deploiement { commandement, membres: &t.membres, subordonnees: modeles.into_iter().zip(places).collect() })
+}
+
+/// Groupes que pose une formation du modèle `modele` centrée sur `centre`, face au cap `cap` : le commandement de
+/// chacune de ses formations à sa place ([`deploiement`]), en profondeur d'abord ; aucun si le modèle est inconnu.
+pub fn groupes(catalogue: &Catalogue, modele: IdFormation, centre: Pos, cap: u8) -> Vec<(Pos, &[IdUnite])> {
+    let mut v = Vec::new();
+    let mut pile = vec![(modele, centre)];
+    // Chaque subordonnée est d'un échelon plus petit (vérifié au décodage) : la descente finit.
+    while let Some((modele, centre)) = pile.pop() {
+        let Some(d) = deploiement(catalogue, modele, centre, cap) else { continue };
+        if !d.membres.is_empty() {
+            v.push((d.commandement, d.membres));
+        }
+        pile.extend(d.subordonnees.into_iter().rev());
+    }
+    v
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -81,5 +154,37 @@ mod tests {
             // Les cases tournées restent à moins d'un anneau et demi du centre.
             assert!(v.iter().all(|(i, j)| i.abs() <= 8 && j.abs() <= 8));
         }
+    }
+
+    const CENTRE: Pos = Pos { tile: crate::geo::TileId { ix: 100, iy: 6800 }, local: [0.0, 0.0] };
+
+    fn ecarts(places: &[Pos]) -> Vec<[f32; 2]> {
+        places.iter().map(|&p| CENTRE.vector_to(p)).collect()
+    }
+
+    #[test]
+    fn dispositif_face_au_nord() {
+        // Trois sections au nord : un rang, de l'ouest à l'est ; le commandement derrière.
+        let (pc, places) = dispositif(CENTRE, NORD, 100.0, 3);
+        for (a, b) in ecarts(&places).iter().zip([[-100.0, 0.0], [0.0, 0.0], [100.0, 0.0]]) {
+            assert!((a[0] - b[0]).abs() < 1e-3 && (a[1] - b[1]).abs() < 1e-3, "{places:?}");
+        }
+        let pc = CENTRE.vector_to(pc);
+        assert!(pc[0].abs() < 1e-3 && (pc[1] + 50.0).abs() < 1e-3, "{pc:?}");
+        // Cinq : trois devant, deux derrière, centrés.
+        let v = ecarts(&dispositif(CENTRE, NORD, 10.0, 5).1);
+        assert!((v[3][0] + 5.0).abs() < 1e-3 && (v[3][1] + 10.0).abs() < 1e-3, "{v:?}");
+        assert!((v[4][0] - 5.0).abs() < 1e-3, "{v:?}");
+        // Sans subordonnées : le commandement au centre.
+        assert_eq!(dispositif(CENTRE, 0, 10.0, 0), (CENTRE, vec![]));
+    }
+
+    #[test]
+    fn dispositif_tourne_avec_le_cap() {
+        // Face à l'est : la droite est au sud, le recul à l'ouest.
+        let (pc, places) = dispositif(CENTRE, 0, 100.0, 2);
+        let v = ecarts(&places);
+        assert!(v[0][1] > 49.0 && v[1][1] < -49.0, "{v:?}");
+        assert!(CENTRE.vector_to(pc)[0] < -49.0);
     }
 }
