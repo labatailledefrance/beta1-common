@@ -16,7 +16,8 @@
 //! ressource (`modeles/objets-projet.p24v`), le **marquage** des routes (nombres de l'IISR,
 //! profil en long, ponts générés, têtes de tunnel et voies ferrées, C-09), les **grands
 //! ouvrages** célèbres ([`grands_ouvrages`]), le **mobilier** des rues ([`mobilier`]) et l'identité des
-//! **civils** ([`civils`]), les **catégories de lieux** de la carte ([`lieux`]). Format
+//! **civils** ([`civils`]), les **catégories de lieux** de la carte ([`lieux`]), les
+//! **places visibles** des véhicules ouverts ([`sieges`]). Format
 //! propre ([`FORMAT`]), dans le fingerprint du protocole (`build.rs`). Décodage strict, une seule
 //! écriture possible, fuzzé.
 
@@ -24,6 +25,7 @@ pub mod civils;
 pub mod grands_ouvrages;
 pub mod lieux;
 pub mod mobilier;
+pub mod sieges;
 
 use std::collections::BTreeSet;
 
@@ -32,11 +34,13 @@ use crate::codec::{Invalid, Reader, Result, Writer};
 use civils::Civils;
 use grands_ouvrages::GrandOuvrage;
 use lieux::CategorieLieux;
+use sieges::{Siege, Sieges};
 
 /// Version de l'encodage binaire de l'affichage (5 : marquage des routes ; 6 : ouvrages ;
 /// 7 : familles d'habitat des styles ; 8 : modèles des ressources, grands ouvrages ;
-/// 9 : modèles des armes ; 10 : mobilier des rues ; 12 : civils ; 13 : catégories de lieux).
-pub const FORMAT: u8 = 13;
+/// 9 : modèles des armes ; 10 : mobilier des rues ; 12 : civils ; 13 : catégories de lieux ;
+/// 14 : places visibles).
+pub const FORMAT: u8 = 14;
 const MAGIC: &[u8; 4] = b"AFFI";
 
 /// Matériaux des murs, dans l'ordre des codes (premier chiffre du code des
@@ -396,6 +400,8 @@ pub struct Contenu {
     pub civils: Option<Civils>,
     /// Catégories de lieux, triées par identifiant.
     pub lieux: Vec<CategorieLieux>,
+    /// Places visibles, triées par (genre, identifiant), sans doublon.
+    pub sieges: Vec<Sieges>,
 }
 
 /// Affichage compilé, en lecture seule ; son hash est celui de son encodage.
@@ -463,6 +469,11 @@ impl Affichage {
         let l = &self.contenu.lieux;
         l.binary_search_by(|x| x.id.as_str().cmp(id)).ok().map(|k| &l[k])
     }
+    /// Places où l'on voit quelqu'un à bord d'un type d'unité ou de navire.
+    pub fn sieges(&self, genre: GenreModele, id: &str) -> &[Siege] {
+        let s = &self.contenu.sieges;
+        s.binary_search_by(|x| (x.genre, x.id.as_str()).cmp(&(genre, id))).map_or(&[], |k| &s[k].places)
+    }
     /// Style d'un département : celui qui le cite, sinon `defaut`.
     pub fn style(&self, departement: &str) -> &Style {
         let s = &self.contenu.styles;
@@ -521,6 +532,7 @@ fn encode(c: &Contenu) -> Vec<u8> {
     mobilier::ecrire(&c.mobilier, &mut w);
     civils::ecrire(c.civils.as_ref(), &mut w);
     lieux::ecrire(&c.lieux, &mut w);
+    sieges::ecrire(&c.sieges, &mut w);
     w.buf
 }
 
@@ -581,6 +593,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
         mobilier: Vec::new(),
         civils: None,
         lieux: Vec::new(),
+        sieges: Vec::new(),
     };
     let mut tous: Vec<String> = Vec::new();
     for _ in 0..r.count()? {
@@ -664,6 +677,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
     c.mobilier = mobilier::lire(&mut r)?;
     c.civils = civils::lire(&mut r)?;
     c.lieux = lieux::lire(&mut r)?;
+    c.sieges = sieges::lire(&mut r)?;
     r.finish()?;
     // Un département dans un seul style.
     tous.sort();
@@ -697,6 +711,7 @@ mod tests {
             mobilier: Vec::new(),
             civils: None,
             lieux: Vec::new(),
+            sieges: Vec::new(),
         }
     }
 
@@ -781,6 +796,7 @@ mod tests {
             }],
             civils: Some(civils::tests::complet()),
             lieux: vec![lieux::tests::categorie("ports", (2, 3))],
+            sieges: vec![sieges::tests::sieges(GenreModele::Unite, "quad")],
         };
         let a = Affichage::new(c.clone()).unwrap_or_else(|_| panic!());
         assert_eq!(a.contenu(), &c);
@@ -788,6 +804,8 @@ mod tests {
         assert_eq!(a.civils().map(|c| c.identite(3)), c.civils.as_ref().map(|c| c.identite(3)));
         assert_eq!(a.categorie_lieux("ports"), c.lieux.first());
         assert_eq!(a.categorie_lieux("gares"), None);
+        assert_eq!(a.sieges(GenreModele::Unite, "quad"), c.sieges[0].places);
+        assert!(a.sieges(GenreModele::Navire, "quad").is_empty());
         assert_eq!(a.style("D029").id, "bretagne");
         assert_eq!(a.style("D075").id, DEFAUT);
         assert_ne!(a.hash(), [0; 32]);
