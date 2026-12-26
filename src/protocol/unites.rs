@@ -43,6 +43,8 @@ pub enum PhaseVol {
     Roulage = 5,
     /// Avion au sol qui roule entre son emplacement et la piste, lentement.
     Taxi = 6,
+    /// Hélicoptère en vol stationnaire bas : on y monte et on en descend au treuil, il y dépose sa charge suspendue.
+    Treuil = 7,
 }
 
 impl PhaseVol {
@@ -55,6 +57,7 @@ impl PhaseVol {
             4 => PhaseVol::Panne,
             5 => PhaseVol::Roulage,
             6 => PhaseVol::Taxi,
+            7 => PhaseVol::Treuil,
             _ => return Err(Invalid),
         })
     }
@@ -100,6 +103,8 @@ pub struct AeronefVue {
     pub munitions: u8,
     /// Mission de fret en cours (ordres `Charger` et `NavetteLargage`).
     pub fret: Option<FretVue>,
+    /// Véhicule suspendu sous lui : son type (indice dans les unités du catalogue).
+    pub charge: Option<u16>,
 }
 
 /// Mission de fret d'un avion de transport vue par le client.
@@ -626,7 +631,8 @@ impl Numerote for AeronefVue {
         w.u8(self.phase as u8 | but | patrouille | frappe | emplacement);
         w.bytes(&[self.carburant, self.passagers, self.emport, self.chargement, self.munitions]);
         let fret = self.fret.map_or(0, |f| 0x10 | f.etape as u8 | if f.navette { 0x20 } else { 0 });
-        w.u8(fret | if self.pont.is_some() { 0x80 } else { 0 });
+        let charge = if self.charge.is_some() { 0x40 } else { 0 };
+        w.u8(fret | charge | if self.pont.is_some() { 0x80 } else { 0 });
         if let Some(b) = self.but {
             w.pos(b);
         }
@@ -643,6 +649,9 @@ impl Numerote for AeronefVue {
         if let Some(n) = self.pont {
             w.varint(u64::from(n));
         }
+        if let Some(genre) = self.charge {
+            w.u16(genre);
+        }
     }
     fn lire_reste(r: &mut Reader<'_>, numero: u32) -> Result<AeronefVue> {
         let (genre, pos, hauteur, cap, d) = (r.u16()?, r.pos()?, r.u16()?, r.u8()?, r.u8()?);
@@ -652,9 +661,9 @@ impl Numerote for AeronefVue {
             return Err(Invalid);
         }
         let f = r.u8()?;
-        let fret = match f & 0x7f {
+        let fret = match f & 0x3f {
             0 => None,
-            x if x & 0x50 == 0x10 => Some(FretVue { etape: EtapeFret::decode(x & 0x0f)?, navette: x & 0x20 != 0 }),
+            x if x & 0x10 != 0 => Some(FretVue { etape: EtapeFret::decode(x & 0x0f)?, navette: x & 0x20 != 0 }),
             _ => return Err(Invalid),
         };
         let numero_suivant = |r: &mut Reader<'_>| Varint::lire(r);
@@ -663,6 +672,7 @@ impl Numerote for AeronefVue {
         let frappe = if d & A_FRAPPE != 0 { Some((r.pos()?, r.pos()?)) } else { None };
         let emplacement = if d & A_EMPLACEMENT != 0 { Some(numero_suivant(r)?) } else { None };
         let pont = if f & 0x80 != 0 { Some(numero_suivant(r)?) } else { None };
+        let charge = if f & 0x40 != 0 { Some(r.u16()?) } else { None };
         Ok(AeronefVue {
             numero,
             genre,
@@ -681,6 +691,7 @@ impl Numerote for AeronefVue {
             pont,
             munitions,
             fret,
+            charge,
         })
     }
 }

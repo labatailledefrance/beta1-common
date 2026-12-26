@@ -1001,6 +1001,7 @@ fn aeronefs_vus() {
         pont: None,
         munitions: 0,
         fret: None,
+        charge: None,
     };
     let fret = |etape, navette| Some(FretVue { etape, navette });
     let m = ServerMessage::Unites {
@@ -1023,6 +1024,8 @@ fn aeronefs_vus() {
             AeronefVue { pont: Some(70_001), munitions: 255, ..a(47, PhaseVol::Pose, None) },
             AeronefVue { fret: fret(EtapeFret::VersDepot, false), ..a(48, PhaseVol::Croisiere, None) },
             AeronefVue { fret: fret(EtapeFret::Dechargement, true), pont: Some(1), ..a(49, PhaseVol::Pose, None) },
+            a(50, PhaseVol::Treuil, Some(BREST)),
+            AeronefVue { charge: Some(3), pont: Some(1), ..a(51, PhaseVol::Croisiere, None) },
         ],
         navires: vec![],
         trains: vec![],
@@ -1053,7 +1056,7 @@ fn aeronefs_vus() {
     .encode();
     let k = 1 + 8 + 1 + 1 + 1 + 2 + 12 + 2 + 1;
     assert_eq!(x[k], 0);
-    x[k] = 7;
+    x[k] = 8;
     assert!(ServerMessage::decode(&x).is_err());
     x[k] = 0x0F;
     assert!(ServerMessage::decode(&x).is_err());
