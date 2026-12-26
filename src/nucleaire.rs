@@ -551,21 +551,11 @@ impl Explosion {
     }
 }
 
-/// Vitesse du front de choc (m/s) pour une surpression `p` (Pa) (Rankine-Hugoniot, γ = 1,4).
-pub fn vitesse_front(p: f32) -> f32 {
-    C0 * libm::sqrtf(1.0 + 6.0 * p / (7.0 * P0))
-}
-
 /// Vent de crête derrière le front (m/s) pour une surpression `p` (Pa) (Rankine-Hugoniot).
 /// 5 psi (34,5 kPa) : environ 73 m/s (G&D table 3.07 : 163 mph).
 pub fn vent_de_crete(p: f32) -> f32 {
     let x = p / P0;
     (5.0 * x / 7.0) * C0 / libm::sqrtf(1.0 + 6.0 * x / 7.0)
-}
-
-/// Pression dynamique de crête (Pa) pour une surpression `p` (Pa).
-pub fn pression_dynamique(p: f32) -> f32 {
-    5.0 * p * p / (2.0 * (7.0 * P0 + p))
 }
 
 #[cfg(test)]

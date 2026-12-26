@@ -41,8 +41,8 @@ impl Place {
         }
     }
 
-    /// Les données citent cet asset par son nom, que préfixe son mod. Une icône ou un son n'est pas
-    /// cité : il porte le nom de l'objet qu'il sert, commun à tous les mods comme cet objet.
+    /// Les données citent cet asset par son nom, que préfixe son mod. Une icône porte le nom de l'objet
+    /// qu'elle sert, commun à tous les mods comme cet objet ; un son, un nom commun à tous aussi.
     pub fn par_mod(self) -> bool {
         !matches!(self, Place::Icone | Place::Son)
     }
@@ -146,7 +146,7 @@ mod tests {
         assert_eq!(de("m:leclerc", Place::Vehicule), "modeles/vehicules/m/leclerc.p24v");
         assert_eq!(de("m:bunker", Place::Construction), "modeles/constructions/m/bunker.p24v");
         assert_eq!(de("m:soldat", Place::Personnage), "modeles/m/soldat.vat");
-        // Une icône et un son portent le nom de l'objet, pas celui du mod.
+        // Une icône et un son n'ont pas de préfixe.
         assert_eq!(de("m:ressources/ciment", Place::Icone), "icones/ressources/ciment.png");
         assert_eq!(de("tir-canon", Place::Son), "sons/tir-canon.wav");
         for t in ["leclerc", "m:leclerc"] {
