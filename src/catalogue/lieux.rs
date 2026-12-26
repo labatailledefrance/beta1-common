@@ -86,6 +86,9 @@ pub struct TypeLieu {
     pub atelier: Option<Atelier>,
     /// On y fait l'[entretien](super::Entretien) des aéronefs posés dans son emprise.
     pub entretien: bool,
+    /// Soldats que logent ses bâtiments quand il est tenu, au repos dans son emprise (A-17) : à l'abri, servis par ses
+    /// stocks. 0 : aucun.
+    pub logement: u16,
 }
 
 /// Lit les catégories que les mods ajoutent : aucune n'est déjà de la chaîne.
@@ -147,6 +150,7 @@ impl TypeLieu {
         });
         ecrire_option(w, self.atelier.as_ref(), Atelier::ecrire);
         w.u8(u8::from(self.entretien));
+        w.u16(self.logement);
     }
 
     /// Lit l'objet d'identifiant `id`, après son identifiant ; `avant` : les types déjà lus. Deux types d'une
@@ -196,7 +200,7 @@ impl TypeLieu {
             let (portee, debit, passages, rail) = (positif(r)?, positif(r)?, positif(r)?, booleen(r)?);
             Ok(Escale { portee, debit, passages, rail, bassin: lire_option(r, Bassin::lire)? })
         })?;
-        let (atelier, entretien) = (lire_option(r, Atelier::lire)?, booleen(r)?);
+        let (atelier, entretien, logement) = (lire_option(r, Atelier::lire)?, booleen(r)?, r.u16()?);
         if redemarrage.is_some() && !categorie_de_centrale(categorie) {
             return Err(Invalid);
         }
@@ -222,6 +226,7 @@ impl TypeLieu {
             escale,
             atelier,
             entretien,
+            logement,
         })
     }
 }

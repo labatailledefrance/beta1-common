@@ -619,8 +619,14 @@ fn ordres() {
                 navette: true,
             }),
         },
-        ClientMessage::Ordre { unites: vec![], consigne: Consigne::Demonter { construction: 70_000, annuler: false } },
-        ClientMessage::Ordre { unites: vec![7], consigne: Consigne::Demonter { construction: 4, annuler: true } },
+        ClientMessage::Ordre {
+            unites: vec![],
+            consigne: Consigne::Demonter { constructions: vec![70_000, 3], annuler: false },
+        },
+        ClientMessage::Ordre {
+            unites: vec![7],
+            consigne: Consigne::Demonter { constructions: vec![4], annuler: true },
+        },
         ClientMessage::Ordre { unites: vec![8, 9, 31], consigne: Consigne::TraiterCorps { site: 70_000 } },
         ClientMessage::Ordre {
             unites: vec![3, 4],

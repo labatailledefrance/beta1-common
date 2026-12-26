@@ -1058,6 +1058,7 @@ fn contenu() -> Contenu {
                 escale: None,
                 atelier: Some(Atelier { postes: 4, rayon: 500.0 }),
                 entretien: true,
+                logement: 1000,
             },
             // Une centrale, à redémarrer.
             TypeLieu {
@@ -1077,6 +1078,7 @@ fn contenu() -> Contenu {
                 escale: None,
                 atelier: None,
                 entretien: false,
+                logement: 0,
             },
             TypeLieu {
                 id: "grand-port".into(),
@@ -1101,6 +1103,7 @@ fn contenu() -> Contenu {
                 }),
                 atelier: None,
                 entretien: false,
+                logement: 0,
             },
             TypeLieu {
                 id: "port".into(),
@@ -1119,6 +1122,7 @@ fn contenu() -> Contenu {
                 escale: None,
                 atelier: None,
                 entretien: false,
+                logement: 0,
             },
             // Un port précis, aussi gardé que le grand port dont il a le nom.
             TypeLieu {
@@ -1138,6 +1142,7 @@ fn contenu() -> Contenu {
                 escale: None,
                 atelier: None,
                 entretien: false,
+                logement: 0,
             },
         ],
         sante: Some(ReglesSante { eau: IdRessource(2), ..ReglesSante::uniformes(IdRessource(5), 0.5) }),

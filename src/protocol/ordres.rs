@@ -545,15 +545,15 @@ pub enum Consigne {
         /// Numéro du véhicule qui reçoit, qui a du fret lui aussi.
         vers: u32,
     },
-    /// Démonter une construction (CONSTRUCTIONS.md) et celles empilées dessus, ou y renoncer :
+    /// Démonter des constructions (CONSTRUCTIONS.md) et celles empilées dessus, ou y renoncer :
     /// comme [`Consigne::Construire`], un ordre qu'on peut donner sans unité. Les unités qui
-    /// savent la bâtir vont **bâtir** sa zone ([`Consigne::Batir`]) ; démontée, elle rend une part
+    /// savent bâtir l'une d'elles vont **bâtir** leur zone ([`Consigne::Batir`]) ; démontée, chacune rend une part
     /// de ses matériaux, laissés au sol. Un chantier sans travail disparaît aussitôt et rend tout
     /// ce qui lui a été livré.
     Demonter {
-        /// Numéro de la construction.
-        construction: u32,
-        /// Y renoncer : elle reste, telle qu'elle est.
+        /// Leurs numéros, de 1 à [`MAX_ELEMENTS_POSE`].
+        constructions: Vec<u32>,
+        /// Y renoncer : elles restent, telles qu'elles sont.
         annuler: bool,
     },
     /// Dépanner (SYSTEMES, véhicules) : un dépanneur (le catalogue le dit) rejoint le véhicule
@@ -1010,9 +1010,9 @@ impl Codec for Consigne {
                 w.u16(*ressource);
                 w.f32(*quantite);
             }
-            Consigne::Demonter { construction, annuler } => {
-                w.varint(u64::from(*construction));
+            Consigne::Demonter { constructions, annuler } => {
                 w.u8(u8::from(*annuler));
+                Liste::<Varint, MAX_ELEMENTS_POSE>::ecrire(w, constructions);
             }
             Consigne::Mobiliser { zone, modele } => {
                 w.pos(*zone);
@@ -1119,13 +1119,16 @@ impl Codec for Consigne {
             CONSIGNE_TRANSVASER => Consigne::Transvaser { vers: Varint::lire(r)? },
             CONSIGNE_POSTER => Consigne::Poster { construction: Varint::lire(r)? },
             CONSIGNE_DEMONTER => {
-                let construction = Varint::lire(r)?;
                 let annuler = match r.u8()? {
                     0 => false,
                     1 => true,
                     _ => return Err(Invalid),
                 };
-                Consigne::Demonter { construction, annuler }
+                let constructions = Liste::<Varint, MAX_ELEMENTS_POSE>::lire(r)?;
+                if constructions.is_empty() {
+                    return Err(Invalid);
+                }
+                Consigne::Demonter { constructions, annuler }
             }
             CONSIGNE_MOBILISER => Consigne::Mobiliser { zone: r.pos()?, modele: r.u16()? },
             CONSIGNE_INSTRUIRE => Consigne::Instruire { modele: r.u16()? },
