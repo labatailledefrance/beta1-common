@@ -598,6 +598,7 @@ fn ordres() {
         ClientMessage::Ordre { unites: vec![7, 8], consigne: Consigne::Poster { construction: 70_000 } },
         ClientMessage::Ordre { unites: vec![7, 8], consigne: Consigne::Eteindre { zone: BREST } },
         ClientMessage::Ordre { unites: vec![7], consigne: Consigne::Installer { zone: BREST } },
+        ClientMessage::Ordre { unites: vec![7, 8], consigne: Consigne::Securiser { zone: BREST } },
         ClientMessage::Ordre { unites: vec![], consigne: Consigne::Mobiliser { zone: BREST, modele: 12 } },
         ClientMessage::Ordre { unites: vec![7, 8], consigne: Consigne::Instruire { modele: 12 } },
         ClientMessage::Ordre {
@@ -1612,6 +1613,7 @@ fn cargaisons_et_alertes() {
     assert!(!GenreAlerte::ColonieAffamee.d_unite() && !GenreAlerte::ColonieAffamee.de_construction());
     assert!(!GenreAlerte::PocheABout.d_unite() && !GenreAlerte::PocheABout.de_construction());
     assert!(GenreAlerte::EntretienDu.d_unite());
+    assert!(!GenreAlerte::CommuneSure.d_unite() && !GenreAlerte::HordeTropForte.d_unite());
     assert!(!GenreAlerte::EquipageEjecte.d_unite() && !GenreAlerte::EquipageEjecte.de_construction());
     // Trop d'alertes : les plus pressantes restent (D-04).
     assert!(GenreAlerte::Vote.priorite() > GenreAlerte::PontDetruit.priorite());
