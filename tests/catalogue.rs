@@ -725,6 +725,8 @@ fn contenu() -> Contenu {
                 mer: 2.0,
                 propulsion: None,
                 canon: None,
+                armes: vec![],
+                hauteur_tir: 0.0,
                 ravitailleur: None,
             },
             TypeNavire {
@@ -751,6 +753,12 @@ fn contenu() -> Contenu {
                     seuil_bas: 0.25,
                 }),
                 canon: Some(CanonNaval { arme: IdArme(2), dotation: 80 }),
+                armes: vec![ArmeDeBord {
+                    dotation: Dotation { arme: IdArme(0), coups: [600, 0, 0, 0] },
+                    axe: 3.0,
+                    ouverture: 1.2,
+                }],
+                hauteur_tir: 18.0,
                 ravitailleur: Some(Ravitailleur { portee: 1500.0, debit: 100.0 }),
             },
         ],
@@ -1103,6 +1111,21 @@ fn cales_des_navires() {
     // Tout navire peut avoir des cales ; seul un engin de débarquement charge bord à bord.
     assert!(avec(1, &|t| t.charge = 7e6) && !avec(1, &|t| t.charge = -1.0));
     assert!(!avec(1, &|t| t.chargement = 300.0));
+}
+
+#[test]
+fn armes_de_bord_des_navires() {
+    let avec = |k: usize, f: &dyn Fn(&mut TypeNavire)| {
+        let mut c = contenu();
+        f(&mut c.navires[k]);
+        Catalogue::new(c).is_ok()
+    };
+    // Des armes ont une hauteur, sans arme il n'y en a pas ; un secteur ne dépasse pas le tour.
+    assert!(!avec(1, &|t| t.hauteur_tir = 0.0) && !avec(1, &|t| t.hauteur_tir = 300.0));
+    assert!(!avec(0, &|t| t.hauteur_tir = 5.0));
+    assert!(!avec(1, &|t| t.armes[0].ouverture = 4.0) && !avec(1, &|t| t.armes[0].axe = -4.0));
+    assert!(!avec(1, &|t| t.armes[0].dotation.arme = IdArme(999)));
+    assert!(avec(1, &|t| (t.armes, t.hauteur_tir) = (vec![], 0.0)));
 }
 
 /// Train d'une locomotive et de deux voitures.

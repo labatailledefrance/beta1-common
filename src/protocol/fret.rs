@@ -99,7 +99,8 @@ codec_struct!(LiaisonVue { liaison: Lui, decharge: Booleen, etat: Lui } si Liais
 /// Navires au plus dans un [`ServerMessage::Cales`].
 pub const MAX_CALES: usize = 1024;
 
-/// Ce qu'un navire a à bord : dans ses cales, sa liaison de fret ; pour lui, son carburant et ses obus.
+/// Ce qu'un navire a à bord : dans ses cales, sa liaison de fret ; pour lui, son carburant, ses obus et les munitions
+/// de ses armes de bord.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct CaleVue {
     /// Numéro du navire.
@@ -115,10 +116,13 @@ pub struct CaleVue {
     pub attend: bool,
     /// Obus de son canon, s'il en a un.
     pub obus: Option<u16>,
+    /// Munitions de ses armes de bord, en 1/255 de leur dotation, s'il en a.
+    pub munitions: Option<u8>,
 }
 
 codec_struct!(CaleVue {
-    numero: Varint, lots: Lots<MAX_LOTS>, liaison: Peut<Lui>, carburant: Peut<U8>, attend: Booleen, obus: Peut<U16>
+    numero: Varint, lots: Lots<MAX_LOTS>, liaison: Peut<Lui>, carburant: Peut<U8>, attend: Booleen, obus: Peut<U16>,
+    munitions: Peut<U8>
 } si !attend || carburant.is_some());
 
 impl Cle for CaleVue {

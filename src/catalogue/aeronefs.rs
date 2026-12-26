@@ -8,8 +8,8 @@ use super::*;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct IdAeronef(pub u16);
 
-/// Une arme de bord d'un aéronef (mitrailleuse de sabord) : elle tire seule, en vol comme
-/// posé, sur ce qui est dans son secteur.
+/// Une arme de bord d'un aéronef (mitrailleuse de sabord) ou d'un navire : elle tire seule, en vol ou à flot comme
+/// posé ou à quai, sur ce qui est dans son secteur.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ArmeDeBord {
     /// Arme et coups au départ.
@@ -19,6 +19,37 @@ pub struct ArmeDeBord {
     pub axe: f32,
     /// Demi-ouverture de son secteur (rad), dans ]0, π].
     pub ouverture: f32,
+}
+
+impl ArmeDeBord {
+    /// Écrit une liste d'armes de bord.
+    pub(super) fn ecrire_liste(armes: &[ArmeDeBord], w: &mut Writer, c: &Contenu) {
+        w.u8(armes.len() as u8);
+        for x in armes {
+            ecrire_dotation(w, &x.dotation, c);
+            w.f32(x.axe);
+            w.f32(x.ouverture);
+        }
+    }
+
+    /// Lit une liste d'armes de bord, [`MAX_ARMES_UNITE`] au plus.
+    pub(super) fn lire_liste(r: &mut Reader<'_>, c: &Contenu) -> Result<Vec<ArmeDeBord>> {
+        let n = usize::from(r.u8()?);
+        if n > MAX_ARMES_UNITE {
+            return Err(Invalid);
+        }
+        let mut armes = Vec::with_capacity(n);
+        for _ in 0..n {
+            let dotation = lire_dotation(r, c)?;
+            let (axe, ouverture) = (fini(r)?, fini(r)?);
+            let tour = std::f32::consts::PI;
+            if !(-tour..=tour).contains(&axe) || ouverture <= 0.0 || ouverture > tour {
+                return Err(Invalid);
+            }
+            armes.push(ArmeDeBord { dotation, axe, ouverture });
+        }
+        Ok(armes)
+    }
 }
 
 /// Type d'aéronef compilé (UNITS.md, aérien) : vol, emport, carburant.
@@ -241,12 +272,7 @@ impl TypeAeronef {
         w.f32(self.guidage);
         w.f32(self.plafond);
         w.f32(self.reconnaissance);
-        w.u8(self.armes.len() as u8);
-        for x in &self.armes {
-            ecrire_dotation(w, &x.dotation, c);
-            w.f32(x.axe);
-            w.f32(x.ouverture);
-        }
+        ArmeDeBord::ecrire_liste(&self.armes, w, c);
         vue::ecrire(w, self.vue_de_nuit);
     }
 
@@ -328,20 +354,7 @@ impl TypeAeronef {
         if bornes.iter().any(|(v, max)| !(0.0..=*max).contains(v)) {
             return Err(Invalid);
         }
-        let n_armes = usize::from(r.u8()?);
-        if n_armes > MAX_ARMES_UNITE {
-            return Err(Invalid);
-        }
-        let mut armes: Vec<ArmeDeBord> = Vec::with_capacity(n_armes);
-        for _ in 0..n_armes {
-            let dotation = lire_dotation(r, c)?;
-            let (axe, ouverture) = (fini(r)?, fini(r)?);
-            let tour = std::f32::consts::PI;
-            if !(-tour..=tour).contains(&axe) || ouverture <= 0.0 || ouverture > tour {
-                return Err(Invalid);
-            }
-            armes.push(ArmeDeBord { dotation, axe, ouverture });
-        }
+        let armes = ArmeDeBord::lire_liste(r, c)?;
         // Au-delà, la hauteur d'un tir ne tient pas dans un `TirVue`.
         if !armes.is_empty() && hauteur_croisiere > HAUTEUR_TIR_MAX {
             return Err(Invalid);

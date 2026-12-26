@@ -10,7 +10,7 @@ pub struct IdNavire(pub u16);
 
 /// Type de navire compilé (UNITS.md, naval), version minimale : il navigue là où la mer
 /// dépasse son tirant d'eau (G-02), porte des unités et des embarcations, brûle du carburant, tire au canon
-/// sur la côte ; ni missiles, ni torpilles.
+/// sur la côte et avec ses armes de bord ; ni missiles, ni torpilles.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TypeNavire {
     /// Identifiant.
@@ -52,6 +52,10 @@ pub struct TypeNavire {
     pub propulsion: Option<Propulsion>,
     /// Canon à tir indirect, pour les missions de feu (D-02).
     pub canon: Option<CanonNaval>,
+    /// Armes de bord (D-02) : elles tirent seules, chacune dans son secteur.
+    pub armes: Vec<ArmeDeBord>,
+    /// Hauteur de leurs affûts au-dessus de l'eau (m) ; 0 sans arme de bord.
+    pub hauteur_tir: f32,
     /// Ravitailleur : il refait les pleins des autres à la mer, de ce qu'il a dans ses cales.
     pub ravitailleur: Option<Ravitailleur>,
 }
@@ -112,7 +116,7 @@ pub const MAX_SPOTS: usize = 16;
 
 impl TypeNavire {
     /// Écrit l'objet, après son identifiant.
-    pub(super) fn ecrire(&self, w: &mut Writer, _: &Contenu) {
+    pub(super) fn ecrire(&self, w: &mut Writer, c: &Contenu) {
         for v in [
             self.vitesse,
             self.virage,
@@ -152,6 +156,8 @@ impl TypeNavire {
             w.u16(x.arme.0);
             w.u16(x.dotation);
         });
+        ArmeDeBord::ecrire_liste(&self.armes, w, c);
+        w.f32(self.hauteur_tir);
         ecrire_option(w, self.ravitailleur.as_ref(), |x, w| {
             w.f32(x.portee);
             w.f32(x.debit);
@@ -220,6 +226,11 @@ impl TypeNavire {
             let tire = c.armes.get(usize::from(arme.0)).is_some_and(|a| a.indirect.is_some());
             (tire && dotation > 0).then_some(CanonNaval { arme, dotation }).ok_or(Invalid)
         })?;
+        let (armes, hauteur_tir) = (ArmeDeBord::lire_liste(r, c)?, fini(r)?);
+        // Au-delà de cette hauteur, un tir ne tient pas dans un `TirVue` ; sans arme, elle n'a pas de sens.
+        if !(0.0..=HAUTEUR_TIR_MAX).contains(&hauteur_tir) || armes.is_empty() != (hauteur_tir == 0.0) {
+            return Err(Invalid);
+        }
         let ravitailleur = lire_option(r, |r| Ok(Ravitailleur { portee: positif(r)?, debit: positif(r)? }))?;
         Ok(TypeNavire {
             id,
@@ -240,6 +251,8 @@ impl TypeNavire {
             mer,
             propulsion,
             canon,
+            armes,
+            hauteur_tir,
             ravitailleur,
         })
     }
