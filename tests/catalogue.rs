@@ -8,15 +8,16 @@ use beta1_common::catalogue::{
     Essence, Extinction, FormationInitiale, Fret, Fusee, Gabarit, GroupeElectrogene, GroupeInitial, Groupes,
     Heliportage, Hopital, IdAeronef, IdArme, IdBombe, IdCombustible, IdConstruction, IdFormation, IdItineraire,
     IdMetier, IdNavire, IdRecette, IdRegiment, IdRessource, IdTrain, IdUnite, IdZombie, Instruction, Inventaire,
-    LONGUEUR_VOITURE_MAX, LargageEau, LargageFret, LienMer, Logement, MAX_EFFECTIF_FORMATION, MAX_EQUIPAGE, MAX_POCHES,
-    Metier, ModeleEpave, Motorisation, MunitionArme, NavireInitial, Obstacle, Oceans, Ouvert, PartEssence, Passage,
-    Plan, PocheInitiale, PontDuGenie, PontEnvol, Porte, Poste, Propulsion, Provisions, Ravitailleur, RavitailleurEnVol,
-    Recette, Redemarrage, Regiment, ReglesColons, ReglesCrateres, ReglesEaux, ReglesEpaves, ReglesFeu, ReglesGravats,
-    ReglesSante, Remise, RemiseEnRoute, Reparation, Repas, RoleConstruction, Saut, Scenario, SiteInitial, SnleInitial,
-    Solidite, SousEtage, SouteVehicules, StocksLieux, SurchargeMaree, Terrassement, Textes, TirIndirect, Traitement,
-    TraitementEau, Travaux, Treuil, TronconDePiste, TypeAeronef, TypeArme, TypeBombe, TypeCombustible,
-    TypeConstruction, TypeConteneur, TypeEmballage, TypeEssence, TypeFormation, TypeLieu, TypeNavire, TypeOuvrage,
-    TypePeuplement, TypeRessource, TypeTrain, TypeUnite, TypeZombie, UniteCompte, VoilureFixe, Voiture, VueDeNuit,
+    Journee, LONGUEUR_VOITURE_MAX, LargageEau, LargageFret, LienMer, Logement, MAX_EFFECTIF_FORMATION, MAX_EQUIPAGE,
+    MAX_POCHES, Metier, ModeleEpave, Motorisation, MunitionArme, NavireInitial, Obstacle, Oceans, Ouvert, PartEssence,
+    Passage, Plan, PocheInitiale, PontDuGenie, PontEnvol, Porte, Poste, Propulsion, Provisions, Ravitailleur,
+    RavitailleurEnVol, Recette, Redemarrage, Regiment, ReglesColons, ReglesCrateres, ReglesEaux, ReglesEpaves,
+    ReglesFeu, ReglesGravats, ReglesSante, Remise, RemiseEnRoute, Reparation, Repas, RoleConstruction, Saut, Scenario,
+    SiteInitial, SnleInitial, Solidite, SousEtage, SouteVehicules, StocksLieux, SurchargeMaree, Terrassement, Textes,
+    TirIndirect, Traitement, TraitementEau, Travaux, Treuil, TronconDePiste, TypeAeronef, TypeArme, TypeBombe,
+    TypeCombustible, TypeConstruction, TypeConteneur, TypeEmballage, TypeEssence, TypeFormation, TypeLieu, TypeNavire,
+    TypeOuvrage, TypePeuplement, TypeRessource, TypeTrain, TypeUnite, TypeZombie, UniteCompte, VoilureFixe, Voiture,
+    VueDeNuit,
 };
 use beta1_common::emprise::{Emprise, genent};
 use beta1_common::geo::{Pos, TileId};
@@ -87,7 +88,23 @@ const COLONS: ReglesColons = ReglesColons {
     embauche: 3000.0,
     novice: 0.5,
     plein_emploi: 4.0,
+    journee: Some(JOURNEE),
 };
+/// Trois équipes, et de quoi sortir dans la journée.
+const JOURNEE: Journee = Journee {
+    itineraire: IdItineraire(0),
+    releves: [5.0, 13.0, 21.0],
+    mairie: [8.0, 19.0],
+    part_mairie: 0.3,
+    attente: 600.0,
+    visites: [10.0, 21.5],
+    part_visites: 0.5,
+    visite: 3_600.0,
+};
+/// Des colons à la journée `j`.
+fn sortant(j: Journee) -> ReglesColons {
+    ReglesColons { journee: Some(j), ..COLONS }
+}
 /// Ce qui abat un feuillu (B-04, G-05).
 const CHUTE: Chute = Chute { seuils: [1.6, 2.0], reponse: 0.2, encombrement: 0.7 };
 
@@ -1620,6 +1637,13 @@ fn refus() {
         |c| c.colons = Some(ReglesColons { embauche: 5001.0, ..COLONS }),
         |c| c.colons = Some(ReglesColons { novice: 1.5, ..COLONS }),
         |c| c.colons = Some(ReglesColons { plein_emploi: -1.0, ..COLONS }),
+        // Rues d'une classe inconnue, équipes en désordre, créneau vide, part au-delà de tous.
+        |c| c.colons = Some(sortant(Journee { itineraire: IdItineraire(99), ..JOURNEE })),
+        |c| c.colons = Some(sortant(Journee { releves: [13.0, 5.0, 21.0], ..JOURNEE })),
+        |c| c.colons = Some(sortant(Journee { releves: [5.0, 13.0, 24.0], ..JOURNEE })),
+        |c| c.colons = Some(sortant(Journee { mairie: [9.0, 9.0], ..JOURNEE })),
+        |c| c.colons = Some(sortant(Journee { part_visites: 1.1, ..JOURNEE })),
+        |c| c.colons = Some(sortant(Journee { visite: 90_000.0, ..JOURNEE })),
         // Plus de gens de métier que de gens ; un emploi sans poste, ou d'un métier inconnu.
         |c| c.metiers[1].part = 0.8,
         |c| c.metiers[0].part = 0.0,

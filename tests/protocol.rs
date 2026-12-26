@@ -2431,6 +2431,48 @@ fn logements_par_tile() {
 }
 
 #[test]
+fn passants_par_tile() {
+    use beta1_common::protocol::{MAX_PASSANTS_TILE, MAX_POINTS_TRAJET, MAX_TILES_PASSANTS};
+    use beta1_common::protocol::{Passant, PassantsTile, Sortie, Trajet};
+    let porte = Pos { tile: TileId { ix: 146, iy: 6839 }, local: [480.0, -20.0] };
+    // Une rue qui passe d'une tile à l'autre, puis tourne.
+    let trajet = Trajet::new([porte, porte.offset([60.0, 0.0]), porte.offset([60.0, 80.04])]).unwrap();
+    assert_eq!(trajet.longueur().round(), 140.0);
+    let (ici, vers) = trajet.a(100.0).unwrap();
+    assert!(ici.distance(porte.offset([60.0, 40.0])) < 0.1 && vers == [0.0, 1.0], "{ici:?} {vers:?}");
+    assert_eq!((trajet.a(-5.0).unwrap().0, trajet.a(141.0)), (trajet.points()[0], None));
+    assert_eq!(trajet.retour().points()[0], trajet.points()[2]);
+    // Un seul point, trop de points, un bond.
+    assert_eq!(Trajet::new([porte]), None);
+    assert_eq!(Trajet::new((0..=MAX_POINTS_TRAJET).map(|k| porte.offset([k as f32, 0.0]))), None);
+    assert_eq!(Trajet::new([porte, porte.offset([6_000.0, 0.0])]), None);
+
+    let p = |numero, sortie, metier| Passant {
+        numero,
+        sortie,
+        retour: numero % 2 == 0,
+        metier,
+        depart: 90_000_000,
+        trajet: trajet.clone(),
+    };
+    let qui = vec![p(70_000, Sortie::Travail, Some(3)), p(4, Sortie::Mairie, None), p(5, Sortie::Voisin, Some(0))];
+    let t = |ix, passants: Vec<Passant>| PassantsTile { tile: TileId { ix, iy: 6839 }, passants };
+    let tiles = vec![t(146, qui.clone()), t(147, vec![])];
+    let m = ServerMessage::Passants { tick: 9, tiles: tiles.clone() };
+    let b = m.encode();
+    assert!(b.len() <= 1 + 8 + 1 + tiles.iter().map(PassantsTile::taille).sum::<usize>());
+    assert_eq!(ServerMessage::decode(&b), Ok(m));
+    for n in 0..b.len() {
+        assert!(ServerMessage::decode(&b[..n]).is_err());
+    }
+    let refuse = |tiles| assert!(ServerMessage::decode(&ServerMessage::Passants { tick: 1, tiles }.encode()).is_err());
+    refuse(vec![]);
+    refuse(vec![t(147, vec![]), t(146, vec![])]);
+    refuse((0..MAX_TILES_PASSANTS as i32 + 1).map(|i| t(i, vec![])).collect());
+    refuse(vec![t(146, vec![qui[1].clone(); MAX_PASSANTS_TILE + 1])]);
+}
+
+#[test]
 fn poches_de_survivants() {
     use beta1_common::catalogue::MAX_POCHES;
     use beta1_common::protocol::{EtatPoche, PocheVue};

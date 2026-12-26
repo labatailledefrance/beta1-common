@@ -60,7 +60,7 @@ pub use arbres::{Chute, Essence, PartEssence, SousEtage, TypeEssence, TypePeuple
 pub use armes::*;
 pub use bassins::{Acces, Bassin};
 pub use bombes::{ArmeNucleaire, Balistique, Charge, Eclats, IdBombe, MAX_TETES, TypeBombe};
-pub use colons::ReglesColons;
+pub use colons::{Journee, ReglesColons};
 pub use combustibles::TypeCombustible;
 pub use constructions::*;
 pub use crateres::ReglesCrateres;
@@ -88,7 +88,7 @@ pub use unites::*;
 pub use vue::VueDeNuit;
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 78;
+pub const FORMAT: u8 = 79;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Identifiant d'objet ou de mod : minuscules ASCII, chiffres, tirets, commence par une lettre.
