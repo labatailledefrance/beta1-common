@@ -1,4 +1,5 @@
-//! Transport aérien : véhicules en soute, parachutistes (D-05), ravitaillement en vol ; leur encodage.
+//! Transport aérien : véhicules en soute, parachutistes (D-05), treuil et charge sous élingue des hélicoptères,
+//! ravitaillement en vol ; leur encodage.
 
 use super::{Motorisation, fini};
 use crate::codec::{Invalid, Reader, Result, Writer};
@@ -56,6 +57,56 @@ impl Saut {
     pub(super) fn lire(r: &mut Reader<'_>) -> Result<Saut> {
         let s = Saut { hauteur: fini(r)?, descente: fini(r)?, intervalle: fini(r)? };
         if s.hauteur.min(s.descente).min(s.intervalle) > 0.0 { Ok(s) } else { Err(Invalid) }
+    }
+}
+
+/// Treuil d'un hélicoptère : là où il ne peut pas se poser, ou au-dessus d'un bâtiment, on monte à bord et on en descend
+/// un par un pendant qu'il se tient en vol stationnaire bas ([`PhaseVol::Treuil`](crate::protocol::PhaseVol::Treuil)).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Treuil {
+    /// Hauteur du vol stationnaire au-dessus du sol, ou du toit (m).
+    pub hauteur: f32,
+    /// Durée de la montée d'une personne, câble descendu puis remonté (s).
+    pub montee: f32,
+    /// Durée de la descente d'une personne, à la corde lisse (s).
+    pub descente: f32,
+}
+
+impl Treuil {
+    pub(super) fn ecrire(&self, w: &mut Writer) {
+        for v in [self.hauteur, self.montee, self.descente] {
+            w.f32(v);
+        }
+    }
+
+    pub(super) fn lire(r: &mut Reader<'_>) -> Result<Treuil> {
+        let t = Treuil { hauteur: fini(r)?, montee: fini(r)?, descente: fini(r)? };
+        if t.hauteur.min(t.montee).min(t.descente) > 0.0 { Ok(t) } else { Err(Invalid) }
+    }
+}
+
+/// Élingue d'un hélicoptère : il emporte un véhicule léger suspendu sous lui, avec ceux qu'il porte. Accroché quand
+/// l'hélicoptère est posé, le véhicule est déposé là où il allait se poser.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Elingue {
+    /// Masse suspendue au plus (kg).
+    pub masse: f32,
+    /// Longueur des sangles (m) : le véhicule pend à cette distance sous l'hélicoptère.
+    pub longueur: f32,
+    /// Vitesse de croisière avec une charge suspendue (m/s), au plus celle de l'hélicoptère.
+    pub vitesse: f32,
+}
+
+impl Elingue {
+    pub(super) fn ecrire(&self, w: &mut Writer) {
+        for v in [self.masse, self.longueur, self.vitesse] {
+            w.f32(v);
+        }
+    }
+
+    pub(super) fn lire(r: &mut Reader<'_>) -> Result<Elingue> {
+        let e = Elingue { masse: fini(r)?, longueur: fini(r)?, vitesse: fini(r)? };
+        if e.masse.min(e.longueur).min(e.vitesse) > 0.0 { Ok(e) } else { Err(Invalid) }
     }
 }
 

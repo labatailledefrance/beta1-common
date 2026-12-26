@@ -67,6 +67,10 @@ pub struct TypeAeronef {
     pub soute: Option<SouteVehicules>,
     /// Ses passagers sautent en parachute (ordre Larguer).
     pub saut: Option<Saut>,
+    /// Hélicoptère : il fait monter et descendre au treuil.
+    pub treuil: Option<Treuil>,
+    /// Hélicoptère : il emporte un véhicule léger sous élingue.
+    pub elingue: Option<Elingue>,
     /// Il ravitaille en vol ceux qui ont une [`Self::perche`].
     pub ravitailleur: Option<RavitailleurEnVol>,
     /// Perche de ravitaillement en vol : il prend du carburant à un [`Self::ravitailleur`].
@@ -134,6 +138,27 @@ pub struct VoilureFixe {
     pub sommaire: bool,
 }
 
+impl VoilureFixe {
+    fn ecrire(&self, w: &mut Writer) {
+        for v in [self.vitesse_min, self.roulage, self.virage, self.vitesse_roulage] {
+            w.f32(v);
+        }
+        w.u8(self.gabarit as u8);
+        w.u8(u8::from(self.embarque) | u8::from(self.sommaire) << 1);
+    }
+
+    fn lire(r: &mut Reader<'_>) -> Result<VoilureFixe> {
+        let (vitesse_min, roulage, virage, vitesse_roulage) = (fini(r)?, fini(r)?, fini(r)?, fini(r)?);
+        let valide = vitesse_min.min(roulage).min(virage).min(vitesse_roulage) > 0.0 && vitesse_roulage <= vitesse_min;
+        let (gabarit, ou) = (Gabarit::lire(r)?, r.u8()?);
+        if !valide || ou > 3 {
+            return Err(Invalid);
+        }
+        let (embarque, sommaire) = (ou & 1 != 0, ou & 2 != 0);
+        Ok(VoilureFixe { vitesse_min, roulage, virage, vitesse_roulage, gabarit, embarque, sommaire })
+    }
+}
+
 /// Gabarit d'un avion et d'un emplacement d'avion (B-07), du plus petit au plus grand : un
 /// petit avion prend un grand emplacement, pas l'inverse.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -185,17 +210,7 @@ impl TypeAeronef {
         for v in [self.reservoir, self.consommation, self.debit_plein, self.portee_bruit] {
             w.f32(v);
         }
-        match &self.voilure_fixe {
-            None => w.u8(0),
-            Some(f) => {
-                w.u8(1);
-                for v in [f.vitesse_min, f.roulage, f.virage, f.vitesse_roulage] {
-                    w.f32(v);
-                }
-                w.u8(f.gabarit as u8);
-                w.u8(u8::from(f.embarque) | u8::from(f.sommaire) << 1);
-            }
-        }
+        feu::ecrire_option(w, self.voilure_fixe.as_ref(), VoilureFixe::ecrire);
         w.u8(self.chargements.len() as u8);
         for x in &self.chargements {
             w.string(&x.id);
@@ -216,6 +231,8 @@ impl TypeAeronef {
         feu::ecrire_option(w, self.ecopage.as_ref(), Ecopage::ecrire);
         feu::ecrire_option(w, self.soute.as_ref(), SouteVehicules::ecrire);
         feu::ecrire_option(w, self.saut.as_ref(), Saut::ecrire);
+        feu::ecrire_option(w, self.treuil.as_ref(), Treuil::ecrire);
+        feu::ecrire_option(w, self.elingue.as_ref(), Elingue::ecrire);
         feu::ecrire_option(w, self.ravitailleur.as_ref(), RavitailleurEnVol::ecrire);
         w.u8(u8::from(self.perche));
         w.f32(self.guidage);
@@ -249,30 +266,10 @@ impl TypeAeronef {
         if !valide {
             return Err(Invalid);
         }
-        let voilure_fixe = match r.u8()? {
-            0 => None,
-            1 => {
-                let (vitesse_min, roulage, virage) = (fini(r)?, fini(r)?, fini(r)?);
-                let vitesse_roulage = fini(r)?;
-                let valide = vitesse_min > 0.0
-                    && vitesse_min <= vitesse
-                    && roulage > 0.0
-                    && virage > 0.0
-                    && vitesse_roulage > 0.0
-                    && vitesse_roulage <= vitesse_min;
-                if !valide {
-                    return Err(Invalid);
-                }
-                let gabarit = Gabarit::lire(r)?;
-                let ou = r.u8()?;
-                if ou > 3 {
-                    return Err(Invalid);
-                }
-                let (embarque, sommaire) = (ou & 1 != 0, ou & 2 != 0);
-                Some(VoilureFixe { vitesse_min, roulage, virage, vitesse_roulage, gabarit, embarque, sommaire })
-            }
-            _ => return Err(Invalid),
-        };
+        let voilure_fixe = feu::lire_option(r, VoilureFixe::lire)?;
+        if voilure_fixe.as_ref().is_some_and(|f| f.vitesse_min > vitesse) {
+            return Err(Invalid);
+        }
         let k = usize::from(r.u8()?);
         if k > MAX_CHARGEMENTS {
             return Err(Invalid);
@@ -316,6 +313,16 @@ impl TypeAeronef {
             return Err(Invalid);
         }
         let (soute, saut) = (feu::lire_option(r, SouteVehicules::lire)?, feu::lire_option(r, Saut::lire)?);
+        let (treuil, elingue) = (feu::lire_option(r, Treuil::lire)?, feu::lire_option(r, Elingue::lire)?);
+        // Un avion ne tient pas en l'air sur place ; le treuil sert à des passagers, plus bas qu'en croisière. Un véhicule
+        // va dans une soute ou sous élingue : pas les deux à la fois.
+        let sur_place = voilure_fixe.is_none();
+        let au_treuil = |t: Treuil| sur_place && places > 0 && t.hauteur < hauteur_croisiere;
+        let suspendue =
+            |e: Elingue| sur_place && soute.is_none() && e.longueur < hauteur_croisiere && e.vitesse <= vitesse;
+        if !treuil.is_none_or(au_treuil) || !elingue.is_none_or(suspendue) {
+            return Err(Invalid);
+        }
         let (ravitailleur, perche) = (feu::lire_option(r, RavitailleurEnVol::lire)?, feu::booleen(r)?);
         // On saute quand on a des passagers, on ravitaille depuis un avion.
         if saut.is_some() && places == 0 || ravitailleur.is_some() && voilure_fixe.is_none() {
@@ -365,6 +372,8 @@ impl TypeAeronef {
             ecopage,
             soute,
             saut,
+            treuil,
+            elingue,
             ravitailleur,
             perche,
             guidage,
