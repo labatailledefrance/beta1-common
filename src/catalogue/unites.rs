@@ -96,10 +96,16 @@ pub struct TypeUnite {
     /// Officier ou chef d'un échelon au-dessus du groupe (D-01, A-18) : distance (m) à laquelle sa présence fait, sur
     /// tout soldat, ce que le chef de son groupe fait sur les siens ([`ReglesSante::rayon_chef`]) ; 0 : il n'en est pas un.
     pub commandement: f32,
+    /// Réflexe de ravitaillement (D-02) : distance (m) où il va seul se refaire à un dépôt, puis revient à sa place ; 0 :
+    /// jamais.
+    pub ravitaillement: f32,
 }
 
 /// Portée de commandement d'une unité au plus (m) : moins d'une demi-tile, pour ne chercher que dans les voisines.
 pub const COMMANDEMENT_MAX: f32 = 500.0;
+
+/// Distance au plus où une unité va se refaire seule (m) : au-delà, elle n'est plus à sa place.
+pub const RAVITAILLEMENT_MAX: f32 = 5_000.0;
 
 /// Armes d'une unité au plus.
 pub const MAX_ARMES_UNITE: usize = 4;
@@ -478,7 +484,7 @@ impl TypeUnite {
         if let Some(x) = self.reaffectation {
             w.u16(x.0);
         }
-        for v in [self.guidage, self.reconnaissance, self.experience, self.commandement] {
+        for v in [self.guidage, self.reconnaissance, self.experience, self.commandement, self.ravitaillement] {
             w.f32(v);
         }
         inventaire::ecrire(w, &self.inventaire);
@@ -586,7 +592,8 @@ impl TypeUnite {
         let reaffectation = if drapeaux & 2 != 0 { Some(IdUnite(r.u16()?)) } else { None };
         let (infirmier, civil, optique) = (drapeaux & 4 != 0, drapeaux & 8 != 0, drapeaux & 16 != 0);
         let respirateur = drapeaux & 32 != 0;
-        let (guidage, reconnaissance, experience, commandement) = (fini(r)?, fini(r)?, fini(r)?, fini(r)?);
+        let (guidage, reconnaissance, experience) = (fini(r)?, fini(r)?, fini(r)?);
+        let (commandement, ravitaillement) = (fini(r)?, fini(r)?);
         let inventaire = inventaire::lire(r)?;
         let vue_de_nuit = vue::lire(r)?;
         // Un infirmier, un civil, un officier est un fantassin, un inventaire, un respirateur est celui d'un fantassin ;
@@ -599,6 +606,7 @@ impl TypeUnite {
             && (0.0..=GUIDAGE_MAX).contains(&guidage)
             && (0.0..=RECONNAISSANCE_MAX).contains(&reconnaissance)
             && (0.0..=COMMANDEMENT_MAX).contains(&commandement)
+            && (0.0..=RAVITAILLEMENT_MAX).contains(&ravitaillement)
             && (0.0..=1.0).contains(&experience);
         if !valide {
             return Err(Invalid);
@@ -624,6 +632,7 @@ impl TypeUnite {
             optique,
             respirateur,
             commandement,
+            ravitaillement,
         })
     }
 }
