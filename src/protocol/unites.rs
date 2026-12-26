@@ -40,7 +40,7 @@ pub enum PhaseVol {
     Croisiere = 2,
     /// Descend se poser.
     Descente = 3,
-    /// Panne sèche : descend se poser où il est.
+    /// Panne sèche, ou détruit en vol : il descend là où il est, sans moteur.
     Panne = 4,
     /// Avion au sol qui roule sur la piste : décollage ou atterrissage.
     Roulage = 5,
@@ -110,6 +110,39 @@ pub struct AeronefVue {
     pub charge: Option<u16>,
     /// Temps de vol qui lui reste avant son entretien, en 1/255 de l'intervalle ; 255 s'il s'en passe.
     pub potentiel: u8,
+    /// Barre de vie perdue (G-05), sur 255 : avarié à partir de [`crate::catalogue::IMMOBILISE`] ; à 255, détruit, il tombe
+    /// ou se vide, puis il n'en reste qu'une épave ([`EpaveVue`]).
+    pub perte: u8,
+}
+
+/// Épaves d'aéronefs au plus dans un [`ServerMessage::Epaves`].
+pub const MAX_EPAVES: usize = 256;
+
+/// Épave d'un aéronef détruit (G-05) : un décor, qui ne barre rien et que rien ne commande.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct EpaveVue {
+    /// Le numéro qu'avait l'aéronef.
+    pub numero: u32,
+    /// Son type (indice dans les aéronefs du catalogue).
+    pub genre: u16,
+    /// Où il est.
+    pub pos: Pos,
+    /// Cap, en 1/256 de tour.
+    pub cap: u8,
+}
+
+impl Numerote for EpaveVue {
+    fn numero(&self) -> u32 {
+        self.numero
+    }
+    fn ecrire_reste(&self, w: &mut Writer) {
+        w.u16(self.genre);
+        w.pos(self.pos);
+        w.u8(self.cap);
+    }
+    fn lire_reste(r: &mut Reader<'_>, numero: u32) -> Result<EpaveVue> {
+        Ok(EpaveVue { numero, genre: r.u16()?, pos: r.pos()?, cap: r.u8()? })
+    }
 }
 
 /// Ce qu'un aéronef transporte, étape par étape, vu par le client.
@@ -739,7 +772,8 @@ impl Numerote for AeronefVue {
         let frappe = if self.frappe.is_some() { A_FRAPPE } else { 0 };
         let emplacement = if self.emplacement.is_some() { A_EMPLACEMENT } else { 0 };
         w.u8(self.phase as u8 | but | patrouille | frappe | emplacement);
-        w.bytes(&[self.carburant, self.passagers, self.emport, self.chargement, self.munitions, self.potentiel]);
+        w.bytes(&[self.carburant, self.passagers, self.emport, self.chargement, self.munitions]);
+        w.bytes(&[self.potentiel, self.perte]);
         let fret = self.fret.map_or(0, |f| 0x20 | f.etape as u8 | (f.tournee as u8) << 3);
         let charge = if self.charge.is_some() { 0x40 } else { 0 };
         w.u8(fret | charge | if self.pont.is_some() { 0x80 } else { 0 });
@@ -766,7 +800,7 @@ impl Numerote for AeronefVue {
     fn lire_reste(r: &mut Reader<'_>, numero: u32) -> Result<AeronefVue> {
         let (genre, pos, hauteur, cap, d) = (r.u16()?, r.pos()?, r.u16()?, r.u8()?, r.u8()?);
         let phase = PhaseVol::decode(d & A_PHASE)?;
-        let [carburant, passagers, emport, chargement, munitions, potentiel] = r.bytes::<6>()?;
+        let [carburant, passagers, emport, chargement, munitions, potentiel, perte] = r.bytes::<7>()?;
         if usize::from(chargement) >= crate::catalogue::MAX_CHARGEMENTS {
             return Err(Invalid);
         }
@@ -805,6 +839,7 @@ impl Numerote for AeronefVue {
             fret,
             charge,
             potentiel,
+            perte,
         })
     }
 }

@@ -1033,6 +1033,7 @@ fn aeronefs_vus() {
         fret: None,
         charge: None,
         potentiel: 255,
+        perte: 0,
     };
     let fret = |etape, tournee| Some(FretVue { etape, tournee });
     let m = ServerMessage::Unites {
@@ -1055,7 +1056,7 @@ fn aeronefs_vus() {
             AeronefVue { pont: Some(70_001), munitions: 255, ..a(47, PhaseVol::Pose, None) },
             AeronefVue { fret: fret(EtapeFret::VersDepot, Tournee::Simple), ..a(48, PhaseVol::Croisiere, None) },
             AeronefVue { fret: fret(EtapeFret::VersDestination, Tournee::Largage), ..a(49, PhaseVol::Croisiere, None) },
-            AeronefVue { potentiel: 0, ..a(50, PhaseVol::Treuil, Some(BREST)) },
+            AeronefVue { potentiel: 0, perte: 200, ..a(50, PhaseVol::Treuil, Some(BREST)) },
             AeronefVue { charge: Some(3), pont: Some(1), ..a(51, PhaseVol::Croisiere, None) },
             AeronefVue {
                 fret: fret(EtapeFret::Dechargement, Tournee::Heliportage),
@@ -1101,7 +1102,7 @@ fn aeronefs_vus() {
     x[k] = 0;
     assert!(ServerMessage::decode(&x).is_ok());
     for fret in [0x24, 0x3f, 0x01] {
-        x[k + 7] = fret;
+        x[k + 8] = fret;
         assert!(ServerMessage::decode(&x).is_err(), "{fret:#x}");
     }
     let trop = ServerMessage::Unites {
@@ -1169,6 +1170,26 @@ fn couches_de_la_carte_strictes() {
         let m = installations(v);
         assert_eq!(ServerMessage::decode(&m.encode()), Ok(m));
     }
+}
+
+#[test]
+fn epaves_d_aeronefs() {
+    use beta1_common::protocol::{EpaveVue, MAX_EPAVES};
+    let e = |numero| EpaveVue { numero, genre: 7, pos: BREST, cap: 200 };
+    for epaves in [vec![], vec![e(0), e(9), e(70_000)]] {
+        let m = ServerMessage::Epaves { epaves };
+        let b = m.encode();
+        assert_eq!(ServerMessage::decode(&b), Ok(m));
+        for n in 0..b.len() {
+            assert!(ServerMessage::decode(&b[..n]).is_err());
+        }
+    }
+    // Pas une de trop.
+    let lue = |n: usize| {
+        let epaves = (0..n as u32).map(e).collect();
+        ServerMessage::decode(&ServerMessage::Epaves { epaves }.encode()).is_ok()
+    };
+    assert!(lue(MAX_EPAVES) && !lue(MAX_EPAVES + 1));
 }
 
 #[test]

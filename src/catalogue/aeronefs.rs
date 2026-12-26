@@ -129,6 +129,11 @@ pub struct TypeAeronef {
     pub armes: Vec<ArmeDeBord>,
     /// Vue de ses tireurs la nuit (A-11) ; `None` : ils ont une optique de nuit, ou il n'a pas d'arme.
     pub vue_de_nuit: Option<VueDeNuit>,
+    /// Surpressions de crête (psi) qui l'avarient puis le détruisent (G-05) ; sa barre de vie perdue (sur 255) en suit la
+    /// part ([`IMMOBILISE`]).
+    pub souffle: [f32; 2],
+    /// Ce que coûte sa réparation, dans une base ou sur un pont.
+    pub reparation: Reparation,
 }
 
 /// Plafond au plus dont un aéronef a besoin (m) : au-delà, la météo ne le donne pas.
@@ -349,6 +354,8 @@ impl TypeAeronef {
         w.f32(self.reconnaissance);
         ArmeDeBord::ecrire_liste(&self.armes, w, c);
         vue::ecrire(w, self.vue_de_nuit);
+        self.souffle.iter().for_each(|&v| w.f32(v));
+        self.reparation.ecrire(w);
     }
 
     /// Lit l'objet d'identifiant `id`, après son identifiant ; il désigne des objets déjà lus.
@@ -441,6 +448,12 @@ impl TypeAeronef {
         if !armes.is_empty() && hauteur_croisiere > HAUTEUR_TIR_MAX {
             return Err(Invalid);
         }
+        let vue_de_nuit = vue::lire(r)?;
+        let souffle = [fini(r)?, fini(r)?];
+        if souffle[0] <= 0.0 || souffle[0] > souffle[1] {
+            return Err(Invalid);
+        }
+        let reparation = Reparation::lire(r, c)?;
         Ok(TypeAeronef {
             id,
             vitesse,
@@ -474,7 +487,9 @@ impl TypeAeronef {
             plafond,
             reconnaissance,
             armes,
-            vue_de_nuit: vue::lire(r)?,
+            vue_de_nuit,
+            souffle,
+            reparation,
         })
     }
 }

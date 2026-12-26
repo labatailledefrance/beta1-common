@@ -656,6 +656,12 @@ pub enum ServerMessage {
         /// Pourquoi.
         raison: RaisonPerdu,
     },
+    /// Épaves des aéronefs détruits (G-05), partout dans le monde ; à la connexion puis quand il y en a une de plus ou de
+    /// moins : remplace les précédentes.
+    Epaves {
+        /// Épaves, numéros strictement croissants, [`MAX_EPAVES`] au plus.
+        epaves: Vec<EpaveVue>,
+    },
     /// Ce que le lien de ce client supporte (H-05), quand cela change ; [`NiveauLiaison::Libre`] à la connexion.
     Liaison {
         /// Niveau.
@@ -738,6 +744,7 @@ const S_TROUVAILLES: u8 = 40;
 const S_PASSANTS: u8 = 41;
 const S_LIAISON: u8 = 42;
 const S_TRANSPORTS: u8 = 43;
+const S_EPAVES: u8 = 44;
 /// Zones de projection valides (bits de [`Depart::zones`]).
 const ZONES_VALIDES: u8 = (1 << crate::geo::ZONES.len()) - 1;
 
@@ -875,6 +882,7 @@ codec_enum!(ServerMessage {
     S_PASSANTS => Passants { tick: U64, tiles: Croissants<Lui, MAX_TILES_PASSANTS> } si !tiles.is_empty(),
     S_LIAISON => Liaison { niveau: Lui },
     S_TRANSPORTS => Transports { tick: U64, transports: Lui },
+    S_EPAVES => Epaves { epaves: Numerotes<MAX_EPAVES> },
 });
 
 /// Réponse du serveur au premier message d'un client ; `heure` : heure UTC du

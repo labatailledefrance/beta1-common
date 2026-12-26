@@ -778,6 +778,8 @@ fn contenu() -> Contenu {
                     })
                     .to_vec(),
                 vue_de_nuit: Some(YEUX),
+                souffle: [1.5, 4.0],
+                reparation: Reparation { cout: vec![(IdRessource(2), 90.0)], duree: 172_800.0 },
             },
             TypeAeronef {
                 id: "rafale-c-aasm".into(),
@@ -824,6 +826,8 @@ fn contenu() -> Contenu {
                 reconnaissance: 3000.0,
                 armes: vec![],
                 vue_de_nuit: None,
+                souffle: [2.0, 5.0],
+                reparation: Reparation { cout: vec![], duree: 60.0 },
             },
         ],
         navires: vec![
@@ -2185,6 +2189,9 @@ fn refus() {
         |c| c.scenarios[0].refugies[0] = 1,
         |c| c.navires[1].charge = -1.0,
         |c| c.navires[0].mer = -1.0,
+        |c| c.aeronefs[0].souffle = [0.0, 4.0],
+        |c| c.aeronefs[0].souffle = [4.0, 1.5],
+        |c| c.aeronefs[0].reparation.duree = 0.0,
         |c| c.navires[0].souffle = [0.0, 12.0],
         |c| c.navires[0].souffle = [12.0, 5.0],
         |c| c.navires[0].allure_avarie = 0.0,
