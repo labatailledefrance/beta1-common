@@ -489,6 +489,13 @@ fn zombies_au_depart() {
     assert!(!d.tombee(TileId { ix: 102, iy: 6847 }) && !d.tombee(TileId { ix: 200 * 2048, iy: 0 }));
 }
 
+/// L'organigramme porte le genre de toute consigne : sinon, plus personne ne lirait celui d'une formation qui l'a reçue.
+fn dans_l_organigramme(m: &ClientMessage) {
+    if let ClientMessage::Ordre { consigne, .. } | ClientMessage::OrdreFormation { consigne, .. } = m {
+        assert!(consigne.genre() <= beta1_common::protocol::CONSIGNE_DERNIERE, "{consigne:?}");
+    }
+}
+
 #[test]
 fn ordres() {
     use beta1_common::protocol::{Consigne, Largage, MAX_UNITES_ORDRE, Obus};
@@ -641,6 +648,7 @@ fn ordres() {
             consigne: Consigne::Larguer { de: BREST, a: BREST.offset([800.0, 0.0]), quoi: Largage::Passagers },
         },
     ] {
+        dans_l_organigramme(&c);
         let b = c.encode();
         assert!(b.len() <= beta1_common::protocol::MAX_CLIENT_MESSAGE);
         assert_eq!(ClientMessage::decode(&b), Ok(c));
@@ -874,7 +882,7 @@ fn unites_et_tirs() {
 
 #[test]
 fn navires_vus() {
-    use beta1_common::protocol::{EtapeConvoi, EtapeNavette, MAX_NAVIRES_VUS, NavetteVue, NavireVue};
+    use beta1_common::protocol::{EtapeConvoi, EtapeNavette, MAX_NAVIRES_VUS, NavetteVue, NavireVue, SensNavette};
     let n = |numero| NavireVue {
         numero,
         genre: 1,
@@ -909,12 +917,16 @@ fn navires_vus() {
         NavireVue { echoue: true, unites: 10, embarcations: 0, but: Some(BREST.offset([300.0, 40.0])), ..n(9) },
         NavireVue { patrouille: Some(cercle()), unites: 2400, tonnes: 3_000, rang: 12, colons: 1_800, ..n(70_000) },
         NavireVue {
-            navette: Some(NavetteVue { navire: 70_000, etape: EtapeNavette::VersPlage, retour: true }),
+            navette: Some(NavetteVue { navire: 70_000, etape: EtapeNavette::VersPlage, sens: SensNavette::Rembarque }),
             but: Some(BREST),
             ..n(70_001)
         },
-        NavireVue { convoi: Some(EtapeConvoi::VersRefuge), ..n(70_002) },
-        NavireVue { colons: 12, convoi: Some(EtapeConvoi::SansLogement), perte: 140, ..n(70_003) },
+        NavireVue {
+            navette: Some(NavetteVue { navire: 4, etape: EtapeNavette::ATerre, sens: SensNavette::Reprend }),
+            ..n(70_002)
+        },
+        NavireVue { convoi: Some(EtapeConvoi::VersRefuge), ..n(70_003) },
+        NavireVue { colons: 12, convoi: Some(EtapeConvoi::SansLogement), perte: 140, ..n(70_004) },
     ]);
     assert_eq!(ServerMessage::decode(&m.encode()), Ok(m.clone()));
     let b = m.encode();
@@ -1050,6 +1062,7 @@ fn aeronefs_vus() {
                 pont: Some(1),
                 ..a(52, PhaseVol::Pose, None)
             },
+            AeronefVue { fret: fret(EtapeFret::Chargement, Tournee::Rembarquement), ..a(53, PhaseVol::Treuil, None) },
         ],
         navires: vec![],
         trains: vec![],
@@ -1084,10 +1097,10 @@ fn aeronefs_vus() {
     assert!(ServerMessage::decode(&x).is_err());
     x[k] = 0x0F;
     assert!(ServerMessage::decode(&x).is_err());
-    // Transport : tournée inconnue, étape inconnue, étape sans transport.
+    // Transport : étape inconnue, seule ou avec une tournée, étape sans transport.
     x[k] = 0;
     assert!(ServerMessage::decode(&x).is_ok());
-    for fret in [0x38, 0x24, 0x01] {
+    for fret in [0x24, 0x3f, 0x01] {
         x[k + 7] = fret;
         assert!(ServerMessage::decode(&x).is_err(), "{fret:#x}");
     }
@@ -2147,9 +2160,11 @@ fn ordres_aux_formations() {
         ClientMessage::Ordre { unites: vec![4], consigne: Consigne::Rattacher { formation: u32::MAX } },
         ClientMessage::Ordre { unites: vec![4, 9], consigne: Consigne::Transborder { navire: 70_000, plage: BREST } },
         ClientMessage::Ordre { unites: vec![4, 9], consigne: Consigne::Rembarquer { navire: 70_000, plage: BREST } },
+        ClientMessage::Ordre { unites: vec![4, 9], consigne: Consigne::Reprendre { navire: 70_000, depot: 300 } },
         ClientMessage::Ordre { unites: vec![4], consigne: navette_largage(vec![]) },
         ClientMessage::Ordre { unites: vec![4, 9], consigne: navette_largage(vec![2, 70, 65_535]) },
     ] {
+        dans_l_organigramme(&c);
         let b = c.encode();
         assert_eq!(ClientMessage::decode(&b), Ok(c), "{b:?}");
         for n in 0..b.len() {
@@ -2170,8 +2185,8 @@ fn ordres_aux_formations() {
 #[test]
 fn genres_et_buts_des_consignes() {
     use beta1_common::protocol::{
-        CONSIGNE_DETACHER, CONSIGNE_NAVETTE, CONSIGNE_REJOINDRE, CONSIGNE_REMBARQUER, CONSIGNE_TENIR,
-        CONSIGNE_TRANSBORDER, Consigne,
+        CONSIGNE_DETACHER, CONSIGNE_NAVETTE, CONSIGNE_REJOINDRE, CONSIGNE_REMBARQUER, CONSIGNE_REPRENDRE,
+        CONSIGNE_TENIR, CONSIGNE_TRANSBORDER, Consigne,
     };
     assert_eq!(Consigne::Tenir.genre(), CONSIGNE_TENIR);
     assert_eq!(Consigne::Rejoindre { but: BREST }.genre(), CONSIGNE_REJOINDRE);
@@ -2186,12 +2201,15 @@ fn genres_et_buts_des_consignes() {
     assert_eq!((transborder.genre(), transborder.but()), (CONSIGNE_TRANSBORDER, Some(BREST)));
     let rembarquer = Consigne::Rembarquer { navire: 7, plage: BREST };
     assert_eq!((rembarquer.genre(), rembarquer.but()), (CONSIGNE_REMBARQUER, Some(BREST)));
+    let reprendre = Consigne::Reprendre { navire: 7, depot: 2 };
+    assert_eq!((reprendre.genre(), reprendre.but()), (CONSIGNE_REPRENDRE, None));
 }
 
 #[test]
 fn organigramme() {
     use beta1_common::protocol::{
-        CONSIGNE_REJOINDRE, CONSIGNE_TENIR, Echelon, FormationVue, MAX_FORMATIONS_VUES, MAX_PLAGES_MEMBRES, Plages,
+        CONSIGNE_DERNIERE, CONSIGNE_REJOINDRE, CONSIGNE_TENIR, Echelon, FormationVue, MAX_FORMATIONS_VUES,
+        MAX_PLAGES_MEMBRES, Plages,
     };
     let f = |numero: u32, parent: Option<u32>, echelon: Echelon, membres: Plages| FormationVue {
         numero,
@@ -2250,6 +2268,13 @@ fn organigramme() {
     let plages = Plages((0..=MAX_PLAGES_MEMBRES as u32).map(|k| (2 * k, 2 * k + 1)).collect());
     refuse(vec![f(1, None, Echelon::Groupe, plages)]);
     refuse((0..=MAX_FORMATIONS_VUES as u32).map(|k| f(k, None, Echelon::Groupe, Plages::default())).collect());
+    // Une formation peut avoir reçu n'importe quelle consigne ; un genre inconnu est refusé.
+    let avec = |consigne| FormationVue { consigne, ..f(1, None, Echelon::Groupe, Plages::default()) };
+    for consigne in CONSIGNE_TENIR..=CONSIGNE_DERNIERE {
+        let m = ServerMessage::Organigramme { tick: 1, formations: vec![avec(consigne)] };
+        assert_eq!(ServerMessage::decode(&m.encode()), Ok(m));
+    }
+    refuse(vec![avec(CONSIGNE_DERNIERE + 1)]);
     // Échelon inconnu ; genre de consigne inconnu.
     let un = |o: u8, consigne: u8| {
         let mut w = Writer::default();

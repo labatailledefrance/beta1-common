@@ -511,11 +511,25 @@ pub enum Consigne {
     /// commence par le navire ; plus personne n'attend, il rentre à son radier s'il y a une place. Donné au navire
     /// `navire` lui-même, il met à l'eau les engins qu'il porte, et chacun reçoit cette navette. Un même ordre va aux
     /// unités et aux engins : chacun en fait sa part.
+    ///
+    /// Donné à un hélicoptère qui en est capable ([`Heliportage`](crate::catalogue::Heliportage)), l'**héliportage** dans
+    /// l'autre sens : il se pose en `plage`, n'importe où à terre, ou s'y tient au treuil, prend des formations entières
+    /// de gens à pied et les porte sur le pont de `navire`.
     Rembarquer {
         /// Numéro du navire où monter.
         navire: u32,
-        /// Où attendre les engins : la grève.
+        /// Où attendre : la grève des engins, ou la zone des hélicoptères.
         plage: Pos,
+    },
+    /// **Reprise** des stocks laissés sur une grève (G-06) : la navette d'un engin de débarquement va prendre le dépôt
+    /// `depot`, au bord de l'eau, et le porte aux cales de `navire`, jusqu'à ce que le dépôt soit vide ou le navire plein.
+    /// Déjà chargé, il commence par le navire. Donné au navire `navire` lui-même, il met à l'eau les engins qu'il porte, et
+    /// chacun reçoit cette navette. Les autres l'ignorent.
+    Reprendre {
+        /// Numéro du navire où porter les stocks.
+        navire: u32,
+        /// Dépôt à vider (son numéro).
+        depot: u32,
     },
     /// Ordre permanent d'un avion qui largue du fret (D-05) : **navette de largage**. Il se pose
     /// au dépôt `depot`, y charge des plateformes pleines, une ressource chacune et chacune son
@@ -715,6 +729,7 @@ impl Consigne {
             Consigne::Rattacher { .. } => CONSIGNE_RATTACHER,
             Consigne::Transborder { .. } => CONSIGNE_TRANSBORDER,
             Consigne::Rembarquer { .. } => CONSIGNE_REMBARQUER,
+            Consigne::Reprendre { .. } => CONSIGNE_REPRENDRE,
             Consigne::NavetteLargage { .. } => CONSIGNE_NAVETTE_LARGAGE,
             Consigne::Armer { .. } => CONSIGNE_ARMER,
             Consigne::Emballer { .. } => CONSIGNE_EMBALLER,
@@ -875,8 +890,14 @@ pub const CONSIGNE_SECURISER: u8 = 37;
 /// Genre de [`Consigne::ChercherColons`].
 pub const CONSIGNE_CHERCHER_COLONS: u8 = 38;
 
-/// Genre de [`Consigne::Rembarquer`] (le plus grand).
+/// Genre de [`Consigne::Rembarquer`].
 pub const CONSIGNE_REMBARQUER: u8 = 39;
+
+/// Genre de [`Consigne::Reprendre`].
+pub const CONSIGNE_REPRENDRE: u8 = 40;
+
+/// Le plus grand genre d'une consigne : une formation peut avoir reçu n'importe laquelle.
+pub const CONSIGNE_DERNIERE: u8 = CONSIGNE_REPRENDRE;
 
 pub(super) const VERS_DEPOT: u8 = 0;
 
@@ -1025,6 +1046,10 @@ impl Codec for Consigne {
                 w.varint(u64::from(*navire));
                 w.pos(*plage);
             }
+            Consigne::Reprendre { navire, depot } => {
+                w.varint(u64::from(*navire));
+                w.varint(u64::from(*depot));
+            }
             Consigne::NavetteLargage { depot, ressources, de, a } => {
                 w.varint(u64::from(*depot));
                 Liste::<U16, MAX_LOTS>::ecrire(w, ressources);
@@ -1126,6 +1151,7 @@ impl Codec for Consigne {
             CONSIGNE_RATTACHER => Consigne::Rattacher { formation: Varint::lire(r)? },
             CONSIGNE_TRANSBORDER => Consigne::Transborder { navire: Varint::lire(r)?, plage: r.pos()? },
             CONSIGNE_REMBARQUER => Consigne::Rembarquer { navire: Varint::lire(r)?, plage: r.pos()? },
+            CONSIGNE_REPRENDRE => Consigne::Reprendre { navire: Varint::lire(r)?, depot: Varint::lire(r)? },
             CONSIGNE_NAVETTE_LARGAGE => {
                 let depot = Varint::lire(r)?;
                 let ressources = Liste::<U16, MAX_LOTS>::lire(r)?;
@@ -1226,7 +1252,7 @@ impl FormationVue {
         let but = Peut::<Position>::lire(r)?;
         let navire = peut_numero(r)?;
         if parent == Some(numero)
-            || consigne > CONSIGNE_PRODUIRE
+            || consigne > CONSIGNE_DERNIERE
             || (dissoute
                 && (!membres.is_empty() || consigne != CONSIGNE_TENIR || but.is_some() || propre || navire.is_some()))
         {

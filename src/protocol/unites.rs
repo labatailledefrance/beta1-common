@@ -130,11 +130,15 @@ pub enum Tournee {
     Largage = 1,
     /// Héliportage ([`Consigne::Transborder`]) : jusqu'à ce que le navire n'ait plus personne à mettre à terre.
     Heliportage = 2,
+    /// Héliportage dans l'autre sens ([`Consigne::Rembarquer`]) : jusqu'à ce que plus personne n'attende à terre. Il
+    /// charge à la zone, sa « destination » est le navire.
+    Rembarquement = 3,
 }
 
 impl Tournee {
     fn decode(v: u8) -> Result<Tournee> {
-        [Tournee::Simple, Tournee::Largage, Tournee::Heliportage].get(usize::from(v)).copied().ok_or(Invalid)
+        const TOUTES: [Tournee; 4] = [Tournee::Simple, Tournee::Largage, Tournee::Heliportage, Tournee::Rembarquement];
+        TOUTES.get(usize::from(v)).copied().ok_or(Invalid)
     }
 }
 
@@ -188,7 +192,7 @@ pub struct NavireVue {
     pub tonnes: u32,
     /// Rang dans les navires du scénario : son nom y est, s'il en a un.
     pub rang: u16,
-    /// Navette de débarquement ou de rembarquement en cours ([`Consigne::Transborder`], [`Consigne::Rembarquer`]).
+    /// Navette en cours entre un navire et une grève.
     pub navette: Option<NavetteVue>,
     /// Colons à bord ([`Consigne::Installer`]).
     pub colons: u32,
@@ -237,15 +241,37 @@ impl Codec for EtapeConvoi {
     }
 }
 
-/// Navette d'un engin de débarquement vue par le client ([`Consigne::Transborder`], [`Consigne::Rembarquer`]).
+/// Navette d'un engin de débarquement vue par le client.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NavetteVue {
     /// Numéro du navire qu'il vide, ou qu'il remplit.
     pub navire: u32,
     /// Où il en est.
     pub etape: EtapeNavette,
-    /// Rembarquement : il prend à terre et porte au navire.
-    pub retour: bool,
+    /// Ce qu'il fait.
+    pub sens: SensNavette,
+}
+
+/// Ce que fait une navette entre un navire et une grève.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub enum SensNavette {
+    /// Elle met à terre les unités du navire, puis ses stocks ([`Consigne::Transborder`]).
+    #[default]
+    Debarque = 0,
+    /// Elle prend à terre des unités qui attendent ([`Consigne::Rembarquer`]).
+    Rembarque = 1,
+    /// Elle prend à terre les stocks d'un dépôt ([`Consigne::Reprendre`]).
+    Reprend = 2,
+}
+
+impl SensNavette {
+    /// Tous les sens, dans l'ordre de leur code.
+    pub const TOUS: [SensNavette; 3] = [SensNavette::Debarque, SensNavette::Rembarque, SensNavette::Reprend];
+
+    /// Elle porte de la terre au navire.
+    pub fn retour(self) -> bool {
+        self != SensNavette::Debarque
+    }
 }
 
 /// Étape d'une navette entre un navire et la terre : où est l'engin, quel que soit le sens où il porte.
@@ -810,7 +836,7 @@ impl Numerote for NavireVue {
         }
         if let Some(x) = &self.navette {
             w.varint(u64::from(x.navire));
-            w.u8(u8::from(x.retour) << 7 | x.etape as u8);
+            w.u8((x.sens as u8) << 6 | x.etape as u8);
         }
         if self.colons > 0 {
             w.varint(u64::from(self.colons));
@@ -834,7 +860,8 @@ impl Numerote for NavireVue {
         let patrouille = if d & 0x40 != 0 { Some(Patrouille::lire(r)?) } else { None };
         let navette = if d & 0x20 != 0 {
             let (navire, x) = (Varint::lire(r)?, r.u8()?);
-            Some(NavetteVue { navire, etape: EtapeNavette::depuis(x & 0x7f).ok_or(Invalid)?, retour: x & 0x80 != 0 })
+            let sens = SensNavette::TOUS.get(usize::from(x >> 6)).copied().ok_or(Invalid)?;
+            Some(NavetteVue { navire, etape: EtapeNavette::depuis(x & 0x3f).ok_or(Invalid)?, sens })
         } else {
             None
         };
