@@ -79,7 +79,7 @@ pub struct TypeUnite {
     /// point visé, qui a alors la précision de sa bombe ; 0 : il ne guide pas.
     pub guidage: f32,
     /// Rayon (m) de ses drones de reconnaissance : les tiles à cette distance s'activent ;
-    /// 0 : sans drones.
+    /// 0 : sans drones. Ceux d'un fantassin marchent sur ses piles ([`TypeUnite::drones`]).
     pub reconnaissance: f32,
     /// Expérience au départ, dans [0, 1] (A-18) : celle des forces spéciales.
     pub experience: f32,
@@ -138,6 +138,10 @@ impl TypeUnite {
     /// Sa vue la nuit avec `piles` piles sur lui ; `None` : comme le jour.
     pub fn nuit(&self, piles: f32) -> Option<VueDeNuit> {
         self.vue_de_nuit.filter(|_| !self.optique || piles <= 0.0)
+    }
+    /// Rayon (m) que surveillent ses drones avec `piles` piles sur lui ; 0 : aucun ne vole.
+    pub fn drones(&self, piles: f32) -> f32 {
+        if self.vehicule.is_some() || piles > 0.0 { self.reconnaissance } else { 0.0 }
     }
     /// Une personne à pied, pas un véhicule.
     pub fn a_pied(&self) -> bool {
@@ -531,9 +535,9 @@ impl TypeUnite {
         let inventaire = inventaire::lire(r)?;
         let vue_de_nuit = vue::lire(r)?;
         // Un infirmier, un civil est un fantassin, un inventaire est celui d'un fantassin ; drones et guidage à
-        // portée bornée. Des piles vont avec une optique, et une optique avec la vue qui reste sans elles.
+        // portée bornée. Des piles vont avec une optique ou des drones, et une optique avec la vue qui reste sans elles.
         let piles = inventaire.as_ref().is_some_and(|i| i.provisions.piles > 0.0);
-        let valide = piles == optique
+        let valide = piles == (optique || reconnaissance > 0.0 && vehicule.is_none())
             && (!optique || vue_de_nuit.is_some())
             && !((infirmier || civil || inventaire.is_some()) && vehicule.is_some())
             && (0.0..=GUIDAGE_MAX).contains(&guidage)

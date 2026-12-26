@@ -663,6 +663,7 @@ fn contenu() -> Contenu {
                 heliportage: Some(Heliportage { chargement: 60.0 }),
                 ravitailleur: None,
                 perche: true,
+                catapulte: false,
                 guidage: 0.0,
                 plafond: 0.0,
                 reconnaissance: 0.0,
@@ -714,6 +715,7 @@ fn contenu() -> Contenu {
                 heliportage: None,
                 ravitailleur: Some(RavitailleurEnVol { tuyaux: 2, debit: 20.0 }),
                 perche: false,
+                catapulte: false,
                 guidage: 8000.0,
                 plafond: 600.0,
                 reconnaissance: 3000.0,
@@ -1654,9 +1656,9 @@ fn refus() {
         |c| c.zombies[0].vue_de_nuit.pleine_lune = 40.0,
         |c| c.unites[1].vue_de_nuit = Some(VueDeNuit { noire: f32::NAN, ..YEUX }),
         |c| c.aeronefs[0].vue_de_nuit = Some(VueDeNuit { noire: 200.0, ..YEUX }),
-        // Une optique sans piles, des piles sans optique, une optique sans la vue qui reste sans elles.
+        // Une optique sans piles, des piles sans rien qui en use, une optique sans la vue qui reste sans elles.
         |c| c.unites[1].inventaire.as_mut().unwrap().provisions.piles = 0.0,
-        |c| c.unites[1].optique = false,
+        |c| (c.unites[1].optique, c.unites[1].reconnaissance) = (false, 0.0),
         |c| c.unites[1].vue_de_nuit = None,
         |c| c.itineraires[0].pluie = 0.0,
         |c| c.itineraires[0].neige = 1.1,
@@ -1831,6 +1833,9 @@ fn refus() {
         |c| c.aeronefs[1].ejection.as_mut().unwrap().equipage = vec![IdUnite(0); MAX_EQUIPAGE + 1],
         |c| c.aeronefs[1].ejection.as_mut().unwrap().descente = 0.0,
         |c| c.aeronefs[0].ejection = c.aeronefs[1].ejection.clone(),
+        // Une catapulte pour qui a des passagers, ou une piste.
+        |c| c.aeronefs[0].catapulte = true,
+        |c| c.aeronefs[1].catapulte = true,
         // Un entretien sans intervalle, sans durée, ou d'une ressource inconnue.
         |c| c.aeronefs[0].entretien.as_mut().unwrap().intervalle = 0.0,
         |c| c.aeronefs[0].entretien.as_mut().unwrap().travail.duree = 0.0,
@@ -2098,6 +2103,16 @@ fn vue_de_nuit_selon_les_piles() {
 }
 
 #[test]
+fn les_drones_volent_sur_les_piles() {
+    let mut x = contenu();
+    x.unites[1].optique = false;
+    let c = Catalogue::decode(Catalogue::new(x).unwrap().octets()).unwrap();
+    let telepilote = c.unite(IdUnite(1)).unwrap();
+    assert_eq!((telepilote.drones(0.1), telepilote.drones(0.0)), (2000.0, 0.0));
+    assert_eq!(c.unite(IdUnite(0)).unwrap().drones(1.0), 0.0, "sans drones");
+}
+
+#[test]
 fn essences_et_peuplements() {
     let c = Catalogue::new(contenu()).unwrap();
     let (essences, peuplements) = arbres();
@@ -2132,6 +2147,16 @@ fn essences_et_peuplements() {
         casser(&mut c);
         assert!(Catalogue::new(c).is_err(), "cas {k}");
     }
+}
+
+#[test]
+fn un_drone_se_lance_par_catapulte() {
+    let mut x = contenu();
+    let drone = &mut x.aeronefs[0];
+    (drone.catapulte, drone.places) = (true, 0);
+    (drone.saut, drone.treuil, drone.elingue, drone.heliportage) = (None, None, None, None);
+    let c = Catalogue::new(x).unwrap();
+    assert!(Catalogue::decode(c.octets()).unwrap().aeronefs()[0].catapulte);
 }
 
 #[test]

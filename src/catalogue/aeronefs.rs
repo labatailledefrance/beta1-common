@@ -112,6 +112,9 @@ pub struct TypeAeronef {
     pub ravitailleur: Option<RavitailleurEnVol>,
     /// Perche de ravitaillement en vol : il prend du carburant à un [`Self::ravitailleur`].
     pub perche: bool,
+    /// Drone léger sans piste ni personne à bord : lancé par catapulte, il monte en avançant ; récupéré, il descend sous un
+    /// parachute.
+    pub catapulte: bool,
     /// Portée (m) de sa désignation laser (drone MALE, nacelle, viseur ; D-02) : en vol à cette distance du point visé, il
     /// rend une frappe aussi précise qu'un JTAC ; 0 : il ne guide pas.
     pub guidage: f32,
@@ -340,6 +343,7 @@ impl TypeAeronef {
         feu::ecrire_option(w, self.heliportage.as_ref(), Heliportage::ecrire);
         feu::ecrire_option(w, self.ravitailleur.as_ref(), RavitailleurEnVol::ecrire);
         w.u8(u8::from(self.perche));
+        w.u8(u8::from(self.catapulte));
         w.f32(self.guidage);
         w.f32(self.plafond);
         w.f32(self.reconnaissance);
@@ -423,6 +427,10 @@ impl TypeAeronef {
         if saut.is_some() && places == 0 || d_avion && voilure_fixe.is_none() {
             return Err(Invalid);
         }
+        let catapulte = feu::booleen(r)?;
+        if catapulte && (voilure_fixe.is_some() || places > 0) {
+            return Err(Invalid);
+        }
         let (guidage, plafond, reconnaissance) = (fini(r)?, fini(r)?, fini(r)?);
         let bornes = [(guidage, GUIDAGE_MAX), (plafond, PLAFOND_MAX), (reconnaissance, RECONNAISSANCE_MAX)];
         if bornes.iter().any(|(v, max)| !(0.0..=*max).contains(v)) {
@@ -461,6 +469,7 @@ impl TypeAeronef {
             heliportage,
             ravitailleur,
             perche,
+            catapulte,
             guidage,
             plafond,
             reconnaissance,
