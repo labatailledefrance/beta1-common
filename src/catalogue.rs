@@ -24,6 +24,7 @@ use crate::codec::{Invalid, Reader, Result, Writer};
 mod aeronefs;
 mod arbres;
 mod armes;
+mod bassins;
 mod bombes;
 mod colons;
 mod combustibles;
@@ -56,6 +57,7 @@ use crate::protocol::MeteoLocale;
 pub use aeronefs::*;
 pub use arbres::{Chute, Essence, PartEssence, SousEtage, TypeEssence, TypePeuplement};
 pub use armes::*;
+pub use bassins::{Acces, Bassin};
 pub use bombes::{ArmeNucleaire, Balistique, Charge, Eclats, IdBombe, MAX_TETES, TypeBombe};
 pub use colons::ReglesColons;
 pub use combustibles::TypeCombustible;
@@ -84,7 +86,7 @@ pub use unites::*;
 pub use vue::VueDeNuit;
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 73;
+pub const FORMAT: u8 = 74;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Identifiant d'objet ou de mod : minuscules ASCII, chiffres, tirets, commence par une lettre.

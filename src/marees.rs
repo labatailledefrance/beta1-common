@@ -38,7 +38,7 @@
 
 use crate::codec::{Invalid, Reader, Result, Writer};
 use crate::fichier;
-use crate::geo::TileId;
+use crate::geo::{Pos, TILE_SIZE, TileId};
 
 /// Signature du fichier.
 pub const MAGIC: &[u8; 4] = b"B1MA";
@@ -46,6 +46,10 @@ pub const MAGIC: &[u8; 4] = b"B1MA";
 pub const VERSION: u8 = 1;
 /// Tiles au plus.
 pub const TILES_MAX: usize = 1 << 20;
+/// Pas des recherches dans le temps (ms) : dix minutes.
+const PAS_RECHERCHE: i64 = 600_000;
+/// Distance (m) au-delà de laquelle un point n'a plus de côte à lui.
+pub const PORTEE_COTE: f32 = 50_000.0;
 
 /// Correction nodale d'une onde (Pugh, tableau 4.3).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -252,6 +256,11 @@ impl Constantes {
     pub fn plus_haute_mer(&self) -> i32 {
         i32::from(self.niveau_moyen) + i32::from(self.plus_haute)
     }
+
+    /// Plus basse mer prédite dans le système d'altitude du relief (cm) : le zéro des hauteurs d'eau d'un annuaire.
+    pub fn plus_basse_mer(&self) -> i32 {
+        i32::from(self.niveau_moyen) + i32::from(self.plus_basse)
+    }
 }
 
 /// Fichier des marées.
@@ -330,11 +339,42 @@ impl Marees {
         Some(f64::from(c.niveau_moyen) / 100.0 + self.maree(c, a))
     }
 
+    /// Tile côtière dont le centre est le plus proche de `p`, dans son territoire et à moins de [`PORTEE_COTE`] ; `None`
+    /// loin de toute côte.
+    pub fn cote(&self, p: Pos) -> Option<&Constantes> {
+        let zone = p.tile.zone();
+        // Par anneaux de tiles autour de la sienne : un port est au bord de l'eau, la recherche s'arrête aussitôt.
+        let anneau = |k: i32| {
+            let lignes = (-k..=k).flat_map(move |dx| {
+                let pas = if dx.abs() == k { 1 } else { (2 * k).max(1) };
+                (-k..=k).step_by(pas as usize).map(move |dy| TileId { ix: p.tile.ix + dx, iy: p.tile.iy + dy })
+            });
+            lignes.filter(move |t| t.zone() == zone).filter_map(move |t| self.constantes(t))
+        };
+        let distance = |c: &Constantes| Pos { tile: c.tile, local: [0.0; 2] }.distance(p);
+        let max = (PORTEE_COTE / TILE_SIZE) as i32;
+        let premier = (0..=max).find(|&k| anneau(k).next().is_some())?;
+        // Le coin d'un anneau est plus loin que le milieu des suivants.
+        let candidates = (premier..=premier + premier / 2 + 2).flat_map(anneau);
+        candidates.min_by(|a, b| distance(a).total_cmp(&distance(b))).filter(|c| distance(c) <= PORTEE_COTE)
+    }
+
+    /// Hauteur d'eau au-dessus de la plus basse mer (m) sur la tile de `c`.
+    pub fn eau(&self, c: &Constantes, a: &Arguments) -> f64 {
+        (self.maree(c, a) - f64::from(c.plus_basse) / 100.0).max(0.0)
+    }
+
+    /// Première heure (ms UTC) entre `de` et `a`, à dix minutes près, où il y a `eau` m au-dessus de la plus basse mer sur
+    /// la tile de `c` ; `None` : pas dans ce délai.
+    pub fn attente(&self, c: &Constantes, eau: f64, de: i64, a: i64) -> Option<i64> {
+        (de..=a).step_by(PAS_RECHERCHE as usize).find(|ms| self.eau(c, &Arguments::new(*ms)) >= eau)
+    }
+
     /// Pleines et basses mers de la tile `t` entre `de` et `a` (ms UTC) :
     /// (heure, hauteur dans le système du relief en m, pleine mer), pas de
     /// recherche de 10 min, extremum affiné par une parabole.
     pub fn extremes(&self, t: TileId, de: i64, a: i64) -> Vec<(i64, f64, bool)> {
-        const PAS: i64 = 600_000;
+        const PAS: i64 = PAS_RECHERCHE;
         let Some(c) = self.constantes(t) else { return Vec::new() };
         let h = |ms: i64| f64::from(c.niveau_moyen) / 100.0 + self.maree(c, &Arguments::new(ms));
         let mut out = Vec::new();
@@ -418,6 +458,7 @@ impl Marees {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::geo::ZONE_STRIDE;
 
     fn brest() -> Marees {
         // Constantes de Brest, ordre de grandeur (amplitude mm, phase 1/100°).
@@ -542,6 +583,36 @@ mod tests {
             assert!(if *pleine { *h > 0.4 } else { *h < 0.4 });
             assert!((h - 0.4).abs() < 3.9);
         }
+    }
+
+    #[test]
+    fn l_eau_qui_manque_vient_avec_la_maree() {
+        let m = brest();
+        let (t, t0) = (TileId { ix: 146, iy: 6838 }, 1_800_000_000_000);
+        let c = m.constantes(t).unwrap();
+        let eau = |ms| m.eau(c, &Arguments::new(ms));
+        // De la basse mer, on attend l'eau quelques heures ; ce qu'il y a déjà, pas du tout.
+        let basse = m.extremes(t, t0, t0 + 86_400_000).iter().find(|e| !e.2).unwrap().0;
+        let assez = eau(basse) + 1.0;
+        let quand = m.attente(c, assez, basse, basse + 86_400_000).unwrap();
+        assert!((basse + 600_000..basse + 6 * 3_600_000).contains(&quand));
+        assert!(eau(quand) >= assez && eau(quand - PAS_RECHERCHE) < assez);
+        assert_eq!(m.attente(c, eau(basse) - 0.1, basse, basse + 1), Some(basse));
+        // Jamais tant d'eau.
+        assert_eq!(m.attente(c, 30.0, t0, t0 + 86_400_000), None);
+    }
+
+    #[test]
+    fn la_cote_la_plus_proche() {
+        let c = |ix, iy| Constantes { tile: TileId { ix, iy }, ..brest().tiles()[0].clone() };
+        // Une tile au coin du troisième anneau, une plus proche au milieu du quatrième ; une autre dans la zone voisine.
+        let ailleurs = TileId::from_zone(1, 0, 6838).unwrap();
+        let m = Marees::new(brest().ondes().to_vec(), vec![c(103, 103), c(104, 100), c(ailleurs.ix, 6838)]).unwrap();
+        let cote = |ix, iy| m.cote(Pos::new(ix, iy, 0.0, 0.0)).map(|c| (c.tile.ix, c.tile.iy));
+        assert_eq!(cote(100, 100), Some((104, 100)));
+        assert_eq!((cote(104, 100), cote(103, 104)), (Some((104, 100)), Some((103, 103))));
+        assert_eq!((cote(104, 149), cote(104, 154)), (Some((103, 103)), None));
+        assert_eq!(cote(ZONE_STRIDE - 1, 6838), None);
     }
 
     #[test]

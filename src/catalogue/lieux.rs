@@ -4,8 +4,8 @@
 
 use super::feu::{ecrire_option, lire_option};
 use super::{
-    Arrivages, Atelier, Catalogue, Contenu, IdRecette, IdRegiment, IdRessource, IdUnite, Recette, ecrire_types, fini,
-    lire_types, ressource,
+    Arrivages, Atelier, Bassin, Catalogue, Contenu, IdRecette, IdRegiment, IdRessource, IdUnite, Recette, ecrire_types,
+    fini, lire_types, ressource,
 };
 use crate::codec::{Invalid, Reader, Result, Writer};
 use crate::communes::categorie_de_centrale;
@@ -44,6 +44,8 @@ pub struct Escale {
     pub passages: f32,
     /// C'est une gare : on y vient en train, jamais en navire.
     pub rail: bool,
+    /// Ses quais ; `None` : tout navire y accoste.
+    pub bassin: Option<Bassin>,
 }
 
 /// Type de lieu : la garnison sans laquelle les lieux qui en sont ne s'utilisent pas.
@@ -123,6 +125,7 @@ impl TypeLieu {
             w.f32(x.debit);
             w.f32(x.passages);
             w.u8(u8::from(x.rail));
+            ecrire_option(w, x.bassin.as_ref(), Bassin::ecrire);
         });
         ecrire_option(w, self.atelier.as_ref(), Atelier::ecrire);
         w.u8(u8::from(self.entretien));
@@ -171,7 +174,8 @@ impl TypeLieu {
         }
         let arrivages = lire_option(r, |r| Arrivages::lire(r, c))?;
         let escale = lire_option(r, |r| {
-            Ok(Escale { portee: positif(r)?, debit: positif(r)?, passages: positif(r)?, rail: booleen(r)? })
+            let (portee, debit, passages, rail) = (positif(r)?, positif(r)?, positif(r)?, booleen(r)?);
+            Ok(Escale { portee, debit, passages, rail, bassin: lire_option(r, Bassin::lire)? })
         })?;
         let (atelier, entretien) = (lire_option(r, Atelier::lire)?, booleen(r)?);
         if redemarrage.is_some() && !categorie_de_centrale(categorie) {
