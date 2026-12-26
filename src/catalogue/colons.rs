@@ -28,6 +28,12 @@ pub struct ReglesColons {
     pub secours: f32,
     /// Une poche alerte quand son stock ne dure plus que cela (s).
     pub preavis: f32,
+    /// Colons par place, au plus, quand on n'a nulle part ailleurs où aller : on se serre, au moins 1.
+    pub entassement: f32,
+    /// Risque sanitaire d'un logement qui a deux fois plus de colons que de places (A-17).
+    pub risque_entassement: f32,
+    /// Part de malades dans une commune, dans ]0, 1], à laquelle une alerte le dit.
+    pub alerte_malades: f32,
 }
 
 /// Rayon d'installation au plus (m) : le serveur lit les tiles qu'il touche.
@@ -46,6 +52,9 @@ impl ReglesColons {
             self.privation,
             self.secours,
             self.preavis,
+            self.entassement,
+            self.risque_entassement,
+            self.alerte_malades,
         ] {
             w.f32(x);
         }
@@ -63,9 +72,13 @@ impl ReglesColons {
             privation: fini(r)?,
             secours: fini(r)?,
             preavis: fini(r)?,
+            entassement: fini(r)?,
+            risque_entassement: fini(r)?,
+            alerte_malades: fini(r)?,
         };
         let positifs = [x.repas, x.surface, x.rayon, x.debit, x.marche, x.secours].iter().all(|v| *v > 0.0);
         let valide = positifs && x.rayon <= RAYON_MAX && x.detour >= 1.0 && x.privation >= 0.0 && x.preavis >= 0.0;
-        if valide { Ok(x) } else { Err(Invalid) }
+        let hygiene = x.entassement >= 1.0 && x.risque_entassement >= 0.0 && x.alerte_malades > 0.0;
+        if valide && hygiene && x.alerte_malades <= 1.0 { Ok(x) } else { Err(Invalid) }
     }
 }

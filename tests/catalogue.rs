@@ -81,6 +81,9 @@ const COLONS: ReglesColons = ReglesColons {
     privation: 4.0,
     secours: 40.0,
     preavis: 86_400.0,
+    entassement: 2.0,
+    risque_entassement: 3.0,
+    alerte_malades: 0.1,
 };
 /// Ce qui abat un feuillu (B-04, G-05).
 const CHUTE: Chute = Chute { seuils: [1.6, 2.0], reponse: 0.2, encombrement: 0.7 };
@@ -1598,6 +1601,8 @@ fn refus() {
         |c| c.colons = Some(ReglesColons { privation: f32::NAN, ..COLONS }),
         |c| c.colons = Some(ReglesColons { secours: 0.0, ..COLONS }),
         |c| c.colons = Some(ReglesColons { preavis: -1.0, ..COLONS }),
+        |c| c.colons = Some(ReglesColons { entassement: 0.5, ..COLONS }),
+        |c| c.colons = Some(ReglesColons { alerte_malades: 0.0, ..COLONS }),
         |c| c.colons = Some(ReglesColons { vivres: IdRessource(999), ..COLONS }),
         |c| c.scenarios[0].navires[0].colons = 451,
         // Seuils du réflexe d'abri.

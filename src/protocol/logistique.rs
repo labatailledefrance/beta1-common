@@ -307,6 +307,9 @@ pub enum GenreAlerte {
     /// L'engin qu'une usine a fini attend un équipage, ou une place où être mis en service (A-09) ; `unite` est son
     /// indice dans les lieux du serveur.
     EnginEnAttente = 40,
+    /// Trop de colons d'une commune sont malades (A-17) : des remèdes, et de l'eau potable, à y porter ; `unite` est son
+    /// code.
+    ColonieMalade = 41,
 }
 
 /// Priorité d'une alerte (D-04) : la plus haute se montre d'abord, et s'envoie quand elles sont trop.
@@ -322,7 +325,7 @@ pub enum Priorite {
 
 impl GenreAlerte {
     /// Tous les genres, dans l'ordre de leur code.
-    pub const TOUS: [GenreAlerte; 41] = [
+    pub const TOUS: [GenreAlerte; 42] = [
         GenreAlerte::MunitionsBasses,
         GenreAlerte::CarburantBas,
         GenreAlerte::PisteBloquee,
@@ -364,6 +367,7 @@ impl GenreAlerte {
         GenreAlerte::HordeTropForte,
         GenreAlerte::EnginNeuf,
         GenreAlerte::EnginEnAttente,
+        GenreAlerte::ColonieMalade,
     ];
 
     /// Elle concerne une construction : [`AlerteVue::unite`] en est le numéro.
@@ -387,6 +391,7 @@ impl GenreAlerte {
                 | GenreAlerte::ExplosionNucleaire
                 | GenreAlerte::ColonieMenacee
                 | GenreAlerte::ColonieAffamee
+                | GenreAlerte::ColonieMalade
                 | GenreAlerte::PocheABout
                 | GenreAlerte::CentraleEnMarche
                 | GenreAlerte::LieuSansCourant
@@ -418,6 +423,7 @@ impl GenreAlerte {
             | GenreAlerte::PisteBloquee
             | GenreAlerte::Vivres
             | GenreAlerte::ColonieAffamee
+            | GenreAlerte::ColonieMalade
             | GenreAlerte::PocheABout
             | GenreAlerte::LieuSansCourant
             | GenreAlerte::GroupeASec

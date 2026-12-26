@@ -30,6 +30,47 @@ pub struct EtatCommune {
     pub incinerateur: bool,
     /// Colons qui y sont logés (A-15).
     pub colons: u32,
+    /// Malades parmi eux (A-17), soignés ou non.
+    pub malades: u32,
+    /// Ce qui les rend malades, corps et froid à part.
+    pub hygiene: Hygiene,
+}
+
+/// Ce qui, dans une colonie, rend malade (A-17) : autant de causes, autant de remèdes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Hygiene {
+    /// Pas d'eau courante : les eaux usées restent dans les rues, d'autant plus que les logements sont serrés. Une usine
+    /// d'eau en service les évacue.
+    pub eaux_usees: bool,
+    /// Faute d'eau potable à la mairie, on y boit de l'eau non potable.
+    pub eau_douteuse: bool,
+    /// Des logements ont plus de colons que de places.
+    pub entasses: bool,
+}
+
+impl Hygiene {
+    /// Rien n'y rend malade.
+    pub fn saine(self) -> bool {
+        self == Hygiene::default()
+    }
+
+    /// Celle de deux endroits à la fois.
+    pub fn avec(self, autre: Hygiene) -> Hygiene {
+        Hygiene {
+            eaux_usees: self.eaux_usees || autre.eaux_usees,
+            eau_douteuse: self.eau_douteuse || autre.eau_douteuse,
+            entasses: self.entasses || autre.entasses,
+        }
+    }
+
+    fn bits(self) -> u8 {
+        u8::from(self.eaux_usees) | u8::from(self.eau_douteuse) << 1 | u8::from(self.entasses) << 2
+    }
+
+    fn lire(bits: u8) -> Result<Hygiene> {
+        let x = Hygiene { eaux_usees: bits & 1 != 0, eau_douteuse: bits & 2 != 0, entasses: bits & 4 != 0 };
+        if x.bits() == bits { Ok(x) } else { Err(Invalid) }
+    }
 }
 
 /// Où en est une poche de survivants (A-10).
@@ -483,21 +524,27 @@ impl Numerote for EtatCommune {
     fn ecrire_reste(&self, w: &mut Writer) {
         w.varint(u64::from(self.zombies));
         w.varint(u64::from(self.corps));
-        // Peu de communes ont des colons : un drapeau, et leur nombre s'il y en a.
+        // Peu de communes ont des colons : un drapeau, puis leur nombre, leurs malades et leur hygiène s'il y en a.
         let colons = if self.colons > 0 { 4 } else { 0 };
         w.u8(u8::from(self.mairie) | if self.incinerateur { 2 } else { 0 } | colons);
         if self.colons > 0 {
             w.varint(u64::from(self.colons));
+            w.varint(u64::from(self.malades));
+            w.u8(self.hygiene.bits());
         }
     }
     fn lire_reste(r: &mut Reader<'_>, code: u32) -> Result<EtatCommune> {
         let (zombies, corps, drapeaux) = (Varint::lire(r)?, Varint::lire(r)?, r.u8()?);
-        let colons = if drapeaux & 4 != 0 { Varint::lire(r)? } else { 0 };
-        if drapeaux & !7 != 0 || (drapeaux & 4 != 0 && colons == 0) {
+        let (colons, malades, hygiene) = if drapeaux & 4 != 0 {
+            (Varint::lire(r)?, Varint::lire(r)?, Hygiene::lire(r.u8()?)?)
+        } else {
+            (0, 0, Hygiene::default())
+        };
+        if drapeaux & !7 != 0 || (drapeaux & 4 != 0 && colons == 0) || malades > colons {
             return Err(Invalid);
         }
         let (mairie, incinerateur) = (drapeaux & 1 != 0, drapeaux & 2 != 0);
-        Ok(EtatCommune { code, zombies, corps, mairie, incinerateur, colons })
+        Ok(EtatCommune { code, zombies, corps, mairie, incinerateur, colons, malades, hygiene })
     }
 }
 
