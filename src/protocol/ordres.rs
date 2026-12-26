@@ -505,6 +505,18 @@ pub enum Consigne {
         /// Point de débarquement ou de dépose.
         plage: Pos,
     },
+    /// **Rembarquement** depuis une grève (G-06), hors de tout port : la navette dans l'autre sens. Les unités au sol vont
+    /// à `plage` et y attendent ; les engins de débarquement s'y échouent, prennent des formations entières, dans l'ordre
+    /// de l'organigramme, les portent au navire `navire`, et recommencent jusqu'à la dernière. Un engin déjà chargé
+    /// commence par le navire ; plus personne n'attend, il rentre à son radier s'il y a une place. Donné au navire
+    /// `navire` lui-même, il met à l'eau les engins qu'il porte, et chacun reçoit cette navette. Un même ordre va aux
+    /// unités et aux engins : chacun en fait sa part.
+    Rembarquer {
+        /// Numéro du navire où monter.
+        navire: u32,
+        /// Où attendre les engins : la grève.
+        plage: Pos,
+    },
     /// Ordre permanent d'un avion qui largue du fret (D-05) : **navette de largage**. Il se pose
     /// au dépôt `depot`, y charge des plateformes pleines, une ressource chacune et chacune son
     /// tour, les largue le long de l'axe de `de` à `a`, rentre et recommence, jusqu'à ce que le
@@ -702,6 +714,7 @@ impl Consigne {
             Consigne::Detacher => CONSIGNE_DETACHER,
             Consigne::Rattacher { .. } => CONSIGNE_RATTACHER,
             Consigne::Transborder { .. } => CONSIGNE_TRANSBORDER,
+            Consigne::Rembarquer { .. } => CONSIGNE_REMBARQUER,
             Consigne::NavetteLargage { .. } => CONSIGNE_NAVETTE_LARGAGE,
             Consigne::Armer { .. } => CONSIGNE_ARMER,
             Consigne::Emballer { .. } => CONSIGNE_EMBALLER,
@@ -739,7 +752,7 @@ impl Consigne {
             Consigne::Parcourir(p) => p.points.first().copied(),
             Consigne::MissionDeFeu { centre, .. } => Some(*centre),
             Consigne::RemettreEnRoute { pos, .. } => Some(*pos),
-            Consigne::Transborder { plage, .. } => Some(*plage),
+            Consigne::Transborder { plage, .. } | Consigne::Rembarquer { plage, .. } => Some(*plage),
             _ => None,
         }
     }
@@ -859,8 +872,11 @@ pub const CONSIGNE_POSTER: u8 = 36;
 /// Genre de [`Consigne::Securiser`].
 pub const CONSIGNE_SECURISER: u8 = 37;
 
-/// Genre de [`Consigne::ChercherColons`] (le plus grand).
+/// Genre de [`Consigne::ChercherColons`].
 pub const CONSIGNE_CHERCHER_COLONS: u8 = 38;
+
+/// Genre de [`Consigne::Rembarquer`] (le plus grand).
+pub const CONSIGNE_REMBARQUER: u8 = 39;
 
 pub(super) const VERS_DEPOT: u8 = 0;
 
@@ -1005,7 +1021,7 @@ impl Codec for Consigne {
                 w.f32(*quantite);
                 vers.ecrire(w);
             }
-            Consigne::Transborder { navire, plage } => {
+            Consigne::Transborder { navire, plage } | Consigne::Rembarquer { navire, plage } => {
                 w.varint(u64::from(*navire));
                 w.pos(*plage);
             }
@@ -1109,6 +1125,7 @@ impl Codec for Consigne {
             CONSIGNE_DETACHER => Consigne::Detacher,
             CONSIGNE_RATTACHER => Consigne::Rattacher { formation: Varint::lire(r)? },
             CONSIGNE_TRANSBORDER => Consigne::Transborder { navire: Varint::lire(r)?, plage: r.pos()? },
+            CONSIGNE_REMBARQUER => Consigne::Rembarquer { navire: Varint::lire(r)?, plage: r.pos()? },
             CONSIGNE_NAVETTE_LARGAGE => {
                 let depot = Varint::lire(r)?;
                 let ressources = Liste::<U16, MAX_LOTS>::lire(r)?;
