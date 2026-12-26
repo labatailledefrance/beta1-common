@@ -101,25 +101,42 @@ pub struct AeronefVue {
     pub pont: Option<u32>,
     /// Coups qui restent à ses armes de bord, en 1/255 de leur dotation (0 : sans arme).
     pub munitions: u8,
-    /// Mission de fret en cours (ordres `Charger` et `NavetteLargage`).
+    /// Mission de fret ou héliportage en cours (ordres `Charger`, `NavetteLargage` et `Transborder`).
     pub fret: Option<FretVue>,
     /// Véhicule suspendu sous lui : son type (indice dans les unités du catalogue).
     pub charge: Option<u16>,
 }
 
-/// Mission de fret d'un avion de transport vue par le client.
+/// Ce qu'un aéronef transporte, étape par étape, vu par le client.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FretVue {
     /// Ce qu'il fait.
     pub etape: EtapeFret,
-    /// Navette de largage ([`Consigne::NavetteLargage`]) : il recommence jusqu'à épuisement.
-    pub navette: bool,
+    /// Une fois, ou jusqu'à épuisement.
+    pub tournee: Tournee,
 }
 
-/// Étape d'une mission de fret.
+/// Comment un aéronef enchaîne ses trajets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Tournee {
+    /// Un seul trajet ([`Consigne::Charger`]).
+    Simple = 0,
+    /// Navette de largage ([`Consigne::NavetteLargage`]) : jusqu'à épuisement du dépôt.
+    Largage = 1,
+    /// Héliportage ([`Consigne::Transborder`]) : jusqu'à ce que le navire n'ait plus personne à mettre à terre.
+    Heliportage = 2,
+}
+
+impl Tournee {
+    fn decode(v: u8) -> Result<Tournee> {
+        [Tournee::Simple, Tournee::Largage, Tournee::Heliportage].get(usize::from(v)).copied().ok_or(Invalid)
+    }
+}
+
+/// Étape d'une mission de fret ou d'un héliportage.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum EtapeFret {
-    /// Il va au dépôt.
+    /// Il va au dépôt, ou au navire.
     VersDepot = 0,
     /// Il charge.
     Chargement = 1,
@@ -630,7 +647,7 @@ impl Numerote for AeronefVue {
         let emplacement = if self.emplacement.is_some() { A_EMPLACEMENT } else { 0 };
         w.u8(self.phase as u8 | but | patrouille | frappe | emplacement);
         w.bytes(&[self.carburant, self.passagers, self.emport, self.chargement, self.munitions]);
-        let fret = self.fret.map_or(0, |f| 0x10 | f.etape as u8 | if f.navette { 0x20 } else { 0 });
+        let fret = self.fret.map_or(0, |f| 0x20 | f.etape as u8 | (f.tournee as u8) << 3);
         let charge = if self.charge.is_some() { 0x40 } else { 0 };
         w.u8(fret | charge | if self.pont.is_some() { 0x80 } else { 0 });
         if let Some(b) = self.but {
@@ -663,7 +680,9 @@ impl Numerote for AeronefVue {
         let f = r.u8()?;
         let fret = match f & 0x3f {
             0 => None,
-            x if x & 0x10 != 0 => Some(FretVue { etape: EtapeFret::decode(x & 0x0f)?, navette: x & 0x20 != 0 }),
+            x if x & 0x20 != 0 => {
+                Some(FretVue { etape: EtapeFret::decode(x & 0x07)?, tournee: Tournee::decode((x >> 3) & 0x03)? })
+            }
             _ => return Err(Invalid),
         };
         let numero_suivant = |r: &mut Reader<'_>| Varint::lire(r);

@@ -476,11 +476,16 @@ pub enum Consigne {
     /// l'organigramme, puis, quand plus aucune unité n'y est, ses stocks ; il s'échoue devant
     /// `plage`, les débarque et revient, jusqu'à avoir vidé le navire. Déjà chargé, il commence
     /// par la grève. Donné au navire `navire` lui-même, il met à l'eau les engins qu'il porte, et
-    /// chacun reçoit cette navette. Les autres l'ignorent.
+    /// chacun reçoit cette navette.
+    ///
+    /// Donné à un hélicoptère qui en est capable ([`Heliportage`](crate::catalogue::Heliportage)) : **héliportage**. Il
+    /// se pose sur le pont de `navire`, y prend des formations entières, celles qui n'y ont pas de véhicule (les autres
+    /// débarquent par la mer), les dépose en `plage`, n'importe où à terre, posé ou au treuil, et revient, jusqu'à ce
+    /// qu'il n'en reste plus. Les autres unités l'ignorent.
     Transborder {
         /// Numéro du navire à vider.
         navire: u32,
-        /// Point de débarquement.
+        /// Point de débarquement ou de dépose.
         plage: Pos,
     },
     /// Ordre permanent d'un avion qui largue du fret (D-05) : **navette de largage**. Il se pose

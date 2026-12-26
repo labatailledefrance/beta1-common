@@ -71,6 +71,8 @@ pub struct TypeAeronef {
     pub treuil: Option<Treuil>,
     /// Hélicoptère : il emporte un véhicule léger sous élingue.
     pub elingue: Option<Elingue>,
+    /// Hélicoptère : il vide un navire de ses formations à pied.
+    pub heliportage: Option<Heliportage>,
     /// Il ravitaille en vol ceux qui ont une [`Self::perche`].
     pub ravitailleur: Option<RavitailleurEnVol>,
     /// Perche de ravitaillement en vol : il prend du carburant à un [`Self::ravitailleur`].
@@ -233,6 +235,7 @@ impl TypeAeronef {
         feu::ecrire_option(w, self.saut.as_ref(), Saut::ecrire);
         feu::ecrire_option(w, self.treuil.as_ref(), Treuil::ecrire);
         feu::ecrire_option(w, self.elingue.as_ref(), Elingue::ecrire);
+        feu::ecrire_option(w, self.heliportage.as_ref(), Heliportage::ecrire);
         feu::ecrire_option(w, self.ravitailleur.as_ref(), RavitailleurEnVol::ecrire);
         w.u8(u8::from(self.perche));
         w.f32(self.guidage);
@@ -313,16 +316,8 @@ impl TypeAeronef {
             return Err(Invalid);
         }
         let (soute, saut) = (feu::lire_option(r, SouteVehicules::lire)?, feu::lire_option(r, Saut::lire)?);
-        let (treuil, elingue) = (feu::lire_option(r, Treuil::lire)?, feu::lire_option(r, Elingue::lire)?);
-        // Un avion ne tient pas en l'air sur place ; le treuil sert à des passagers, plus bas qu'en croisière. Un véhicule
-        // va dans une soute ou sous élingue : pas les deux à la fois.
-        let sur_place = voilure_fixe.is_none();
-        let au_treuil = |t: Treuil| sur_place && places > 0 && t.hauteur < hauteur_croisiere;
-        let suspendue =
-            |e: Elingue| sur_place && soute.is_none() && e.longueur < hauteur_croisiere && e.vitesse <= vitesse;
-        if !treuil.is_none_or(au_treuil) || !elingue.is_none_or(suspendue) {
-            return Err(Invalid);
-        }
+        let sur_place = transport::SurPlace { avion: voilure_fixe.is_some(), soute: soute.is_some(), places, vitesse };
+        let (treuil, elingue, heliportage) = sur_place.lire(r, hauteur_croisiere)?;
         let (ravitailleur, perche) = (feu::lire_option(r, RavitailleurEnVol::lire)?, feu::booleen(r)?);
         // On saute quand on a des passagers, on ravitaille depuis un avion.
         if saut.is_some() && places == 0 || ravitailleur.is_some() && voilure_fixe.is_none() {
@@ -374,6 +369,7 @@ impl TypeAeronef {
             saut,
             treuil,
             elingue,
+            heliportage,
             ravitailleur,
             perche,
             guidage,

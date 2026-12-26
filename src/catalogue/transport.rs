@@ -1,6 +1,7 @@
-//! Transport aérien : véhicules en soute, parachutistes (D-05), treuil et charge sous élingue des hélicoptères,
-//! ravitaillement en vol ; leur encodage.
+//! Transport aérien : véhicules en soute, parachutistes (D-05), treuil, charge sous élingue et héliportage des
+//! hélicoptères, ravitaillement en vol ; leur encodage.
 
+use super::feu::lire_option;
 use super::{Motorisation, fini};
 use crate::codec::{Invalid, Reader, Result, Writer};
 
@@ -107,6 +108,57 @@ impl Elingue {
     pub(super) fn lire(r: &mut Reader<'_>) -> Result<Elingue> {
         let e = Elingue { masse: fini(r)?, longueur: fini(r)?, vitesse: fini(r)? };
         if e.masse.min(e.longueur).min(e.vitesse) > 0.0 { Ok(e) } else { Err(Invalid) }
+    }
+}
+
+/// Héliportage (ordre `Transborder`) : un hélicoptère vide un navire à pont d'envol de ses formations à pied, par
+/// rotations.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Heliportage {
+    /// Durée d'un embarquement sur le pont (s) : ceux d'une rotation montent ensemble.
+    pub chargement: f32,
+}
+
+impl Heliportage {
+    pub(super) fn ecrire(&self, w: &mut Writer) {
+        w.f32(self.chargement);
+    }
+
+    pub(super) fn lire(r: &mut Reader<'_>) -> Result<Heliportage> {
+        let h = Heliportage { chargement: fini(r)? };
+        if h.chargement > 0.0 { Ok(h) } else { Err(Invalid) }
+    }
+}
+
+/// Ce qui décide de ce qu'un aéronef peut faire en vol sur place, au décodage.
+pub(super) struct SurPlace {
+    /// À voilure fixe : il ne tient pas en l'air sur place.
+    pub avion: bool,
+    /// Il a une soute à véhicules.
+    pub soute: bool,
+    /// Passagers au plus.
+    pub places: u16,
+    /// Vitesse de croisière (m/s).
+    pub vitesse: f32,
+}
+
+impl SurPlace {
+    /// Lit le treuil, l'élingue et l'héliportage, et refuse ceux qu'il ne peut pas avoir. Le treuil et l'héliportage servent
+    /// à des passagers, le treuil plus bas que la croisière (à `croisiere` m). Un véhicule va dans une soute ou sous
+    /// élingue : pas les deux à la fois.
+    pub(super) fn lire(
+        &self,
+        r: &mut Reader<'_>,
+        croisiere: f32,
+    ) -> Result<(Option<Treuil>, Option<Elingue>, Option<Heliportage>)> {
+        let (treuil, elingue) = (lire_option(r, Treuil::lire)?, lire_option(r, Elingue::lire)?);
+        let heliportage = lire_option(r, Heliportage::lire)?;
+        let passagers = !self.avion && self.places > 0;
+        let au_treuil = |t: Treuil| passagers && t.hauteur < croisiere;
+        let suspendue = |e: Elingue| !self.avion && !self.soute && e.longueur < croisiere && e.vitesse <= self.vitesse;
+        let valide =
+            treuil.is_none_or(au_treuil) && elingue.is_none_or(suspendue) && (passagers || heliportage.is_none());
+        if valide { Ok((treuil, elingue, heliportage)) } else { Err(Invalid) }
     }
 }
 

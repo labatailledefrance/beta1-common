@@ -982,7 +982,7 @@ fn trains_vus() {
 
 #[test]
 fn aeronefs_vus() {
-    use beta1_common::protocol::{AeronefVue, EtapeFret, FretVue, MAX_AERONEFS_VUS, PhaseVol};
+    use beta1_common::protocol::{AeronefVue, EtapeFret, FretVue, MAX_AERONEFS_VUS, PhaseVol, Tournee};
     let a = |numero, phase, but| AeronefVue {
         numero,
         genre: 0,
@@ -1003,7 +1003,7 @@ fn aeronefs_vus() {
         fret: None,
         charge: None,
     };
-    let fret = |etape, navette| Some(FretVue { etape, navette });
+    let fret = |etape, tournee| Some(FretVue { etape, tournee });
     let m = ServerMessage::Unites {
         tick: 9,
         unites: vec![],
@@ -1022,10 +1022,15 @@ fn aeronefs_vus() {
             AeronefVue { emplacement: Some(70_000), ..a(45, PhaseVol::Taxi, None) },
             AeronefVue { emplacement: Some(12), ..a(46, PhaseVol::Pose, Some(BREST)) },
             AeronefVue { pont: Some(70_001), munitions: 255, ..a(47, PhaseVol::Pose, None) },
-            AeronefVue { fret: fret(EtapeFret::VersDepot, false), ..a(48, PhaseVol::Croisiere, None) },
-            AeronefVue { fret: fret(EtapeFret::Dechargement, true), pont: Some(1), ..a(49, PhaseVol::Pose, None) },
+            AeronefVue { fret: fret(EtapeFret::VersDepot, Tournee::Simple), ..a(48, PhaseVol::Croisiere, None) },
+            AeronefVue { fret: fret(EtapeFret::VersDestination, Tournee::Largage), ..a(49, PhaseVol::Croisiere, None) },
             a(50, PhaseVol::Treuil, Some(BREST)),
             AeronefVue { charge: Some(3), pont: Some(1), ..a(51, PhaseVol::Croisiere, None) },
+            AeronefVue {
+                fret: fret(EtapeFret::Dechargement, Tournee::Heliportage),
+                pont: Some(1),
+                ..a(52, PhaseVol::Pose, None)
+            },
         ],
         navires: vec![],
         trains: vec![],
@@ -1060,6 +1065,13 @@ fn aeronefs_vus() {
     assert!(ServerMessage::decode(&x).is_err());
     x[k] = 0x0F;
     assert!(ServerMessage::decode(&x).is_err());
+    // Transport : tournée inconnue, étape inconnue, étape sans transport.
+    x[k] = 0;
+    assert!(ServerMessage::decode(&x).is_ok());
+    for fret in [0x38, 0x24, 0x01] {
+        x[k + 6] = fret;
+        assert!(ServerMessage::decode(&x).is_err(), "{fret:#x}");
+    }
     let trop = ServerMessage::Unites {
         tick: 1,
         unites: vec![],
