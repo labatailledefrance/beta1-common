@@ -10,7 +10,7 @@
 //!
 //! Hors du fingerprint du protocole : il a sa propre version ([`FORMAT`]).
 //! Ordre de l'encodage : mods, ressources, emballages, zombies, itinéraires, armes, bombes, combustibles,
-//! essences d'arbres, peuplements, ouvrages d'art, unités, aéronefs, constructions, régiments, formations, scénarios, surcharges de marée, règles
+//! essences d'arbres, peuplements, ouvrages d'art, unités, aéronefs, constructions, régiments, formations, scénarios, surcharges de marée, fleuves, règles
 //! de santé, règles du feu, des bâtiments, des gravats, des cratères, des colons, camps d'entraînement, textes ; chaque liste ne renvoie qu'à celles d'avant (sauf la réaffectation d'un type
 //! d'unité, qui peut viser n'importe quel type, et les subordonnées d'une formation, n'importe
 //! quelle formation d'un échelon plus petit). Décodage strict :
@@ -36,6 +36,7 @@ mod electriques;
 mod emballages;
 mod epaves;
 mod feu;
+mod fleuves;
 mod formations;
 mod fusee;
 mod gravats;
@@ -73,6 +74,7 @@ pub use electriques::{Eclairage, Electrique, GroupeElectrogene, TraitementEau};
 pub use emballages::{Colis, Emballages, TypeConteneur, TypeEmballage};
 pub use epaves::{MAX_MODELES_EPAVE, ModeleEpave, ReglesEpaves, RemiseEnRoute};
 pub use feu::{Ecopage, Extinction, LargageEau, RAYON_MOUILLE_MAX, ReglesFeu};
+pub use fleuves::{Fleuve, PROFONDEUR_FLEUVE_MAX};
 pub use formations::*;
 pub use fusee::{DUREE_FUSEE_MAX, Fusee};
 pub use gravats::ReglesGravats;
@@ -96,7 +98,7 @@ pub use vue::VueDeNuit;
 pub use crate::identifiant::identifiant_valide;
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 93;
+pub const FORMAT: u8 = 94;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Indice d'une ressource dans le catalogue.
@@ -326,6 +328,8 @@ pub struct Contenu {
     pub plans: Vec<Plan>,
     /// Surcharges de marée, triées par identifiant ; une tile n'est surchargée qu'une fois.
     pub surcharges_marees: Vec<SurchargeMaree>,
+    /// Fleuves ouverts aux navires, triés par identifiant.
+    pub fleuves: Vec<Fleuve>,
     /// Surcharges des bâtiments, triées par identifiant.
     pub surcharges_batiments: Vec<SurchargeBatiments>,
     /// Charges limites écrites à la main, par pont croissant, sans doublon.
@@ -653,6 +657,10 @@ impl Catalogue {
     pub fn surcharges_marees(&self) -> &[SurchargeMaree] {
         &self.contenu.surcharges_marees
     }
+    /// Fleuves où entrent les navires (G-01), triés par identifiant.
+    pub fn fleuves(&self) -> &[Fleuve] {
+        &self.contenu.fleuves
+    }
     /// Ce que les mods, puis le scénario `scenario`, changent aux bâtiments (B-02).
     pub fn batiments_changes<'a>(&'a self, scenario: Option<&'a Scenario>) -> impl Iterator<Item = &'a Batiments> {
         self.contenu.surcharges_batiments.iter().map(|x| &x.batiments).chain(scenario.map(|s| &s.batiments))
@@ -812,28 +820,42 @@ impl ClasseItineraire {
     }
 }
 
+/// Écrit des tiles : leur compte, puis chacune.
+fn ecrire_tiles(w: &mut Writer, tiles: &[TileId]) {
+    w.varint(tiles.len() as u64);
+    for t in tiles {
+        w.tile(*t);
+    }
+}
+
+/// Lit ce qu'écrit [`ecrire_tiles`] : des tiles strictement croissantes.
+fn lire_tiles(r: &mut Reader<'_>) -> Result<Vec<TileId>> {
+    let k = r.count()?;
+    let mut tiles: Vec<TileId> = Vec::with_capacity(k / 8);
+    for _ in 0..k {
+        let t = r.tile()?;
+        if tiles.last().is_some_and(|p| *p >= t) {
+            return Err(Invalid);
+        }
+        tiles.push(t);
+    }
+    Ok(tiles)
+}
+
 impl SurchargeMaree {
     /// Écrit l'objet, après son identifiant.
     pub(super) fn ecrire(&self, w: &mut Writer, _: &Contenu) {
         w.tile(self.source);
-        w.varint(self.tiles.len() as u64);
-        for t in &self.tiles {
-            w.tile(*t);
-        }
+        ecrire_tiles(w, &self.tiles);
     }
 
     /// Lit l'objet d'identifiant `id`, après son identifiant ; il désigne des objets déjà lus.
     /// `surchargees` : les tiles déjà surchargées, par toute surcharge lue avant.
     pub(super) fn lire(r: &mut Reader<'_>, id: String, surchargees: &mut BTreeSet<TileId>) -> Result<SurchargeMaree> {
         let source = r.tile()?;
-        let k = r.count()?;
-        let mut tiles: Vec<TileId> = Vec::with_capacity(k / 8);
-        for _ in 0..k {
-            let t = r.tile()?;
-            if t == source || tiles.last().is_some_and(|p| *p >= t) || !surchargees.insert(t) {
-                return Err(Invalid);
-            }
-            tiles.push(t);
+        let tiles = lire_tiles(r)?;
+        if tiles.contains(&source) || !tiles.iter().all(|t| surchargees.insert(*t)) {
+            return Err(Invalid);
         }
         Ok(SurchargeMaree { id, source, tiles })
     }
@@ -890,6 +912,7 @@ fn encode(c: &Contenu) -> Vec<u8> {
     ecrire_objets(&mut w, &c.lieux, |x: &TypeLieu| &x.id, |w, x| x.ecrire(w, c));
     ecrire_objets(&mut w, &c.scenarios, |x: &Scenario| &x.id, |w, x| x.ecrire(w, c));
     ecrire_objets(&mut w, &c.surcharges_marees, |x: &SurchargeMaree| &x.id, |w, x| x.ecrire(w, c));
+    ecrire_objets(&mut w, &c.fleuves, |x: &Fleuve| &x.id, |w, x| x.ecrire(w));
     ecrire_objets(&mut w, &c.surcharges_batiments, |x: &SurchargeBatiments| &x.id, |w, x| x.batiments.ecrire(w));
     w.varint(c.charges_ponts.len() as u64);
     for x in &c.charges_ponts {
@@ -1102,6 +1125,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
         |x: &SurchargeMaree| &x.id,
         |r, _, id| SurchargeMaree::lire(r, id, &mut surchargees),
     )?;
+    c.fleuves = liste(&mut r, usize::MAX, |x: &Fleuve| &x.id, |r, _, id| Fleuve::lire(r, id))?;
     c.surcharges_batiments = liste(&mut r, usize::MAX, |x: &SurchargeBatiments| &x.id, SurchargeBatiments::lire)?;
     for _ in 0..r.count()? {
         let x = ChargePont { pont: r.varint()?, charge_t: r.u16()? };
