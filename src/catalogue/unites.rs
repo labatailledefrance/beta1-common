@@ -141,10 +141,8 @@ fn lire_bord(r: &mut Reader<'_>) -> Result<Bord> {
     let (conducteur, soins) = (drapeaux & 1 != 0, drapeaux & 4 != 0);
     let ouvert = if drapeaux & 2 != 0 { Some(Ouvert { equipage: r.u8()? }) } else { None };
     let tireurs = r.u16()?;
-    // Une place pour qui conduit et pour qui l'on soigne ; un équipage, ou un passager au volant ; c'est l'équipage qui
-    // soigne.
+    // Une place pour qui conduit et pour qui l'on soigne ; un équipage, ou un passager au volant.
     let valide = (places > 0 || !(conducteur || soins))
-        && !(conducteur && soins)
         && ouvert.is_none_or(|x| (x.equipage == 0) == conducteur)
         && tireurs <= places;
     if valide { Ok(Bord { places, conducteur, soins, ouvert, tireurs }) } else { Err(Invalid) }
@@ -200,7 +198,8 @@ pub struct Motorisation {
     /// Il n'a pas d'équipage : un de ses passagers le conduit, et sans passager apte il ne roule pas. Un véhicule civil
     /// trouvé.
     pub conducteur: bool,
-    /// Véhicule sanitaire (A-18) : son équipage panse et stabilise les blessés qu'il emporte, il a de quoi.
+    /// Véhicule sanitaire (A-18) : il a de quoi panser et stabiliser les blessés qu'il emporte. Son équipage le fait ; sans
+    /// équipage ([`Self::conducteur`]), un infirmier parmi ses passagers.
     pub soins: bool,
     /// Ouvert, il n'abrite pas ses occupants des morsures ; `None` : fermé.
     pub ouvert: Option<Ouvert>,
