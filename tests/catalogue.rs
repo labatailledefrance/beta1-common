@@ -149,6 +149,8 @@ const FEU: ReglesFeu = ReglesFeu {
     vent_max: 25.0,
     pente: 3.9,
     fumee: 0.025,
+    prise: 0.1,
+    vehicule: 6.0,
 };
 
 fn zombie(id: &str) -> TypeZombie {
@@ -187,7 +189,7 @@ fn zombie(id: &str) -> TypeZombie {
 }
 
 fn solidite(points: f32) -> Solidite {
-    Solidite { points, seuils: [10.0, 30.0], demontage: 0.5, recuperation: 0.25 }
+    Solidite { points, seuils: [10.0, 30.0], demontage: 0.5, recuperation: 0.25, feu: 5.0 }
 }
 
 /// Un incinérateur et une fosse commune (A-16).
@@ -231,7 +233,13 @@ fn contenu() -> Contenu {
             ("munition-5-56x45", UniteCompte::Piece, 0.012, 0.01),
             ("rations-de-combat", UniteCompte::Piece, 1.5, 3.0),
         ]
-        .map(|(id, unite, masse, volume)| TypeRessource { id: id.into(), unite, masse, volume })
+        .map(|(id, unite, masse, volume)| TypeRessource {
+            id: id.into(),
+            unite,
+            masse,
+            volume,
+            feu: if id == "f-34" { 0.2 } else { 0.0 },
+        })
         .to_vec(),
         emballages: Some(Emballages {
             caisse: TypeEmballage { masse: 30.0, volume: 60.0, contenant: None, rapidite: 2.0, debit: 5.0 },
@@ -1805,6 +1813,7 @@ fn refus() {
         |c| c.constructions[0].solidite.demontage = 0.0,
         |c| c.constructions[0].solidite.recuperation = 1.5,
         |c| c.constructions[0].solidite.recuperation = -0.1,
+        |c| c.constructions[0].solidite.feu = -1.0,
         |c| c.zombies[0].coups = -1.0,
         // Obstacle et entassement (A-05) ; dépôt sans rayon.
         |c| c.zombies[0].entassement = -1.0,
@@ -1918,6 +1927,7 @@ fn refus() {
         |c| c.unites[2].vehicule.as_mut().unwrap().fret.as_mut().unwrap().levage = -1.0,
         |c| c.ressources[0].masse = -1.0,
         |c| c.ressources[0].volume = f32::NAN,
+        |c| c.ressources[0].feu = 1.5,
         |c| c.ressources[0].id = "F-34".into(),
         |c| c.aeronefs[0].reservoir = f32::INFINITY,
         |c| c.aeronefs[0].consommation = -1.0,

@@ -160,7 +160,7 @@ mod tests {
     use super::*;
 
     fn type_ressource(unite: UniteCompte, masse: f32, volume: f32) -> TypeRessource {
-        TypeRessource { id: "x".into(), unite, masse, volume }
+        TypeRessource { id: "x".into(), unite, masse, volume, feu: 0.0 }
     }
 
     #[test]

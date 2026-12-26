@@ -1324,27 +1324,32 @@ fn plages() {
 
 #[test]
 fn feux() {
-    use beta1_common::protocol::{FeuTile, MAX_TILES_FEUX, Plages};
+    use beta1_common::protocol::{FeuTile, MAX_TILES_FEUX, ObjetEnFeu, Plages};
     let t = |ix| FeuTile {
         tile: TileId { ix, iy: 6825 },
         en_feu: Plages::depuis([0, 1, 2, 700, 701]),
         brulees: Plages::depuis(1000..3000),
         mouillees: Plages::depuis([3, 4]),
         retardant: Plages::depuis(5000..5020),
+        objets: vec![ObjetEnFeu { case: 40, rayon: 4 }, ObjetEnFeu { case: 249_999, rayon: 9 }],
     };
     let m =
         ServerMessage::Feux { tick: 12, tiles: vec![t(174), t(175), FeuTile { en_feu: Plages::default(), ..t(176) }] };
     let b = m.encode();
-    assert_eq!(b.len(), 1 + 8 + 1 + m_taille(&m));
+    // La taille annoncée borne la vraie, de peu.
+    let ecart = (1 + 8 + 1 + m_taille(&m)).checked_sub(b.len());
+    assert!(ecart.is_some_and(|e| e <= 3 * 3), "{ecart:?}");
     assert_eq!(ServerMessage::decode(&b), Ok(m.clone()));
     for n in 0..b.len() {
         assert!(ServerMessage::decode(&b[..n]).is_err());
     }
-    // Tiles non croissantes, trop de tiles, plage hors de la tile : refusées.
+    // Tiles non croissantes, trop de tiles, plage ou objet hors de la tile : refusés.
+    let hors = vec![ObjetEnFeu { case: 250_000, rayon: 4 }];
     let refuse = |m: ServerMessage| assert!(ServerMessage::decode(&m.encode()).is_err());
     refuse(ServerMessage::Feux { tick: 1, tiles: vec![t(175), t(174)] });
     refuse(ServerMessage::Feux { tick: 1, tiles: (0..MAX_TILES_FEUX as i32 + 1).map(t).collect() });
     refuse(ServerMessage::Feux { tick: 1, tiles: vec![FeuTile { en_feu: Plages(vec![(249_999, 250_001)]), ..t(1) }] });
+    refuse(ServerMessage::Feux { tick: 1, tiles: vec![FeuTile { objets: hors, ..t(1) }] });
 
     fn m_taille(m: &ServerMessage) -> usize {
         match m {

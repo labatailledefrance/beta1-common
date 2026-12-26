@@ -40,7 +40,7 @@ pub struct Ecopage {
 }
 
 /// Règles communes du feu (A-06) : l'eau d'un bâtiment, la **tempête de feu** ([`crate::tempete`]), la pente, la
-/// **fumée** ([`crate::fumee`]).
+/// **fumée** ([`crate::fumee`]), les **objets** qui brûlent.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ReglesFeu {
     /// Eau qui éteint un bâtiment en feu (L par m² d'emprise).
@@ -60,6 +60,11 @@ pub struct ReglesFeu {
     /// Fumée au sol ([`crate::fumee`]) : surface d'extinction (m²) que donne chaque seconde un mètre
     /// carré en feu.
     pub fumee: f32,
+    /// Chance, chaque seconde où des flammes le touchent, qu'un objet qui brûle prenne feu : une construction
+    /// ([`super::Solidite::feu`]) ou un dépôt ([`super::TypeRessource::feu`]) ; dans [0, 1].
+    pub prise: f32,
+    /// Temps que des flammes mettent à détruire un véhicule intact qui s'y trouve (min) ; 0 : elles ne lui font rien.
+    pub vehicule: f32,
 }
 
 impl Extinction {
@@ -103,8 +108,8 @@ impl Ecopage {
 
 impl ReglesFeu {
     pub(super) fn ecrire(&self, w: &mut Writer) {
-        for v in [self.eau_batiment, self.densite, self.surface, self.aspiration, self.vent_max, self.pente, self.fumee]
-        {
+        let vents = [self.densite, self.surface, self.aspiration, self.vent_max, self.pente];
+        for v in [self.eau_batiment].into_iter().chain(vents).chain([self.fumee, self.prise, self.vehicule]) {
             w.f32(v);
         }
     }
@@ -118,6 +123,8 @@ impl ReglesFeu {
             vent_max: fini(r)?,
             pente: fini(r)?,
             fumee: fini(r)?,
+            prise: fini(r)?,
+            vehicule: fini(r)?,
         };
         let valide = x.eau_batiment > 0.0
             && x.densite > 0.0
@@ -126,7 +133,9 @@ impl ReglesFeu {
             && x.aspiration >= 0.0
             && x.vent_max >= 0.0
             && x.pente >= 0.0
-            && x.fumee >= 0.0;
+            && x.fumee >= 0.0
+            && (0.0..=1.0).contains(&x.prise)
+            && x.vehicule >= 0.0;
         if valide { Ok(x) } else { Err(Invalid) }
     }
 }

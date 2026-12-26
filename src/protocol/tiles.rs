@@ -162,13 +162,40 @@ pub struct FeuTile {
     pub mouillees: Plages,
     /// Cases couvertes de retardant : de même, bien plus longtemps.
     pub retardant: Plages,
+    /// Ce qui brûle sans être de la végétation ni un bâtiment : constructions et dépôts, cases strictement croissantes.
+    pub objets: Vec<ObjetEnFeu>,
+}
+
+/// Une construction ou un dépôt en feu (A-06).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ObjetEnFeu {
+    /// Case de son centre.
+    pub case: u32,
+    /// Rayon de ses flammes (m).
+    pub rayon: u8,
+}
+
+/// Objets en feu envoyés par tile, au plus.
+pub const MAX_OBJETS_EN_FEU: usize = 1_000;
+
+impl Numerote for ObjetEnFeu {
+    fn numero(&self) -> u32 {
+        self.case
+    }
+    fn ecrire_reste(&self, w: &mut Writer) {
+        w.u8(self.rayon);
+    }
+    fn lire_reste(r: &mut Reader<'_>, case: u32) -> Result<ObjetEnFeu> {
+        if case < CASES_TILE { Ok(ObjetEnFeu { case, rayon: r.u8()? }) } else { Err(Invalid) }
+    }
 }
 
 impl FeuTile {
-    /// Taille encodée (octets).
+    /// Taille encodée (octets), au plus.
     pub fn taille(&self) -> usize {
         let cases = [&self.en_feu, &self.brulees, &self.mouillees, &self.retardant];
-        8 + cases.into_iter().map(Plages::taille).sum::<usize>()
+        // Un objet : trois octets d'écart, un de rayon ; leur nombre, deux.
+        8 + cases.into_iter().map(Plages::taille).sum::<usize>() + 2 + 4 * self.objets.len()
     }
 }
 
@@ -352,7 +379,8 @@ codec_struct!(FeuTile {
     en_feu: PlagesCases,
     brulees: PlagesCases,
     mouillees: PlagesCases,
-    retardant: PlagesCases
+    retardant: PlagesCases,
+    objets: Numerotes<MAX_OBJETS_EN_FEU>
 });
 
 impl Codec for CorpsTile {

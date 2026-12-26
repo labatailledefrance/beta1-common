@@ -90,7 +90,7 @@ pub use unites::*;
 pub use vue::VueDeNuit;
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 89;
+pub const FORMAT: u8 = 90;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Identifiant d'objet ou de mod : minuscules ASCII, chiffres, tirets, commence par une lettre.
@@ -130,6 +130,8 @@ pub struct TypeRessource {
     pub masse: f32,
     /// Volume d'une unité de compte (L), emballage compris.
     pub volume: f32,
+    /// Part qui en brûle chaque minute dans un dépôt en feu (A-06), dans [0, 1] ; 0 : elle ne brûle pas.
+    pub feu: f32,
 }
 
 /// Indice d'un type de zombie dans le catalogue.
@@ -668,6 +670,7 @@ impl TypeRessource {
         w.u8(self.unite as u8);
         w.f32(self.masse);
         w.f32(self.volume);
+        w.f32(self.feu);
     }
 
     /// Lit l'objet d'identifiant `id`, après son identifiant ; il désigne des objets déjà lus.
@@ -678,11 +681,11 @@ impl TypeRessource {
             2 => UniteCompte::Piece,
             _ => return Err(Invalid),
         };
-        let (masse, volume) = (fini(r)?, fini(r)?);
-        if masse < 0.0 || volume < 0.0 {
+        let (masse, volume, feu) = (fini(r)?, fini(r)?, fini(r)?);
+        if masse < 0.0 || volume < 0.0 || !(0.0..=1.0).contains(&feu) {
             return Err(Invalid);
         }
-        Ok(TypeRessource { id, unite, masse, volume })
+        Ok(TypeRessource { id, unite, masse, volume, feu })
     }
 }
 

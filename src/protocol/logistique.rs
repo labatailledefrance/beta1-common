@@ -312,6 +312,10 @@ pub enum GenreAlerte {
     ColonieMalade = 41,
     /// Des personnes à pied respirent une fumée d'incendie trop épaisse (A-06) : elles s'y intoxiquent.
     Fumee = 42,
+    /// Une construction brûle (A-06) ; `unite` est son numéro.
+    ConstructionEnFeu = 43,
+    /// Un dépôt brûle (A-06) : ses carburants, son bois, ses tissus ; `unite` est son numéro.
+    DepotEnFeu = 44,
 }
 
 /// Priorité d'une alerte (D-04) : la plus haute se montre d'abord, et s'envoie quand elles sont trop.
@@ -327,7 +331,7 @@ pub enum Priorite {
 
 impl GenreAlerte {
     /// Tous les genres, dans l'ordre de leur code.
-    pub const TOUS: [GenreAlerte; 43] = [
+    pub const TOUS: [GenreAlerte; 45] = [
         GenreAlerte::MunitionsBasses,
         GenreAlerte::CarburantBas,
         GenreAlerte::PisteBloquee,
@@ -371,6 +375,8 @@ impl GenreAlerte {
         GenreAlerte::EnginEnAttente,
         GenreAlerte::ColonieMalade,
         GenreAlerte::Fumee,
+        GenreAlerte::ConstructionEnFeu,
+        GenreAlerte::DepotEnFeu,
     ];
 
     /// Elle concerne une construction : [`AlerteVue::unite`] en est le numéro.
@@ -380,6 +386,7 @@ impl GenreAlerte {
             GenreAlerte::ChantierBloque
                 | GenreAlerte::ConstructionAttaquee
                 | GenreAlerte::ConstructionDetruite
+                | GenreAlerte::ConstructionEnFeu
                 | GenreAlerte::FossePleine
                 | GenreAlerte::GroupeASec
         )
@@ -404,6 +411,7 @@ impl GenreAlerte {
                 | GenreAlerte::CommuneSure
                 | GenreAlerte::HordeTropForte
                 | GenreAlerte::EnginNeuf
+                | GenreAlerte::DepotEnFeu
                 | GenreAlerte::EnginEnAttente
         );
         !lieu && !self.de_construction()
@@ -437,6 +445,8 @@ impl GenreAlerte {
             | GenreAlerte::HordeTropForte
             | GenreAlerte::EnginEnAttente
             | GenreAlerte::EquipageEjecte
+            | GenreAlerte::ConstructionEnFeu
+            | GenreAlerte::DepotEnFeu
             | GenreAlerte::Fumee => Priorite::Haute,
             GenreAlerte::BlessePsychique
             | GenreAlerte::Releve
