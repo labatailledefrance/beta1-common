@@ -43,7 +43,7 @@ impl ArmeDeBord {
             let dotation = lire_dotation(r, c)?;
             let (axe, ouverture) = (fini(r)?, fini(r)?);
             let tour = std::f32::consts::PI;
-            if !(-tour..=tour).contains(&axe) || ouverture <= 0.0 || ouverture > tour {
+            if dotation.a_passer || !(-tour..=tour).contains(&axe) || ouverture <= 0.0 || ouverture > tour {
                 return Err(Invalid);
             }
             armes.push(ArmeDeBord { dotation, axe, ouverture });

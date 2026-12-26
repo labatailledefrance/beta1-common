@@ -53,6 +53,21 @@ pub struct TypeArme {
     /// qu'elle tire (au moins 1) : une roquette ou un missile antichar ne part que sur un
     /// groupe, pas sur un zombie seul (1 : tout zombie).
     pub groupe_min: u16,
+    /// Arme servie à deux (mitrailleuse sur trépied, poste de missile, fusil d'élite) : ce que perd
+    /// son tireur sans second à côté de lui ; `None` : il s'en sert aussi bien seul.
+    pub servie: Option<ArmeServie>,
+}
+
+/// Arme servie à deux (D-02) : un second l'approvisionne, ou observe pour le tireur. Ses autres
+/// chiffres sont ceux de l'arme servie ; ceux-ci les corrigent quand le tireur est seul.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ArmeServie {
+    /// Le second se tient à cette distance du tireur au plus (m).
+    pub portee: f32,
+    /// Seul : facteur du temps de rechargement (au moins 1).
+    pub rechargement_seul: f32,
+    /// Seul : facteur de la probabilité d'abattre, dans [0, 1].
+    pub precision_seul: f32,
 }
 
 /// Tir indirect d'une arme (artillerie) : mètres, secondes.
@@ -108,6 +123,12 @@ impl TypeArme {
         let e = self.munitions.get(m).map_or(0.0, |x| x.efficacite);
         (if en_mouvement { p * self.facteur_mouvement } else { p } * e).clamp(0.0, 1.0)
     }
+
+    /// Facteurs du temps de rechargement et de la probabilité d'abattre, selon que le tireur a son
+    /// second à côté de lui (`secondee`) ou est seul.
+    pub fn facteurs(&self, secondee: bool) -> (f32, f32) {
+        self.servie.filter(|_| !secondee).map_or((1.0, 1.0), |s| (s.rechargement_seul, s.precision_seul))
+    }
 }
 
 /// Une arme d'une unité et ses coups au départ, munition par munition.
@@ -117,6 +138,9 @@ pub struct Dotation {
     pub arme: IdArme,
     /// Coups portés au départ, par munition de l'arme (dans son ordre) ; 0 au-delà.
     pub coups: [u32; MAX_MUNITIONS_ARME],
+    /// Ces coups sont pour le tireur qu'il seconde (pourvoyeur, D-02) : il ne tire pas avec cette
+    /// arme, il les lui passe.
+    pub a_passer: bool,
 }
 
 impl Dotation {
@@ -132,6 +156,7 @@ pub(super) fn ecrire_dotation(w: &mut Writer, d: &Dotation, c: &Contenu) {
     for &k in d.coups.iter().take(n) {
         w.u32(k);
     }
+    w.u8(u8::from(d.a_passer));
 }
 
 pub(super) fn lire_dotation(r: &mut Reader<'_>, c: &Contenu) -> Result<Dotation> {
@@ -141,7 +166,16 @@ pub(super) fn lire_dotation(r: &mut Reader<'_>, c: &Contenu) -> Result<Dotation>
     for k in coups.iter_mut().take(t.munitions.len()) {
         *k = r.u32()?;
     }
-    Ok(Dotation { arme, coups })
+    let a_passer = match r.u8()? {
+        0 => false,
+        1 => true,
+        _ => return Err(Invalid),
+    };
+    // On ne passe de coups qu'au tireur d'une arme servie à deux.
+    if a_passer && t.servie.is_none() {
+        return Err(Invalid);
+    }
+    Ok(Dotation { arme, coups, a_passer })
 }
 
 impl TypeArme {
@@ -188,6 +222,7 @@ impl TypeArme {
             }
         }
         w.u16(self.groupe_min);
+        feu::ecrire_option(w, self.servie.as_ref(), ArmeServie::ecrire);
     }
 
     /// Lit l'objet d'identifiant `id`, après son identifiant ; il désigne des objets déjà lus.
@@ -263,6 +298,11 @@ impl TypeArme {
             return Err(Invalid);
         }
         let groupe_min = r.u16()?;
+        let servie = feu::lire_option(r, ArmeServie::lire)?;
+        // Ni l'équipe d'une pièce d'artillerie ni les servants d'une tourelle ne sont des unités.
+        if servie.is_some() && (tourelle || indirect.is_some()) {
+            return Err(Invalid);
+        }
         let valide = portee > 0.0
             && (0.0..=portee).contains(&portee_errants)
             && intervalle > 0.0
@@ -297,6 +337,23 @@ impl TypeArme {
             tourelle,
             indirect,
             groupe_min,
+            servie,
         })
+    }
+}
+
+impl ArmeServie {
+    fn ecrire(&self, w: &mut Writer) {
+        for v in [self.portee, self.rechargement_seul, self.precision_seul] {
+            w.f32(v);
+        }
+    }
+
+    fn lire(r: &mut Reader<'_>) -> Result<ArmeServie> {
+        let s = ArmeServie { portee: fini(r)?, rechargement_seul: fini(r)?, precision_seul: fini(r)? };
+        if s.portee <= 0.0 || s.rechargement_seul < 1.0 || !(0.0..=1.0).contains(&s.precision_seul) {
+            return Err(Invalid);
+        }
+        Ok(s)
     }
 }
