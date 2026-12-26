@@ -105,29 +105,41 @@ pub const GUIDAGE_MAX: f32 = 20_000.0;
 /// Rayon des drones de reconnaissance au plus (m) : il active les tiles qu'il couvre.
 pub const RECONNAISSANCE_MAX: f32 = 5_000.0;
 
-/// Écrit qui est à bord d'un véhicule : places, conduite, abri et tir.
+/// Écrit qui est à bord d'un véhicule : places, conduite, abri, soins et tir.
 fn ecrire_bord(w: &mut Writer, v: &Motorisation) {
     w.u16(v.places);
-    w.u8(u8::from(v.conducteur) | u8::from(v.ouvert.is_some()) << 1);
+    w.u8(u8::from(v.conducteur) | u8::from(v.ouvert.is_some()) << 1 | u8::from(v.soins) << 2);
     if let Some(x) = v.ouvert {
         w.u8(x.equipage);
     }
     w.u16(v.tireurs);
 }
 
-/// Lit qui est à bord d'un véhicule : (places, conduit par un passager, ouvert, passagers qui tirent).
-fn lire_bord(r: &mut Reader<'_>) -> Result<(u16, bool, Option<Ouvert>, u16)> {
+/// Qui est à bord d'un véhicule, tel que lu ([`ecrire_bord`]) : les champs de même nom de [`Motorisation`].
+struct Bord {
+    places: u16,
+    conducteur: bool,
+    soins: bool,
+    ouvert: Option<Ouvert>,
+    tireurs: u16,
+}
+
+/// Lit qui est à bord d'un véhicule.
+fn lire_bord(r: &mut Reader<'_>) -> Result<Bord> {
     let (places, drapeaux) = (r.u16()?, r.u8()?);
-    if drapeaux & !3 != 0 {
+    if drapeaux & !7 != 0 {
         return Err(Invalid);
     }
-    let conducteur = drapeaux & 1 != 0;
+    let (conducteur, soins) = (drapeaux & 1 != 0, drapeaux & 4 != 0);
     let ouvert = if drapeaux & 2 != 0 { Some(Ouvert { equipage: r.u8()? }) } else { None };
     let tireurs = r.u16()?;
-    // Une place pour qui conduit ; un équipage, ou un passager au volant.
-    let valide =
-        (places > 0 || !conducteur) && ouvert.is_none_or(|x| (x.equipage == 0) == conducteur) && tireurs <= places;
-    if valide { Ok((places, conducteur, ouvert, tireurs)) } else { Err(Invalid) }
+    // Une place pour qui conduit et pour qui l'on soigne ; un équipage, ou un passager au volant ; c'est l'équipage qui
+    // soigne.
+    let valide = (places > 0 || !(conducteur || soins))
+        && !(conducteur && soins)
+        && ouvert.is_none_or(|x| (x.equipage == 0) == conducteur)
+        && tireurs <= places;
+    if valide { Ok(Bord { places, conducteur, soins, ouvert, tireurs }) } else { Err(Invalid) }
 }
 
 impl TypeUnite {
@@ -180,6 +192,8 @@ pub struct Motorisation {
     /// Il n'a pas d'équipage : un de ses passagers le conduit, et sans passager apte il ne roule pas. Un véhicule civil
     /// trouvé.
     pub conducteur: bool,
+    /// Véhicule sanitaire (A-18) : son équipage panse et stabilise les blessés qu'il emporte, il a de quoi.
+    pub soins: bool,
     /// Ouvert, il n'abrite pas ses occupants des morsures ; `None` : fermé.
     pub ouvert: Option<Ouvert>,
     /// Passagers qui peuvent tirer de leur arme sans descendre (trappes, benne), au plus [`Self::places`].
@@ -492,7 +506,7 @@ impl TypeUnite {
         let vehicule = match r.u8()? {
             0 => None,
             1 => {
-                let (places, conducteur, ouvert, tireurs) = lire_bord(r)?;
+                let Bord { places, conducteur, soins, ouvert, tireurs } = lire_bord(r)?;
                 let (carburant, secours) = lire_carburants(r, c)?;
                 let (reservoir, consommation, debit_plein) = (fini(r)?, fini(r)?, fini(r)?);
                 let (portee_bruit, ecart) = (fini(r)?, fini(r)?);
@@ -521,6 +535,7 @@ impl TypeUnite {
                 Some(Motorisation {
                     places,
                     conducteur,
+                    soins,
                     ouvert,
                     tireurs,
                     carburant,
