@@ -2671,3 +2671,16 @@ fn traversees() {
         assert!(geodesie::distance(x.apres(1e6).pos, iroise) < 2.0);
     }
 }
+
+#[test]
+fn niveaux_de_liaison() {
+    use beta1_common::protocol::NiveauLiaison;
+    for (k, niveau) in NiveauLiaison::TOUS.into_iter().enumerate() {
+        assert_eq!(niveau as usize, k, "du plus libre au plus engorgé");
+        let m = ServerMessage::Liaison { niveau };
+        assert_eq!(ServerMessage::decode(&m.encode()), Ok(m));
+    }
+    let mut b = ServerMessage::Liaison { niveau: NiveauLiaison::Libre }.encode();
+    *b.last_mut().unwrap() = NiveauLiaison::TOUS.len() as u8;
+    assert!(ServerMessage::decode(&b).is_err());
+}
