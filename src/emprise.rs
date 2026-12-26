@@ -55,6 +55,15 @@ impl Emprise {
         Emprise::new(centre, cap, t.longueur, t.largeur)
     }
 
+    /// Ses coins, dans l'ordre : avant droit, avant gauche, arrière gauche, arrière droit.
+    pub fn coins(&self) -> [Pos; 4] {
+        let ([ax, ay], [l, w]) = (self.axe, self.demi);
+        [(1.0, -1.0), (1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0)].map(|(s, t)| {
+            let (x, y) = (s * l, t * w);
+            self.centre.offset([x * ax - y * ay, x * ay + y * ax])
+        })
+    }
+
     /// Coordonnées de `p` dans le repère de l'élément (le long de l'axe, en travers).
     pub fn repere(&self, p: Pos) -> [f32; 2] {
         let v = self.centre.vector_to(p);

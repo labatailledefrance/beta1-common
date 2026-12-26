@@ -34,6 +34,7 @@
 pub mod affichage;
 pub mod allumage;
 pub mod arbres;
+pub mod assise;
 pub mod astres;
 pub mod batiment;
 pub mod carte;
