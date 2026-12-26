@@ -27,6 +27,8 @@ pub struct TypeNavire {
     pub largeur: f32,
     /// Unités à pied à bord au plus.
     pub passagers: u16,
+    /// Colons qu'il peut transporter, sur ces places (A-15) ; 0 : il n'en prend pas.
+    pub colons: u16,
     /// Véhicules terrestres à bord au plus.
     pub vehicules: u16,
     /// Embarcations à bord au plus (radier), mises à l'eau par `Debarquer`.
@@ -130,7 +132,7 @@ impl TypeNavire {
         ] {
             w.f32(v);
         }
-        for v in [self.passagers, self.vehicules, self.embarcations, self.lits] {
+        for v in [self.passagers, self.colons, self.vehicules, self.embarcations, self.lits] {
             w.u16(v);
         }
         w.u8(u8::from(self.embarcation));
@@ -171,7 +173,8 @@ impl TypeNavire {
             *v = fini(r)?;
         }
         let [vitesse, virage, tirant_eau, longueur, largeur, portee_bruit, chargement, charge, mer] = f;
-        let (passagers, vehicules, embarcations, lits) = (r.u16()?, r.u16()?, r.u16()?, r.u16()?);
+        let (passagers, colons) = (r.u16()?, r.u16()?);
+        let (vehicules, embarcations, lits) = (r.u16()?, r.u16()?, r.u16()?);
         let embarcation = match r.u8()? {
             0 => false,
             1 => true,
@@ -187,6 +190,7 @@ impl TypeNavire {
             || charge < 0.0
             || mer < 0.0
             || (!embarcation && chargement > 0.0)
+            || colons > passagers
         {
             return Err(Invalid);
         }
@@ -240,6 +244,7 @@ impl TypeNavire {
             longueur,
             largeur,
             passagers,
+            colons,
             vehicules,
             embarcations,
             lits,

@@ -84,7 +84,7 @@
 
 use crate::codec::format::*;
 use crate::codec::{Codec, Format, Invalid, Reader, Result, Writer, codec_enum, codec_struct};
-use crate::geo::{Pos, TileId};
+use crate::geo::{Pos, TERRITOIRES, TileId};
 
 mod unites;
 pub use unites::*;

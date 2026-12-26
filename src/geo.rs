@@ -14,8 +14,11 @@ pub struct TileId {
 
 /// Largeur d'une bande de zone, en tiles.
 pub const ZONE_STRIDE: i32 = 2048;
+/// Territoires, autant que de zones de projection.
+pub const TERRITOIRES: usize = 6;
+
 /// Zones de projection : Lambert-93, puis UTM 20N, 22N, 40S, 38S, 21N.
-pub const ZONES: [&str; 6] = ["LAMB93", "UTM20", "UTM22", "UTM40S", "UTM38S", "UTM21"];
+pub const ZONES: [&str; TERRITOIRES] = ["LAMB93", "UTM20", "UTM22", "UTM40S", "UTM38S", "UTM21"];
 /// Côté d'une tile, en mètres.
 pub const TILE_SIZE: f32 = 1000.0;
 const HALF: f32 = TILE_SIZE / 2.0;

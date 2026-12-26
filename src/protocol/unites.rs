@@ -192,6 +192,47 @@ pub struct NavireVue {
     pub navette: Option<NavetteVue>,
     /// Colons à bord ([`Consigne::Installer`]).
     pub colons: u32,
+    /// Où en est l'ordre d'installer des colons, ou d'en chercher.
+    pub convoi: Option<EtapeConvoi>,
+}
+
+/// Où en est un navire qui va chercher des colons ([`Consigne::ChercherColons`]) ou en installer
+/// ([`Consigne::Installer`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EtapeConvoi {
+    /// Aucun port ne convient : plus un réfugié, ou pas de port repris.
+    Attend = 0,
+    /// Il va en chercher outre-mer.
+    VersRefuge = 1,
+    /// Au port, il les embarque.
+    Embarque = 2,
+    /// Il va au port où les débarquer.
+    VersPort = 3,
+    /// Au port, il les débarque.
+    Debarque = 4,
+    /// Au port, il n'y a plus de logement libre où les installer.
+    SansLogement = 5,
+}
+
+impl EtapeConvoi {
+    /// Toutes les étapes, dans l'ordre de leur code.
+    pub const TOUTES: [EtapeConvoi; 6] = [
+        EtapeConvoi::Attend,
+        EtapeConvoi::VersRefuge,
+        EtapeConvoi::Embarque,
+        EtapeConvoi::VersPort,
+        EtapeConvoi::Debarque,
+        EtapeConvoi::SansLogement,
+    ];
+}
+
+impl Codec for EtapeConvoi {
+    fn ecrire(&self, w: &mut Writer) {
+        w.u8(*self as u8);
+    }
+    fn lire(r: &mut Reader<'_>) -> Result<EtapeConvoi> {
+        EtapeConvoi::TOUTES.get(usize::from(r.u8()?)).copied().ok_or(Invalid)
+    }
 }
 
 /// Navette d'un engin de débarquement vue par le client ([`Consigne::Transborder`]).
@@ -741,7 +782,8 @@ impl Numerote for NavireVue {
         let patrouille = if self.patrouille.is_some() { 0x40 } else { 0 };
         let navette = if self.navette.is_some() { 0x20 } else { 0 };
         let colons = if self.colons > 0 { 0x10 } else { 0 };
-        w.u8(u8::from(self.echoue) | but | patrouille | navette | colons);
+        let convoi = if self.convoi.is_some() { 0x08 } else { 0 };
+        w.u8(u8::from(self.echoue) | but | patrouille | navette | colons | convoi);
         w.varint(u64::from(self.unites));
         w.u8(self.embarcations);
         w.varint(u64::from(self.tonnes));
@@ -759,10 +801,13 @@ impl Numerote for NavireVue {
         if self.colons > 0 {
             w.varint(u64::from(self.colons));
         }
+        if let Some(x) = &self.convoi {
+            x.ecrire(w);
+        }
     }
     fn lire_reste(r: &mut Reader<'_>, numero: u32) -> Result<NavireVue> {
         let (genre, pos, cap, d) = (r.u16()?, r.pos()?, r.u8()?, r.u8()?);
-        if d & 0x0e != 0 {
+        if d & 0x06 != 0 {
             return Err(Invalid);
         }
         let unites = Varint::lire(r)?;
@@ -780,6 +825,7 @@ impl Numerote for NavireVue {
         if d & 0x10 != 0 && colons == 0 {
             return Err(Invalid);
         }
+        let convoi = if d & 0x08 != 0 { Some(EtapeConvoi::lire(r)?) } else { None };
         Ok(NavireVue {
             numero,
             genre,
@@ -794,11 +840,12 @@ impl Numerote for NavireVue {
             rang,
             navette,
             colons,
+            convoi,
         })
     }
 }
 
-codec_struct!(TirVue { de: Position, vers: Paire<I16>, abat: Booleen, arme: U16, munition: U8, hauteur: U8 }
+codec_struct!(TirVue { de: Position, vers: Tableau<I16>, abat: Booleen, arme: U16, munition: U8, hauteur: U8 }
     si vers.iter().all(|v| (-32_000..=32_000).contains(v))
         && usize::from(munition) < crate::catalogue::MAX_MUNITIONS_ARME);
 

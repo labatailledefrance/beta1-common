@@ -601,6 +601,7 @@ fn ordres() {
         ClientMessage::Ordre { unites: vec![7, 8], consigne: Consigne::Poster { construction: 70_000 } },
         ClientMessage::Ordre { unites: vec![7, 8], consigne: Consigne::Eteindre { zone: BREST } },
         ClientMessage::Ordre { unites: vec![7], consigne: Consigne::Installer { zone: BREST } },
+        ClientMessage::Ordre { unites: vec![7], consigne: Consigne::ChercherColons { zone: BREST } },
         ClientMessage::Ordre { unites: vec![7, 8], consigne: Consigne::Securiser { zone: BREST } },
         ClientMessage::Ordre { unites: vec![], consigne: Consigne::Mobiliser { zone: BREST, modele: 12 } },
         ClientMessage::Ordre { unites: vec![7, 8], consigne: Consigne::Instruire { modele: 12 } },
@@ -867,7 +868,7 @@ fn unites_et_tirs() {
 
 #[test]
 fn navires_vus() {
-    use beta1_common::protocol::{EtapeNavette, MAX_NAVIRES_VUS, NavetteVue, NavireVue};
+    use beta1_common::protocol::{EtapeConvoi, EtapeNavette, MAX_NAVIRES_VUS, NavetteVue, NavireVue};
     let n = |numero| NavireVue {
         numero,
         genre: 1,
@@ -882,6 +883,7 @@ fn navires_vus() {
         rang: 0,
         navette: None,
         colons: 0,
+        convoi: None,
     };
     let vide = |navires| ServerMessage::Unites {
         tick: 5,
@@ -904,6 +906,8 @@ fn navires_vus() {
             but: Some(BREST),
             ..n(70_001)
         },
+        NavireVue { convoi: Some(EtapeConvoi::VersRefuge), ..n(70_002) },
+        NavireVue { colons: 12, convoi: Some(EtapeConvoi::SansLogement), ..n(70_003) },
     ]);
     assert_eq!(ServerMessage::decode(&m.encode()), Ok(m.clone()));
     let b = m.encode();
@@ -1972,7 +1976,12 @@ fn controle_des_communes() {
         hygiene: Hygiene::default(),
     };
     let serres = Hygiene { eaux_usees: true, entasses: true, ..Hygiene::default() };
-    let bilan = Bilan { elimines: 1_250_000, incineres: 3_400, restants: 41_000_000 };
+    let bilan = Bilan {
+        elimines: 1_250_000,
+        incineres: 3_400,
+        restants: 41_000_000,
+        refugies: [0, 3_000_000, 1, 0, 500_000, 0],
+    };
     let m = ServerMessage::Controle {
         tick: 72_000,
         bilan,
@@ -2618,7 +2627,7 @@ fn zone_d_une_pose() {
 #[test]
 fn traversees() {
     use beta1_common::geodesie::{self, Geo};
-    use beta1_common::protocol::{EtapeMer, MAX_ETAPES, TraverseeVue};
+    use beta1_common::protocol::{EtapeConvoi, EtapeMer, MAX_ETAPES, TraverseeVue};
     let iroise = Geo { lat: 48.35, lon: -5.9 };
     let (acores, desirade) = (Geo { lat: 41.0, lon: -30.5 }, Geo { lat: 16.7, lon: -60.4 });
     let etapes = vec![EtapeMer::new(iroise, 9.0), EtapeMer::new(acores, 9.0), EtapeMer::new(desirade, 4.5)];
@@ -2632,6 +2641,7 @@ fn traversees() {
         embarcations: 2,
         tonnes: 9000,
         colons: 0,
+        convoi: au_large.then_some(EtapeConvoi::VersPort),
         etapes,
     };
     let m = |navires| ServerMessage::Traversees { tick: 9, navires };

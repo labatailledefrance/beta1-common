@@ -472,15 +472,20 @@ pub mod format {
         }
     }
 
-    /// Deux valeurs de même format, à la suite.
-    pub struct Paire<F>(PhantomData<F>);
-    impl<T, F: Format<T>> Format<[T; 2]> for Paire<F> {
-        fn ecrire(w: &mut Writer, v: &[T; 2]) {
-            F::ecrire(w, &v[0]);
-            F::ecrire(w, &v[1]);
+    /// Valeurs de même format, à la suite, en nombre fixe.
+    pub struct Tableau<F>(PhantomData<F>);
+    impl<T: Copy + Default, F: Format<T>, const N: usize> Format<[T; N]> for Tableau<F> {
+        fn ecrire(w: &mut Writer, v: &[T; N]) {
+            for x in v {
+                F::ecrire(w, x);
+            }
         }
-        fn lire(r: &mut Reader<'_>) -> Result<[T; 2]> {
-            Ok([F::lire(r)?, F::lire(r)?])
+        fn lire(r: &mut Reader<'_>) -> Result<[T; N]> {
+            let mut v = [T::default(); N];
+            for x in &mut v {
+                *x = F::lire(r)?;
+            }
+            Ok(v)
         }
     }
 
