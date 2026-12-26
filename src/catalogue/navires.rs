@@ -62,6 +62,13 @@ pub struct TypeNavire {
     pub hauteur_tir: f32,
     /// Ravitailleur : il refait les pleins des autres à la mer, de ce qu'il a dans ses cales.
     pub ravitailleur: Option<Ravitailleur>,
+    /// Surpressions de crête (psi) qui l'avarient puis le mettent hors de combat (G-05) ; sa barre de vie perdue (sur
+    /// 255) en suit la part ([`IMMOBILISE`]).
+    pub souffle: [f32; 2],
+    /// Part de sa vitesse qui lui reste une fois avarié, plus de 0 : il rallie un port par ses propres moyens.
+    pub allure_avarie: f32,
+    /// Ce que coûte sa réparation, à quai d'un port tenu.
+    pub reparation: Reparation,
 }
 
 /// Ce que prennent les cales d'un navire.
@@ -199,6 +206,10 @@ impl TypeNavire {
             w.f32(x.portee);
             w.f32(x.debit);
         });
+        for v in [self.souffle[0], self.souffle[1], self.allure_avarie] {
+            w.f32(v);
+        }
+        self.reparation.ecrire(w);
     }
 
     /// Lit l'objet d'identifiant `id`, après son identifiant ; il désigne des objets déjà lus.
@@ -272,6 +283,12 @@ impl TypeNavire {
             return Err(Invalid);
         }
         let ravitailleur = lire_option(r, |r| Ok(Ravitailleur { portee: positif(r)?, debit: positif(r)? }))?;
+        let souffle = [positif(r)?, positif(r)?];
+        let allure_avarie = positif(r)?;
+        if souffle[0] > souffle[1] || allure_avarie > 1.0 {
+            return Err(Invalid);
+        }
+        let reparation = Reparation::lire(r, c)?;
         Ok(TypeNavire {
             id,
             vitesse,
@@ -296,6 +313,9 @@ impl TypeNavire {
             armes,
             hauteur_tir,
             ravitailleur,
+            souffle,
+            allure_avarie,
+            reparation,
         })
     }
 }

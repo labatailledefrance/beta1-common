@@ -890,6 +890,7 @@ fn navires_vus() {
         navette: None,
         colons: 0,
         convoi: None,
+        perte: 0,
     };
     let vide = |navires| ServerMessage::Unites {
         tick: 5,
@@ -913,7 +914,7 @@ fn navires_vus() {
             ..n(70_001)
         },
         NavireVue { convoi: Some(EtapeConvoi::VersRefuge), ..n(70_002) },
-        NavireVue { colons: 12, convoi: Some(EtapeConvoi::SansLogement), ..n(70_003) },
+        NavireVue { colons: 12, convoi: Some(EtapeConvoi::SansLogement), perte: 140, ..n(70_003) },
     ]);
     assert_eq!(ServerMessage::decode(&m.encode()), Ok(m.clone()));
     let b = m.encode();

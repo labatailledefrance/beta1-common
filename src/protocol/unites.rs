@@ -194,6 +194,8 @@ pub struct NavireVue {
     pub colons: u32,
     /// Où en est l'ordre d'installer des colons, ou d'en chercher.
     pub convoi: Option<EtapeConvoi>,
+    /// Barre de vie perdue (G-05), sur 255 : avarié à partir de [`crate::catalogue::IMMOBILISE`], hors de combat à 255.
+    pub perte: u8,
 }
 
 /// Où en est un navire qui va chercher des colons ([`Consigne::ChercherColons`]) ou en installer
@@ -421,11 +423,13 @@ pub enum Tache {
     AttendrePassagers = 19,
     /// Va à la grève où un engin de débarquement la prendra, ou l'y attend (G-06).
     Rembarquer = 20,
+    /// À court de munitions ou de carburant, va seule se refaire à un dépôt, puis reviendra à sa place (D-02).
+    SeRavitailler = 21,
 }
 
 impl Tache {
     /// Toutes, dans l'ordre de leur octet.
-    pub const TOUTES: [Tache; 21] = [
+    pub const TOUTES: [Tache; 22] = [
         Tache::Tenir,
         Tache::Rejoindre,
         Tache::Embarquer,
@@ -447,6 +451,7 @@ impl Tache {
         Tache::Poster,
         Tache::AttendrePassagers,
         Tache::Rembarquer,
+        Tache::SeRavitailler,
     ];
 }
 
@@ -791,7 +796,8 @@ impl Numerote for NavireVue {
         let navette = if self.navette.is_some() { 0x20 } else { 0 };
         let colons = if self.colons > 0 { 0x10 } else { 0 };
         let convoi = if self.convoi.is_some() { 0x08 } else { 0 };
-        w.u8(u8::from(self.echoue) | but | patrouille | navette | colons | convoi);
+        let perte = if self.perte > 0 { 0x04 } else { 0 };
+        w.u8(u8::from(self.echoue) | but | patrouille | navette | colons | convoi | perte);
         w.varint(u64::from(self.unites));
         w.u8(self.embarcations);
         w.varint(u64::from(self.tonnes));
@@ -812,10 +818,13 @@ impl Numerote for NavireVue {
         if let Some(x) = &self.convoi {
             x.ecrire(w);
         }
+        if self.perte > 0 {
+            w.u8(self.perte);
+        }
     }
     fn lire_reste(r: &mut Reader<'_>, numero: u32) -> Result<NavireVue> {
         let (genre, pos, cap, d) = (r.u16()?, r.pos()?, r.u8()?, r.u8()?);
-        if d & 0x06 != 0 {
+        if d & 0x02 != 0 {
             return Err(Invalid);
         }
         let unites = Varint::lire(r)?;
@@ -834,6 +843,10 @@ impl Numerote for NavireVue {
             return Err(Invalid);
         }
         let convoi = if d & 0x08 != 0 { Some(EtapeConvoi::lire(r)?) } else { None };
+        let perte = if d & 0x04 != 0 { r.u8()? } else { 0 };
+        if d & 0x04 != 0 && perte == 0 {
+            return Err(Invalid);
+        }
         Ok(NavireVue {
             numero,
             genre,
@@ -849,6 +862,7 @@ impl Numerote for NavireVue {
             navette,
             colons,
             convoi,
+            perte,
         })
     }
 }
