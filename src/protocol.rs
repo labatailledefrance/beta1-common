@@ -110,6 +110,8 @@ mod haute_mer;
 pub use haute_mer::*;
 mod fret;
 pub use fret::*;
+mod liaison;
+pub use liaison::*;
 mod recherche;
 pub use recherche::*;
 mod trains;
@@ -641,6 +643,11 @@ pub enum ServerMessage {
         /// Pourquoi.
         raison: RaisonPerdu,
     },
+    /// Ce que le lien de ce client supporte (H-05), quand cela change ; [`NiveauLiaison::Libre`] à la connexion.
+    Liaison {
+        /// Niveau.
+        niveau: NiveauLiaison,
+    },
 }
 
 /// Pourquoi un ordre est perdu ([`ServerMessage::OrdrePerdu`]).
@@ -715,6 +722,7 @@ const S_CARTE_METEO: u8 = 38;
 const S_INSTALLATIONS: u8 = 39;
 const S_TROUVAILLES: u8 = 40;
 const S_PASSANTS: u8 = 41;
+const S_LIAISON: u8 = 42;
 /// Zones de projection valides (bits de [`Depart::zones`]).
 const ZONES_VALIDES: u8 = (1 << crate::geo::ZONES.len()) - 1;
 
@@ -849,6 +857,7 @@ codec_enum!(ServerMessage {
     S_TROUVAILLES => Trouvailles { tick: U64, trouvailles: Lui },
     // Au moins une tile.
     S_PASSANTS => Passants { tick: U64, tiles: Croissants<Lui, MAX_TILES_PASSANTS> } si !tiles.is_empty(),
+    S_LIAISON => Liaison { niveau: Lui },
 });
 
 /// Réponse du serveur au premier message d'un client ; `heure` : heure UTC du
