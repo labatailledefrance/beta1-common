@@ -2349,7 +2349,7 @@ fn cales_et_liaisons() {
     let mut navires = vec![cale(7, None)];
     navires.extend(EtatFret::TOUS.iter().zip(8..).map(|(&e, n)| cale(n, Some(fret(n % 2 == 0, e)))));
     // Le plein, des obus ; à sec, il attend de quoi traverser.
-    navires.push(CaleVue { carburant: Some(255), obus: Some(80), ..cale(20, None) });
+    navires.push(CaleVue { carburant: Some(255), obus: Some(80), munitions: Some(255), ..cale(20, None) });
     navires.push(CaleVue { carburant: Some(0), attend: true, ..cale(21, None) });
     let complet = m(navires);
     let b = complet.encode();
