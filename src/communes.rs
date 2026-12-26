@@ -262,8 +262,30 @@ impl Communes {
     /// La commune de `p`, à très peu près : celle de la mairie la plus proche. Sa centrale et son usine d'eau
     /// sont celles d'un lieu qui y est (G-04), les mêmes au serveur et au client. Parcourt toutes les communes.
     pub fn proche(&self, p: Pos) -> Option<&Commune> {
-        let mairies = self.communes.iter().filter_map(|c| Some((c.mairie?.distance(p), c)));
-        mairies.min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, c)| c)
+        plus_proche(self.mairies(), p).map(|(_, c)| c)
+    }
+
+    /// Les communes que touche un lieu d'emprise `rayon` (m) autour de `p`, à très peu près ([`Self::proche`]), une fois
+    /// chacune : celle de son centre d'abord. Il appartient à toutes (LOCATIONS). Parcourt deux fois toutes les communes.
+    pub fn touchees(&self, p: Pos, rayon: f32) -> Vec<&Commune> {
+        let Some((distance, _)) = plus_proche(self.mairies(), p) else { return Vec::new() };
+        // Un point du lieu est à `rayon` du centre : sa mairie n'est pas à plus de deux rayons de la première distance.
+        let limite = distance + 2.0 * rayon + 1.0;
+        let voisines: Vec<_> = self.mairies().filter(|(m, _)| m.distance(p) <= limite).collect();
+        let bord = (0..8u8).map(|k| f32::from(k) * std::f32::consts::FRAC_PI_4);
+        let bord = bord.map(|a| p.offset([libm::cosf(a) * rayon, libm::sinf(a) * rayon]));
+        let mut v: Vec<&Commune> = Vec::new();
+        for (_, c) in std::iter::once(p).chain(bord).filter_map(|q| plus_proche(voisines.iter().copied(), q)) {
+            if v.iter().all(|x| x.code != c.code) {
+                v.push(c);
+            }
+        }
+        v
+    }
+
+    /// Les communes qui ont une mairie, et où.
+    fn mairies(&self) -> impl Iterator<Item = (Pos, &Commune)> {
+        self.communes.iter().filter_map(|c| Some((c.mairie?, c)))
     }
 
     /// Fichier complet ; `compress` est le compresseur zstd de l'appelant.
@@ -275,6 +297,11 @@ impl Communes {
     pub fn decode(b: &[u8]) -> Result<Communes> {
         Communes::decode_body(&fichier::ouvrir(MAGIC, VERSION, b)?)
     }
+}
+
+/// Celle de ces mairies qui est la plus proche de `p`, et à quelle distance (m).
+fn plus_proche<'a>(mairies: impl Iterator<Item = (Pos, &'a Commune)>, p: Pos) -> Option<(f32, &'a Commune)> {
+    mairies.map(|(m, c)| (m.distance(p), c)).min_by(|a, b| a.0.total_cmp(&b.0))
 }
 
 #[cfg(test)]
@@ -338,6 +365,18 @@ mod tests {
         // À égale distance : le plus petit code.
         assert_eq!(de(102), Some(1));
         assert_eq!(Communes::default().proche(pos(100)), None);
+    }
+
+    /// Un grand lieu au milieu de deux communes appartient aux deux, un petit à une seule.
+    #[test]
+    fn communes_touchees() {
+        let en = |ix: i32| Commune { mairie: Some(pos(ix)), ..commune(ix as u32, &[]) };
+        let x = Communes::new(exemple().centrales, vec![], vec![en(100), en(104), en(120)]).unwrap();
+        let de = |rayon: f32| x.touchees(pos(103), rayon).iter().map(|c| c.code).collect::<Vec<_>>();
+        assert_eq!(de(300.0), [104]);
+        assert_eq!(de(2_000.0), [104, 100], "celle de son centre d'abord");
+        assert_eq!(de(0.0), [104]);
+        assert!(Communes::default().touchees(pos(103), 300.0).is_empty());
     }
 
     #[test]

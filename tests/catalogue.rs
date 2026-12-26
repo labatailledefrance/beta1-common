@@ -9,20 +9,21 @@ use beta1_common::catalogue::{
     GroupeElectrogene, GroupeInitial, Groupes, Heliportage, Hopital, IdAeronef, IdArme, IdBombe, IdCombustible,
     IdConstruction, IdFormation, IdItineraire, IdMetier, IdNavire, IdRecette, IdRegiment, IdRessource, IdTrain,
     IdUnite, IdZombie, Instruction, Inventaire, Journee, LONGUEUR_VOITURE_MAX, LargageEau, LargageFret, LienMer,
-    Logement, MAX_EFFECTIF_FORMATION, MAX_EQUIPAGE, MAX_POCHES, Metier, ModeleEpave, Motorisation, MunitionArme,
-    NavireInitial, Obstacle, Oceans, Ouvert, PartEssence, Passage, Plan, Plateau, PocheInitiale, PontDuGenie,
-    PontEnvol, Porte, Poste, Propulsion, Provisions, Ravitailleur, RavitailleurEnVol, Recette, Redemarrage, Regiment,
-    ReglesColons, ReglesCrateres, ReglesEaux, ReglesEpaves, ReglesFeu, ReglesGravats, ReglesSante, Remise,
-    RemiseEnRoute, Reparation, Repas, RoleConstruction, Saut, Scenario, SiteInitial, SnleInitial, Solidite, SousEtage,
-    SouteVehicules, StocksLieux, SurchargeBatiments, SurchargeMaree, Terrassement, Textes, TirIndirect, Traitement,
-    TraitementEau, Travaux, Treuil, TronconDePiste, TypeAeronef, TypeArme, TypeBombe, TypeCombustible,
-    TypeConstruction, TypeConteneur, TypeEmballage, TypeEssence, TypeFormation, TypeLieu, TypeNavire, TypeOuvrage,
-    TypePeuplement, TypeRessource, TypeTrain, TypeUnite, TypeZombie, UniteCompte, VoilureFixe, Voiture, VueDeNuit,
+    LieuInitial, Logement, MAX_EFFECTIF_FORMATION, MAX_EQUIPAGE, MAX_POCHES, Metier, ModeleEpave, Motorisation,
+    MunitionArme, NavireInitial, Obstacle, Oceans, Ouvert, PartEssence, Passage, Plan, Plateau, PocheInitiale,
+    PontDuGenie, PontEnvol, Porte, Poste, Propulsion, Provisions, Ravitailleur, RavitailleurEnVol, Recette,
+    Redemarrage, Regiment, ReglesColons, ReglesCrateres, ReglesEaux, ReglesEpaves, ReglesFeu, ReglesGravats,
+    ReglesSante, Remise, RemiseEnRoute, Reparation, Repas, RoleConstruction, Saut, Scenario, SiteInitial, SnleInitial,
+    Solidite, SousEtage, SouteVehicules, StocksLieux, SurchargeBatiments, SurchargeMaree, Terrassement, Textes,
+    TirIndirect, Traitement, TraitementEau, Travaux, Treuil, TronconDePiste, TypeAeronef, TypeArme, TypeBombe,
+    TypeCombustible, TypeConstruction, TypeConteneur, TypeEmballage, TypeEssence, TypeFormation, TypeLieu, TypeNavire,
+    TypeOuvrage, TypePeuplement, TypeRessource, TypeTrain, TypeUnite, TypeZombie, UniteCompte, VoilureFixe, Voiture,
+    VueDeNuit,
 };
 use beta1_common::emprise::{Emprise, genent};
 use beta1_common::geo::{Pos, TileId};
 use beta1_common::geodesie::Geo;
-use beta1_common::lieux::Lieu;
+use beta1_common::lieux::{Lieu, Lieux};
 
 const YEUX: VueDeNuit = VueDeNuit { noire: 50.0, pleine_lune: 150.0 };
 
@@ -356,6 +357,16 @@ fn contenu() -> Contenu {
                 survivants: 300,
                 stocks: vec![(IdRessource(2), 5000.0), (IdRessource(5), 80.0)],
             }],
+            // Un port de plus, et un musée, d'une catégorie ajoutée par un mod.
+            lieux: [(6, "Cale du Stiff"), (14, "Musée des phares")]
+                .map(|(categorie, nom)| LieuInitial {
+                    categorie,
+                    site: SiteInitial {
+                        nom: nom.into(),
+                        position: Pos { tile: TileId { ix: 103, iy: 6847 }, local: [0.0; 2] },
+                    },
+                })
+                .to_vec(),
             batiments: Batiments {
                 supprimes: vec![],
                 ajoutes: vec![hangar_ajoute()],
@@ -1005,6 +1016,7 @@ fn contenu() -> Contenu {
             },
         ],
         metiers: vec![Metier { id: "chimiste".into(), part: 0.25 }, Metier { id: "soudeur".into(), part: 0.5 }],
+        categories_lieux: vec!["musees".into()],
         lieux: vec![
             TypeLieu {
                 id: "camp".into(),
@@ -1174,6 +1186,26 @@ fn types_de_lieux_et_leurs_gardes() {
     assert!(c.garde(port, chef, legion) && c.garde(port, fusilier, legion));
     assert!(!c.garde(port, fusilier, None) && !c.garde(port, vbci, legion));
     assert!(c.garde(camp, fusilier, None) && !c.garde(camp, chef, None) && !c.garde(camp, fusilier, legion));
+}
+
+/// Une catégorie d'un mod suit celles de la chaîne ; ses lieux ont un type comme les autres.
+#[test]
+fn un_mod_ajoute_une_categorie_de_lieux() {
+    let mut x = contenu();
+    x.lieux.insert(1, TypeLieu { id: "campus".into(), categorie: 14, ..x.lieux[3].clone() });
+    let c = Catalogue::new(x).unwrap();
+    assert_eq!((c.code_categorie("ctm"), c.code_categorie("musees"), c.code_categorie("x")), (Some(0), Some(14), None));
+    assert_eq!(
+        (c.categorie_lieux(6), c.categorie_lieux(14), c.categorie_lieux(15)),
+        (Some("ports"), Some("musees"), None)
+    );
+    let poses = c.scenarios()[0].lieux();
+    assert_eq!(poses.iter().map(|l| l.categorie).collect::<Vec<_>>(), [1, 8, 6, 14]);
+    assert_eq!(c.type_lieu(&poses[3]).map(|t| t.id.as_str()), Some("campus"));
+    let carte = Lieux::new(vec![Lieu { nom: "Brest".into(), ..poses[2].clone() }]).and_then(|l| l.avec_scenario(poses));
+    let noms = carte.map(|l| l.lieux().iter().map(|x| x.nom.clone()).collect::<Vec<_>>());
+    let voulus = ["FOB Ouessant", "Brest", "Cale du Stiff", "Mont-Saint-Michel", "Musée des phares"];
+    assert_eq!(noms, Ok(voulus.map(String::from).to_vec()));
 }
 
 #[test]
@@ -1837,6 +1869,12 @@ fn refus() {
         |c| c.scenarios[0].stocks_lieux[0].stocks.reverse(),
         |c| c.scenarios[0].fob[0].nom.clear(),
         |c| c.scenarios[0].fob = vec![c.scenarios[0].fob[0].clone(); MAX_POCHES + 1],
+        // Un lieu d'une catégorie que personne n'a, ou qui a sa propre liste ; un type de lieu de même.
+        |c| c.scenarios[0].lieux[1].categorie = 15,
+        |c| c.scenarios[0].lieux[0].categorie = 1,
+        |c| c.lieux[0].categorie = 15,
+        |c| c.categories_lieux = vec!["ports".into()],
+        |c| c.categories_lieux = vec!["vignobles".into(), "musees".into()],
         |c| c.scenarios[0].poches[0].survivants = 0,
         |c| c.scenarios[0].poches[0].stocks[0].1 = 0.0,
         |c| c.scenarios[0].poches[0].stocks.reverse(),

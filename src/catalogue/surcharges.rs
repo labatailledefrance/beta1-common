@@ -98,6 +98,13 @@ pub fn contour(centre: Geo, cap: f64, points: &[[f64; 2]]) -> Option<(TileId, Ve
     Some((pos.tile, points.iter().map(sommet).collect()))
 }
 
+/// Sommets d'un bâtiment rectangulaire, en m depuis son centre, [à droite du cap, devant] : `longueur` dans le sens du
+/// cap ; le premier côté est la façade, puis viennent la gauche, l'arrière et la droite.
+pub fn rectangle(longueur: f64, largeur: f64) -> [[f64; 2]; 4] {
+    let (l, t) = (longueur / 2.0, largeur / 2.0);
+    [[t, l], [-t, l], [-t, -l], [t, -l]]
+}
+
 /// Un contour qui délimite bien une emprise : de 3 à [`MAX_SOMMETS`] sommets, dans [`PORTEE_CONTOUR`] et
 /// [`MAX_ETENDUE`], sans côté nul ni croisement.
 pub fn contour_valide(c: &[[i32; 2]]) -> bool {

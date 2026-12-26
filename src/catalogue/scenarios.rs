@@ -3,7 +3,7 @@
 #[allow(unused_imports)]
 use super::*;
 use crate::codec::format::lire_n;
-use crate::lieux::{CATEGORIES, FOB, Lieu, MAX_NOM, SURVIVANTS};
+use crate::lieux::{CATEGORIES, DU_SCENARIO, FOB, Lieu, MAX_NOM, SURVIVANTS};
 
 /// Cap d'un objet du scénario, du fichier (degrés, 0 = nord, sens horaire, comme une
 /// boussole) au jeu (1/256 de tour depuis l'est, sens direct, comme [`crate::emprise`] et
@@ -110,6 +110,16 @@ pub struct SiteInitial {
     pub position: Pos,
 }
 
+/// Un lieu que le scénario ajoute à ceux de la publication (C-02) : il sert comme eux, si sa catégorie et son nom lui
+/// donnent un type.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LieuInitial {
+    /// Catégorie ([`Lieu::categorie`]), hors de celles qui ont leur propre liste ([`DU_SCENARIO`]).
+    pub categorie: u8,
+    /// Nom et position.
+    pub site: SiteInitial,
+}
+
 /// Une poche de survivants (A-10) : des gens retranchés dans un bâtiment, sur leur stock. Ils tiennent tant
 /// qu'il dure, puis tentent une sortie.
 #[derive(Debug, Clone, PartialEq)]
@@ -187,6 +197,8 @@ pub struct Scenario {
     pub fob: Vec<SiteInitial>,
     /// Poches de survivants, de 0 à [`MAX_POCHES`] ; le serveur les désigne par leur rang.
     pub poches: Vec<PocheInitiale>,
+    /// Autres lieux qu'il ajoute à la carte.
+    pub lieux: Vec<LieuInitial>,
     /// Ce qu'il change aux bâtiments : ceux qu'il pose, ceux qu'il retire, les dégâts de départ.
     pub batiments: Batiments,
 }
@@ -195,7 +207,7 @@ pub struct Scenario {
 /// (aéroports) : le serveur pose un dépôt sur chacun de ces lieux de la publication (G-06).
 #[derive(Debug, Clone, PartialEq)]
 pub struct StocksLieux {
-    /// Catégorie (indice dans [`crate::lieux::CATEGORIES`]).
+    /// Catégorie ([`Lieu::categorie`]).
     pub categorie: u8,
     /// Type de lieu (indice dans [`Contenu::lieux`]), de cette catégorie ; `None` : tous ses lieux, sauf ceux d'un type
     /// qui a ses propres stocks.
@@ -352,17 +364,24 @@ impl Scenario {
             w.u16(x.survivants);
             ecrire_lots(w, &x.stocks);
         }
+        w.varint(self.lieux.len() as u64);
+        for x in &self.lieux {
+            w.u8(x.categorie);
+            x.site.ecrire(w);
+        }
         self.batiments.ecrire(w);
     }
 
-    /// Les lieux que le scénario pose lui-même sur la carte : ses bases avancées et ses poches.
+    /// Les lieux que le scénario pose lui-même sur la carte : ses bases avancées, ses poches, et les autres.
     pub fn lieux(&self) -> Vec<Lieu> {
         let lieu = |categorie: &str, x: &SiteInitial| {
             let categorie = CATEGORIES.iter().position(|c| *c == categorie)? as u8;
             Some(Lieu { categorie, pos: x.position, nom: x.nom.clone() })
         };
         let poches = self.poches.iter().filter_map(|p| lieu(SURVIVANTS, &p.site));
-        self.fob.iter().filter_map(|x| lieu(FOB, x)).chain(poches).collect()
+        let autres = self.lieux.iter();
+        let autres = autres.map(|x| Lieu { categorie: x.categorie, pos: x.site.position, nom: x.site.nom.clone() });
+        self.fob.iter().filter_map(|x| lieu(FOB, x)).chain(poches).chain(autres).collect()
     }
 
     /// Lit l'objet d'identifiant `id`, après son identifiant ; il désigne des objets déjà lus.
@@ -429,6 +448,8 @@ impl Scenario {
         let fob = lire_n(r, n, SiteInitial::lire)?;
         let n = compte_court(r)?;
         let poches = lire_n(r, n, |r| lire_poche(r, c))?;
+        let n = r.count()?;
+        let lieux = lire_n(r, n, |r| lire_lieu(r, c))?;
         let batiments = Batiments::lire(r)?;
         Ok(Scenario {
             id,
@@ -448,6 +469,7 @@ impl Scenario {
             snle,
             fob,
             poches,
+            lieux,
             batiments,
         })
     }
@@ -661,6 +683,16 @@ fn lire_constructions(r: &mut Reader<'_>, c: &Contenu) -> Result<Vec<Constructio
     Ok(constructions)
 }
 
+/// Lit un lieu ajouté.
+fn lire_lieu(r: &mut Reader<'_>, c: &Contenu) -> Result<LieuInitial> {
+    let categorie = r.u8()?;
+    let a_part = CATEGORIES.get(usize::from(categorie)).is_some_and(|x| DU_SCENARIO.contains(x));
+    if a_part || !c.categorie_connue(categorie) {
+        return Err(Invalid);
+    }
+    Ok(LieuInitial { categorie, site: SiteInitial::lire(r)? })
+}
+
 /// Lit les stocks lieux d'un scénario.
 fn lire_stocks_lieux(r: &mut Reader<'_>, c: &Contenu) -> Result<Vec<StocksLieux>> {
     let mut stocks_lieux: Vec<StocksLieux> = Vec::new();
@@ -669,7 +701,7 @@ fn lire_stocks_lieux(r: &mut Reader<'_>, c: &Contenu) -> Result<Vec<StocksLieux>
         let genre = feu::lire_option(r, |r| r.u8())?;
         let rayon = fini(r)?;
         let en_est = |g: u8| c.lieux.get(usize::from(g)).is_some_and(|t| t.categorie == categorie);
-        if usize::from(categorie) >= crate::lieux::CATEGORIES.len()
+        if !c.categorie_connue(categorie)
             || genre.is_some_and(|g| !en_est(g))
             || rayon < 0.0
             || stocks_lieux.last().is_some_and(|p| (p.categorie, p.genre) >= (categorie, genre))

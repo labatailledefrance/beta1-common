@@ -58,7 +58,7 @@ impl Codec for EtatProduction {
 /// Un site qui a une production choisie.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ProductionVue {
-    /// Catégorie du lieu (indice dans [`crate::lieux::CATEGORIES`]).
+    /// Catégorie du lieu ([`crate::lieux::Lieu::categorie`]).
     pub categorie: u8,
     /// Son rang dans sa catégorie ([`crate::lieux::Lieux::rang`]).
     pub rang: u32,
@@ -79,7 +79,7 @@ pub struct ProductionVue {
 codec_struct!(ProductionVue {
     categorie: U8, rang: Varint, recette: U16, etat: Lui, avancement: U8, lots: Varint,
     ouvriers: Varint, qualifies: Varint
-} si usize::from(categorie) < crate::lieux::CATEGORIES.len() && qualifies <= ouvriers);
+} si crate::lieux::code_valide(categorie) && qualifies <= ouvriers);
 
 impl Cle for ProductionVue {
     type Cle = (u8, u32);

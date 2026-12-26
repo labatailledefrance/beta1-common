@@ -5,7 +5,10 @@
 //! **porte** (une seule, rangée par la chaîne, P-08), jusqu'à sa **capacité**, qui
 //! dépend de son emprise et de son nombre d'étages. Une construction légère (abri,
 //! hangar ouvert) ou un bâtiment sans porte ne s'occupe pas.
+//!
+//! Sa **barre de vie** se compte en part perdue, sur 255 ; ce qu'on en voit va par degrés ([`etat`]).
 
+use crate::protocol::{BATIMENT_EFFONDRE, BATIMENT_EVENTRE, BATIMENT_INTACT, BATIMENT_VITRES};
 use crate::tile::codes::USAGE_RESIDENTIEL;
 use crate::tile::sections::Building;
 
@@ -13,6 +16,25 @@ use crate::tile::sections::Building;
 pub const SURFACE_PAR_OCCUPANT: f32 = 4.0;
 /// Hauteur d'un étage (m), quand la BD TOPO ne donne que la hauteur.
 pub const ETAGE: f32 = 3.0;
+/// Barre de vie perdue (sur 255) dès laquelle les vitres sont soufflées.
+pub const PERTE_VITRES: u8 = 64;
+/// Barre de vie perdue (sur 255) dès laquelle le toit et les façades sont éventrés.
+pub const PERTE_EVENTRE: u8 = 128;
+
+/// Barre de vie perdue (sur 255) d'une part de dégâts, dans [0, 1].
+pub fn perte(part: f64) -> u8 {
+    (part * 255.0).round() as u8
+}
+
+/// Ce qu'on voit d'un bâtiment qui a perdu `perte` de sa barre de vie : d'intact à effondré.
+pub fn etat(perte: u8) -> u8 {
+    match perte {
+        u8::MAX => BATIMENT_EFFONDRE,
+        PERTE_EVENTRE.. => BATIMENT_EVENTRE,
+        PERTE_VITRES.. => BATIMENT_VITRES,
+        _ => BATIMENT_INTACT,
+    }
+}
 
 /// Aire d'un anneau (m²).
 pub fn aire(r: &[[f32; 2]]) -> f32 {
@@ -99,6 +121,12 @@ mod tests {
             door: Some((1, 32)),
             polygons: vec![vec![vec![[0.0, 0.0], [10.0, 0.0], [10.0, 8.0], [0.0, 8.0]]]],
         }
+    }
+
+    #[test]
+    fn degres_de_degats() {
+        let vus = [0.0, 0.2, 0.25, 0.49, 0.5, 0.99, 1.0].map(|part| etat(perte(part)));
+        assert_eq!(vus, [0, 0, 1, 1, 2, 2, 3]);
     }
 
     #[test]
