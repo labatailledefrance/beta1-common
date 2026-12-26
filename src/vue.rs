@@ -40,6 +40,12 @@ impl Conditions {
         Conditions { jour, lune, visibilite: m.visibilite() }
     }
 
+    /// Les mêmes dans une fumée qui ne laisserait voir qu'à `visibilite` m ([`crate::fumee`]) : deux voiles
+    /// l'un derrière l'autre.
+    pub fn enfumees(self, visibilite: f32) -> Conditions {
+        Conditions { visibilite: 1.0 / (1.0 / self.visibilite + 1.0 / visibilite), ..self }
+    }
+
     /// Distance de vue (m) de qui voit à `de_jour` m en plein jour par temps clair. `de_nuit` : ce
     /// que la nuit lui laisse ; `None` : il a une optique de nuit, qui ne perce pas le brouillard.
     ///
@@ -105,6 +111,10 @@ mod tests {
         let vues = [100.0, 800.0, 4000.0].map(|d| c.distance(d, None));
         assert!(vues.is_sorted() && vues[0] > 60.0 && vues[2] < c.visibilite, "{vues:?}");
         assert_eq!(c.distance(800.0, Some(YEUX)), vues[1], "de jour, l'optique n'y change rien");
+        // Une fumée épaisse, en plein jour : on ne voit qu'à quelques dizaines de mètres ; sans fumée, rien ne change.
+        let c = Conditions::PLEIN_JOUR.enfumees(50.0);
+        assert!((25.0..50.0).contains(&c.distance(400.0, None)) && c.distance(400.0, None) > 40.0);
+        assert_eq!(Conditions::PLEIN_JOUR.enfumees(f32::INFINITY), Conditions::PLEIN_JOUR);
         // Une forte averse retire un quart à qui voit loin, presque rien à qui voit près.
         let c = Conditions::new(SOLSTICE + 12 * HEURE, BREST, &MeteoLocale { pluie: 250, ..clair() });
         let [pres, loin] = [100.0, 800.0].map(|d| c.distance(d, None) / d);

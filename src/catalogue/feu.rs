@@ -1,5 +1,5 @@
 //! Combattre le feu (A-06) : ce que mouille un jet ou un largage d'eau, l'écopage d'un avion, et les
-//! règles communes du feu (eau d'un bâtiment, tempête de feu) ; leur encodage dans le catalogue.
+//! règles communes du feu (eau d'un bâtiment, tempête de feu, pente, fumée) ; leur encodage dans le catalogue.
 
 use super::fini;
 use crate::codec::{Invalid, Reader, Result, Writer};
@@ -39,7 +39,8 @@ pub struct Ecopage {
     pub rayon: f32,
 }
 
-/// Règles communes du feu (A-06) : l'eau d'un bâtiment, la **tempête de feu** ([`crate::tempete`]).
+/// Règles communes du feu (A-06) : l'eau d'un bâtiment, la **tempête de feu** ([`crate::tempete`]), la pente, la
+/// **fumée** ([`crate::fumee`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ReglesFeu {
     /// Eau qui éteint un bâtiment en feu (L par m² d'emprise).
@@ -53,6 +54,12 @@ pub struct ReglesFeu {
     pub aspiration: f32,
     /// Vent au plus que crée une tempête (m/s).
     pub vent_max: f32,
+    /// Effet de la pente : en montée, la vitesse du feu est multipliée par exp(`pente` × pente) ; en
+    /// descente, elle baisse, jamais de plus de moitié.
+    pub pente: f32,
+    /// Fumée au sol ([`crate::fumee`]) : surface d'extinction (m²) que donne chaque seconde un mètre
+    /// carré en feu.
+    pub fumee: f32,
 }
 
 impl Extinction {
@@ -96,7 +103,8 @@ impl Ecopage {
 
 impl ReglesFeu {
     pub(super) fn ecrire(&self, w: &mut Writer) {
-        for v in [self.eau_batiment, self.densite, self.surface, self.aspiration, self.vent_max] {
+        for v in [self.eau_batiment, self.densite, self.surface, self.aspiration, self.vent_max, self.pente, self.fumee]
+        {
             w.f32(v);
         }
     }
@@ -108,13 +116,17 @@ impl ReglesFeu {
             surface: fini(r)?,
             aspiration: fini(r)?,
             vent_max: fini(r)?,
+            pente: fini(r)?,
+            fumee: fini(r)?,
         };
         let valide = x.eau_batiment > 0.0
             && x.densite > 0.0
             && x.densite <= 1.0
             && x.surface > 0.0
             && x.aspiration >= 0.0
-            && x.vent_max >= 0.0;
+            && x.vent_max >= 0.0
+            && x.pente >= 0.0
+            && x.fumee >= 0.0;
         if valide { Ok(x) } else { Err(Invalid) }
     }
 }
