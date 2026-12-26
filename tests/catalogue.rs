@@ -2,22 +2,22 @@
 
 use beta1_common::catalogue::{
     Abri, Acces, AeronefInitial, ArmeDeBord, ArmeNucleaire, ArmeServie, Arrivages, Atelier, Balistique, Bassin,
-    CanonNaval, Catalogue, Categorie, Charge, ChargePont, Chargement, Chute, ClasseItineraire, ConstructionInitiale,
-    Contenance, Contenu, Depannage, DepotInitial, Dotation, Echelon, Eclairage, Eclats, Ecopage, Ejection, Electrique,
-    ElementFormation, ElementPlan, Elingue, Emballages, Emplacement, Emploi, Engin, EnginNeuf, Entretien, Escale,
-    Essence, Extinction, FormationInitiale, Fret, Fusee, Gabarit, GroupeElectrogene, GroupeInitial, Groupes,
-    Heliportage, Hopital, IdAeronef, IdArme, IdBombe, IdCombustible, IdConstruction, IdFormation, IdItineraire,
-    IdMetier, IdNavire, IdRecette, IdRegiment, IdRessource, IdTrain, IdUnite, IdZombie, Instruction, Inventaire,
-    Journee, LONGUEUR_VOITURE_MAX, LargageEau, LargageFret, LienMer, Logement, MAX_EFFECTIF_FORMATION, MAX_EQUIPAGE,
-    MAX_POCHES, Metier, ModeleEpave, Motorisation, MunitionArme, NavireInitial, Obstacle, Oceans, Ouvert, PartEssence,
-    Passage, Plan, Plateau, PocheInitiale, PontDuGenie, PontEnvol, Porte, Poste, Propulsion, Provisions, Ravitailleur,
-    RavitailleurEnVol, Recette, Redemarrage, Regiment, ReglesColons, ReglesCrateres, ReglesEaux, ReglesEpaves,
-    ReglesFeu, ReglesGravats, ReglesSante, Remise, RemiseEnRoute, Reparation, Repas, RoleConstruction, Saut, Scenario,
-    SiteInitial, SnleInitial, Solidite, SousEtage, SouteVehicules, StocksLieux, SurchargeMaree, Terrassement, Textes,
-    TirIndirect, Traitement, TraitementEau, Travaux, Treuil, TronconDePiste, TypeAeronef, TypeArme, TypeBombe,
-    TypeCombustible, TypeConstruction, TypeConteneur, TypeEmballage, TypeEssence, TypeFormation, TypeLieu, TypeNavire,
-    TypeOuvrage, TypePeuplement, TypeRessource, TypeTrain, TypeUnite, TypeZombie, UniteCompte, VoilureFixe, Voiture,
-    VueDeNuit,
+    BatimentAjoute, BatimentDesigne, Batiments, CanonNaval, Catalogue, Categorie, Charge, ChargePont, Chargement,
+    Chute, ClasseItineraire, ConstructionInitiale, Contenance, Contenu, Depannage, DepotInitial, Dotation, Echelon,
+    Eclairage, Eclats, Ecopage, Ejection, Electrique, ElementFormation, ElementPlan, Elingue, Emballages, Emplacement,
+    Emploi, Engin, EnginNeuf, Entretien, Escale, Essence, Extinction, FormationInitiale, Fret, Fusee, Gabarit,
+    GroupeElectrogene, GroupeInitial, Groupes, Heliportage, Hopital, IdAeronef, IdArme, IdBombe, IdCombustible,
+    IdConstruction, IdFormation, IdItineraire, IdMetier, IdNavire, IdRecette, IdRegiment, IdRessource, IdTrain,
+    IdUnite, IdZombie, Instruction, Inventaire, Journee, LONGUEUR_VOITURE_MAX, LargageEau, LargageFret, LienMer,
+    Logement, MAX_EFFECTIF_FORMATION, MAX_EQUIPAGE, MAX_POCHES, Metier, ModeleEpave, Motorisation, MunitionArme,
+    NavireInitial, Obstacle, Oceans, Ouvert, PartEssence, Passage, Plan, Plateau, PocheInitiale, PontDuGenie,
+    PontEnvol, Porte, Poste, Propulsion, Provisions, Ravitailleur, RavitailleurEnVol, Recette, Redemarrage, Regiment,
+    ReglesColons, ReglesCrateres, ReglesEaux, ReglesEpaves, ReglesFeu, ReglesGravats, ReglesSante, Remise,
+    RemiseEnRoute, Reparation, Repas, RoleConstruction, Saut, Scenario, SiteInitial, SnleInitial, Solidite, SousEtage,
+    SouteVehicules, StocksLieux, SurchargeBatiments, SurchargeMaree, Terrassement, Textes, TirIndirect, Traitement,
+    TraitementEau, Travaux, Treuil, TronconDePiste, TypeAeronef, TypeArme, TypeBombe, TypeCombustible,
+    TypeConstruction, TypeConteneur, TypeEmballage, TypeEssence, TypeFormation, TypeLieu, TypeNavire, TypeOuvrage,
+    TypePeuplement, TypeRessource, TypeTrain, TypeUnite, TypeZombie, UniteCompte, VoilureFixe, Voiture, VueDeNuit,
 };
 use beta1_common::emprise::{Emprise, genent};
 use beta1_common::geo::{Pos, TileId};
@@ -194,6 +194,23 @@ const PROJECTEURS: Eclairage = Eclairage { rayon: 45.0, attirance: 300.0 };
 const POINT_D_EAU: TraitementEau =
     TraitementEau { brute: IdRessource(0), potable: IdRessource(2), par_heure: 1500.0, portee: 60.0, cuves: 9000.0 };
 
+/// Un hangar de 20 m sur 10, posé par le scénario.
+fn hangar_ajoute() -> BatimentAjoute {
+    BatimentAjoute {
+        tile: TileId { ix: 146, iy: 6839 },
+        contour: vec![[0, 0], [320, 0], [320, 160], [0, 160]],
+        porte: 3,
+        nature: 1,
+        usage: 4,
+        leger: false,
+        hauteur_dm: 70,
+        toit_dm: 15,
+        etages: 1,
+        logements: 0,
+        perte: 90,
+    }
+}
+
 fn contenu() -> Contenu {
     Contenu {
         mods: vec![("base".into(), "0.1.0".into())],
@@ -339,6 +356,11 @@ fn contenu() -> Contenu {
                 survivants: 300,
                 stocks: vec![(IdRessource(2), 5000.0), (IdRessource(5), 80.0)],
             }],
+            batiments: Batiments {
+                supprimes: vec![],
+                ajoutes: vec![hangar_ajoute()],
+                endommages: vec![(BatimentDesigne { tile: TileId { ix: 146, iy: 6839 }, batiment: 301_499_771 }, 255)],
+            },
         }],
         itineraires: vec![ClasseItineraire {
             id: "camion".into(),
@@ -908,6 +930,16 @@ fn contenu() -> Contenu {
             source: TileId { ix: 124, iy: 6830 },
             tiles: vec![TileId { ix: 143, iy: 6830 }, TileId { ix: 143, iy: 6831 }, TileId { ix: 144, iy: 6830 }],
         }],
+        surcharges_batiments: vec![SurchargeBatiments {
+            id: "monuments".into(),
+            batiments: Batiments {
+                supprimes: vec![
+                    BatimentDesigne { tile: TileId { ix: 146, iy: 6839 }, batiment: 12 },
+                    BatimentDesigne { tile: TileId { ix: 146, iy: 6839 }, batiment: 301_499_770 },
+                ],
+                ..Batiments::default()
+            },
+        }],
         charges_ponts: vec![
             ChargePont { pont: 23_279_418, charge_t: 4 },
             ChargePont { pont: 83_297_306, charge_t: 120 },
@@ -1406,6 +1438,11 @@ fn aller_retour() {
     assert!(e.emplacement.unwrap().gabarit.accueille(avion));
     assert!(!Gabarit::Chasseur.accueille(Gabarit::GrosPorteur));
     assert_eq!(d.surcharges_marees()[0].tiles.len(), 3);
+    // Ce que les mods changent aux bâtiments, puis le scénario.
+    assert_eq!(d.batiments_changes(None).count(), 1);
+    let changes: Vec<&Batiments> = d.batiments_changes(Some(s)).collect();
+    assert_eq!((changes[0].supprimes.len(), changes[1].ajoutes.len(), changes[1].endommages[0].1), (2, 1, 255));
+    assert!(!changes[0].est_vide() && Batiments::default().est_vide());
     assert_eq!((d.charge_pont(83_297_306), d.charge_pont(1)), (Some(120), None));
     assert_eq!(d.charges_ponts().len(), 2);
     assert_eq!(d.id_formation("section"), Some(IdFormation(2)));
@@ -1830,6 +1867,18 @@ fn refus() {
         },
         |c| c.surcharges_marees.push(SurchargeMaree { id: "z".into(), ..c.surcharges_marees[0].clone() }),
         |c| c.surcharges_marees[0].tiles.reverse(),
+        // Bâtiments : non triés, deux fois le même, des dégâts nuls ; un ajout au contour croisé, sans hauteur ni
+        // étage, la porte sur un côté qu'il n'a pas, d'une nature inconnue.
+        |c| c.surcharges_batiments[0].batiments.supprimes.reverse(),
+        |c| c.surcharges_batiments[0].batiments.supprimes[0].batiment = 301_499_770,
+        |c| c.scenarios[0].batiments.endommages[0].1 = 0,
+        |c| c.scenarios[0].batiments.ajoutes[0].contour.swap(0, 1),
+        |c| c.scenarios[0].batiments.ajoutes[0].contour.truncate(2),
+        |c| c.scenarios[0].batiments.ajoutes[0].porte = 4,
+        |c| c.scenarios[0].batiments.ajoutes[0].hauteur_dm = 0,
+        |c| c.scenarios[0].batiments.ajoutes[0].etages = 0,
+        |c| c.scenarios[0].batiments.ajoutes[0].nature = 99,
+        |c| c.scenarios[0].batiments.ajoutes[0].usage = 99,
         // Charges des ponts : non triées, un pont deux fois, une charge nulle.
         |c| c.charges_ponts.reverse(),
         |c| c.charges_ponts[1].pont = c.charges_ponts[0].pont,

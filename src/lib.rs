@@ -27,6 +27,7 @@
 //! - [`piste`] : pistes en dur des tiles et rattachement des emplacements d'avion (serveur et client).
 //! - [`heure`] : heure légale des territoires (serveur et client, A-11) ;
 //! - [`batiment`] : porte et capacité des bâtiments contenants (serveur et client, B-02) ;
+//! - [`surcharges`] : bâtiments d'une tile retouchés par les mods et le scénario (serveur et client, B-02) ;
 //! - [`tempete`] : vents convergents d'un grand incendie (serveur et client, A-06) ;
 //! - [`vue`] : conditions de vue, du jour, de la nuit et de la météo (serveur et client, A-11).
 
@@ -63,6 +64,7 @@ pub mod pont;
 pub mod protocol;
 pub mod rails;
 pub mod rng;
+pub mod surcharges;
 pub mod tempete;
 pub mod terrassement;
 pub mod tile;

@@ -187,6 +187,8 @@ pub struct Scenario {
     pub fob: Vec<SiteInitial>,
     /// Poches de survivants, de 0 à [`MAX_POCHES`] ; le serveur les désigne par leur rang.
     pub poches: Vec<PocheInitiale>,
+    /// Ce qu'il change aux bâtiments : ceux qu'il pose, ceux qu'il retire, les dégâts de départ.
+    pub batiments: Batiments,
 }
 
 /// Stocks partiels des lieux d'une catégorie (bases militaires, dépôts pétroliers, hôpitaux…), ou d'un seul de ses types
@@ -350,6 +352,7 @@ impl Scenario {
             w.u16(x.survivants);
             ecrire_lots(w, &x.stocks);
         }
+        self.batiments.ecrire(w);
     }
 
     /// Les lieux que le scénario pose lui-même sur la carte : ses bases avancées et ses poches.
@@ -426,6 +429,7 @@ impl Scenario {
         let fob = lire_n(r, n, SiteInitial::lire)?;
         let n = compte_court(r)?;
         let poches = lire_n(r, n, |r| lire_poche(r, c))?;
+        let batiments = Batiments::lire(r)?;
         Ok(Scenario {
             id,
             graine,
@@ -444,6 +448,7 @@ impl Scenario {
             snle,
             fob,
             poches,
+            batiments,
         })
     }
 }
