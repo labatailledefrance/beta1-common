@@ -79,12 +79,12 @@ pub use recettes::{Arrivages, IdRecette, Recette};
 pub use sante::*;
 pub use scenarios::*;
 pub use trains::{IdTrain, LONGUEUR_VOITURE_MAX, MAX_VOITURES, TypeTrain, Voiture};
-pub use transport::{Elingue, RavitailleurEnVol, Saut, SouteVehicules, Treuil};
+pub use transport::{Elingue, Heliportage, RavitailleurEnVol, Saut, SouteVehicules, Treuil};
 pub use unites::*;
 pub use vue::VueDeNuit;
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 69;
+pub const FORMAT: u8 = 70;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Identifiant d'objet ou de mod : minuscules ASCII, chiffres, tirets, commence par une lettre.
