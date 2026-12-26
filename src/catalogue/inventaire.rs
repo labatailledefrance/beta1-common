@@ -74,7 +74,7 @@ pub struct Provisions {
     pub medicaments: f32,
     /// Matériel médical : son pansement, la trousse d'un infirmier.
     pub materiel: f32,
-    /// Batteries et piles de son optique de nuit (A-11).
+    /// Batteries et piles de son optique de nuit (A-11) ou de ses drones.
     pub piles: f32,
 }
 

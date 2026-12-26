@@ -66,7 +66,7 @@ regles_sante! {
         corps,
         /// Sang et produits sanguins : chirurgie.
         sang,
-        /// Batteries et piles : optiques de nuit (A-11).
+        /// Batteries et piles : optiques de nuit (A-11), drones d'un télépilote.
         piles,
     }
     reels {
@@ -82,6 +82,8 @@ regles_sante! {
         eau_par_prise,
         /// Piles usées par heure de nuit par une optique.
         piles_par_heure,
+        /// Piles usées par heure de vol par les drones d'un télépilote, de jour comme de nuit.
+        piles_drone_par_heure,
         /// Piles rechargées par heure, à l'arrêt là où il y a du courant.
         recharge_par_heure,
         /// Fatigue gagnée par heure de marche.

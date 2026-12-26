@@ -80,7 +80,7 @@ pub struct Recette {
     /// L'engin qu'il monte.
     pub engin: Option<EnginNeuf>,
     /// Durée d'un lot (s), plus de 0, quand le site a juste sa garnison : le double de monde va deux fois plus
-    /// vite, et plus de monde encore n'y change rien.
+    /// vite, pas davantage ; les colons qui y travaillent s'y ajoutent ([`Emploi`](super::Emploi)).
     pub duree: f32,
 }
 
