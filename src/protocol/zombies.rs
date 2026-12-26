@@ -123,7 +123,7 @@ impl Estime {
     /// Position estimée `dt` ticks après la sienne (bornée à [`ESTIME_MAX`]).
     pub fn apres(&self, dt: f32) -> Pos {
         let dt = dt.clamp(0.0, ESTIME_MAX) / TICKS_PER_SECOND as f32;
-        let a = f32::from(self.cap) / 256.0 * std::f32::consts::TAU;
+        let a = cap_radians(self.cap);
         let d = self.vitesse() * dt;
         self.pos.offset([a.cos() * d, a.sin() * d])
     }

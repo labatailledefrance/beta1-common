@@ -4,22 +4,22 @@ use beta1_common::assise::Assise;
 use beta1_common::catalogue::{
     Abri, Acces, AeronefInitial, ArmeDeBord, ArmeNucleaire, ArmeServie, Arrivages, Atelier, Balistique, Bassin,
     BatimentAjoute, BatimentDesigne, Batiments, CanonNaval, Cargaison, Catalogue, Categorie, Charge, ChargePont,
-    Chargement, Chute, ClasseItineraire, ConstructionInitiale, Contenance, Contenu, Depannage, DepotInitial, Dotation,
-    Echelon, Eclairage, Eclats, Ecopage, Ejection, Electrique, ElementFormation, ElementPlan, Elingue, Emballages,
-    Emplacement, Emploi, Engin, EnginNeuf, Entretien, Escale, Essence, Extinction, FormationInitiale, Fret, Fusee,
-    Gabarit, GroupeElectrogene, GroupeInitial, Groupes, Heliportage, Hopital, IdAeronef, IdArme, IdBombe,
-    IdCombustible, IdConstruction, IdFormation, IdItineraire, IdMetier, IdNavire, IdRecette, IdRegiment, IdRessource,
-    IdTrain, IdUnite, IdZombie, Instruction, Inventaire, Journee, LONGUEUR_VOITURE_MAX, LargageEau, LargageFret,
-    LienMer, LieuInitial, Logement, MAX_EFFECTIF_FORMATION, MAX_EQUIPAGE, MAX_POCHES, Metier, ModeleEpave,
-    Motorisation, MunitionArme, NavireInitial, Obstacle, Oceans, Ouvert, PartEssence, Passage, Plan, Plateau,
-    PocheInitiale, PontDuGenie, PontEnvol, Porte, Poste, Propulsion, Provisions, Ravitailleur, RavitailleurEnVol,
-    Recette, Redemarrage, Regiment, ReglesColons, ReglesCrateres, ReglesEaux, ReglesEpaves, ReglesFeu, ReglesGravats,
-    ReglesSante, Remise, RemiseEnRoute, Reparation, Repas, RoleConstruction, Saut, Scenario, SiteInitial, SnleInitial,
-    Solidite, SousEtage, SouteVehicules, StocksLieux, SurchargeBatiments, SurchargeMaree, Terrassement, Textes,
-    TirIndirect, Traitement, TraitementEau, Travaux, Treuil, TronconDePiste, TypeAeronef, TypeArme, TypeBombe,
-    TypeCombustible, TypeConstruction, TypeConteneur, TypeEmballage, TypeEssence, TypeFormation, TypeLieu, TypeNavire,
-    TypeOuvrage, TypePeuplement, TypeRessource, TypeTrain, TypeUnite, TypeZombie, UniteCompte, VoilureFixe, Voiture,
-    VueDeNuit,
+    Chargement, Chute, ClasseBatiment, ClasseItineraire, ConstructionInitiale, Contenance, Contenu, Depannage,
+    DepotInitial, Dotation, Echelon, Eclairage, Eclats, Ecopage, Ejection, Electrique, ElementFormation, ElementPlan,
+    Elingue, Emballages, Emplacement, Emploi, Engin, EnginNeuf, Entretien, Escale, Essence, Extinction,
+    FormationInitiale, Fret, Fusee, Gabarit, GroupeElectrogene, GroupeInitial, Groupes, Heliportage, Hopital,
+    IdAeronef, IdArme, IdBombe, IdCombustible, IdConstruction, IdFormation, IdItineraire, IdMetier, IdNavire,
+    IdRecette, IdRegiment, IdRessource, IdTrain, IdUnite, IdZombie, Instruction, Inventaire, Journee,
+    LONGUEUR_VOITURE_MAX, LargageEau, LargageFret, LienMer, LieuInitial, Logement, MAX_EFFECTIF_FORMATION,
+    MAX_EQUIPAGE, MAX_POCHES, Metier, ModeleEpave, Motorisation, MunitionArme, NavireInitial, Obstacle, Oceans, Ouvert,
+    PartEssence, Passage, Plan, Plateau, PocheInitiale, PontDuGenie, PontEnvol, Porte, Poste, Propulsion, Provisions,
+    Ravitailleur, RavitailleurEnVol, Recette, Redemarrage, Regiment, ReglesBatiments, ReglesColons, ReglesCrateres,
+    ReglesEaux, ReglesEpaves, ReglesFeu, ReglesGravats, ReglesSante, Remise, RemiseEnRoute, Reparation, Repas,
+    RoleConstruction, Saut, Scenario, SiteInitial, SnleInitial, Solidite, SousEtage, SouteVehicules, StocksLieux,
+    SurchargeBatiments, SurchargeMaree, Terrassement, Textes, TirIndirect, Traitement, TraitementEau, Travaux, Treuil,
+    TronconDePiste, TypeAeronef, TypeArme, TypeBombe, TypeCombustible, TypeConstruction, TypeConteneur, TypeEmballage,
+    TypeEssence, TypeFormation, TypeLieu, TypeNavire, TypeOuvrage, TypePeuplement, TypeRessource, TypeTrain, TypeUnite,
+    TypeZombie, UniteCompte, VoilureFixe, Voiture, VueDeNuit,
 };
 use beta1_common::emprise::{Emprise, genent};
 use beta1_common::geo::{Pos, TileId};
@@ -71,6 +71,16 @@ fn epaves() -> ReglesEpaves {
         }),
     }
 }
+const BATIMENTS: ReglesBatiments = ReglesBatiments {
+    classes: [ClasseBatiment { souffle: [0.6, 1.5, 3.0], fluence: 6.0, eclair: 0.5, feu: 15.0, effondre: true }; 7],
+    ecart: 0.25,
+    eventres: 0.08,
+    effondres: 0.15,
+    contagion: 0.08,
+    ecart_contagion: 6.0,
+    portee_contagion: 40.0,
+    vegetation: 0.25,
+};
 const CRATERES: ReglesCrateres = ReglesCrateres { profondeur: 0.4, levre: 0.1, etendue: 1.6, bande: 12.0 };
 /// Règles des colons (A-15).
 const COLONS: ReglesColons = ReglesColons {
@@ -1022,6 +1032,7 @@ fn contenu() -> Contenu {
             },
         ],
         feu: Some(FEU),
+        batiments: Some(BATIMENTS),
         gravats: Some(GRAVATS),
         crateres: Some(CRATERES),
         eaux: Some(EAUX),

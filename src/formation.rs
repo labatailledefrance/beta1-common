@@ -6,7 +6,7 @@
 //!   groupes qu'elle pose, échelon par échelon ([`groupes`]).
 
 use crate::catalogue::{Catalogue, IdFormation, IdUnite};
-use crate::geo::Pos;
+use crate::geo::{Pos, cap_radians};
 
 /// Cap du nord (1/256 de tour depuis l'est, sens direct) : la formation n'est pas tournée.
 pub const NORD: u8 = 64;
@@ -37,7 +37,7 @@ pub fn cases(cap: u8, rayon: i32) -> Vec<(i32, i32)> {
         }
         return v;
     }
-    let a = f32::from(cap.wrapping_sub(NORD)) / 256.0 * std::f32::consts::TAU;
+    let a = cap_radians(cap.wrapping_sub(NORD));
     // libm : mêmes cases au client (Linux, Windows, macOS) et au serveur.
     let (s, c) = (libm::sinf(a), libm::cosf(a));
     let mut vues = std::collections::HashSet::with_capacity(v.capacity());
@@ -66,7 +66,7 @@ pub fn dispositif(centre: Pos, cap: u8, ecart: f32, n: usize) -> (Pos, Vec<Pos>)
     if n == 0 {
         return (centre, Vec::new());
     }
-    let angle = f32::from(cap) / 256.0 * std::f32::consts::TAU;
+    let angle = cap_radians(cap);
     let (s, c) = (libm::sinf(angle), libm::cosf(angle));
     // Devant, et à droite (un quart de tour en sens horaire).
     let (devant, droite) = ([c, s], [s, -c]);
