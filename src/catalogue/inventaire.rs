@@ -111,7 +111,8 @@ impl Inventaire {
 
 impl TypeUnite {
     /// Masse et volume de son plein : munitions de ses armes à leur dotation, et `provisions`
-    /// (sans règles de santé, ou pour un civil sans règles des colons, elles ne comptent pas).
+    /// (sans règles de santé, ou pour un civil sans règles des colons, elles ne comptent pas). L'eau des tuyaux d'une
+    /// lance n'est pas portée.
     pub fn charge(
         &self,
         ressources: &[TypeRessource],
@@ -123,6 +124,7 @@ impl TypeUnite {
             .armes
             .iter()
             .filter_map(|d| Some((armes.get(usize::from(d.arme.0))?, d)))
+            .filter(|(a, _)| a.tuyaux == 0.0)
             .flat_map(|(a, d)| a.munitions.iter().zip(d.coups).map(|(m, coups)| (m.ressource, coups as f32)));
         let repas = Repas::de(sante, colons, self.civil);
         let vivres = sante.zip(repas).map(|(s, repas)| provisions.par_ressource(s, repas)).into_iter().flatten();

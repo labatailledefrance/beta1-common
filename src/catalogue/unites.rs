@@ -91,6 +91,8 @@ pub struct TypeUnite {
     /// Un fantassin a une optique de nuit, qui marche sur ses piles ([`Provisions::piles`]) : `vue_de_nuit` est celle
     /// qui lui reste sans elles ([`TypeUnite::nuit`]).
     pub optique: bool,
+    /// Un fantassin a un appareil respiratoire (pompier, A-06) : la fumée d'un incendie ne l'intoxique pas.
+    pub respirateur: bool,
 }
 
 /// Armes d'une unité au plus.
@@ -465,7 +467,8 @@ impl TypeUnite {
             | u8::from(self.reaffectation.is_some()) << 1
             | u8::from(self.infirmier) << 2
             | u8::from(self.civil) << 3
-            | u8::from(self.optique) << 4;
+            | u8::from(self.optique) << 4
+            | u8::from(self.respirateur) << 5;
         w.u8(drapeaux);
         if let Some(x) = self.reaffectation {
             w.u16(x.0);
@@ -571,21 +574,22 @@ impl TypeUnite {
             return Err(Invalid);
         }
         let drapeaux = r.u8()?;
-        if drapeaux & !31 != 0 {
+        if drapeaux & !63 != 0 {
             return Err(Invalid);
         }
         // Vérifiée une fois tous les types lus : elle peut viser un type d'après.
         let reaffectation = if drapeaux & 2 != 0 { Some(IdUnite(r.u16()?)) } else { None };
         let (infirmier, civil, optique) = (drapeaux & 4 != 0, drapeaux & 8 != 0, drapeaux & 16 != 0);
+        let respirateur = drapeaux & 32 != 0;
         let (guidage, reconnaissance, experience) = (fini(r)?, fini(r)?, fini(r)?);
         let inventaire = inventaire::lire(r)?;
         let vue_de_nuit = vue::lire(r)?;
-        // Un infirmier, un civil est un fantassin, un inventaire est celui d'un fantassin ; drones et guidage à
-        // portée bornée. Des piles vont avec une optique ou des drones, et une optique avec la vue qui reste sans elles.
+        // Un infirmier, un civil est un fantassin, un inventaire, un respirateur est celui d'un fantassin ; drones et
+        // guidage à portée bornée. Des piles vont avec une optique ou des drones, et une optique avec la vue qui reste sans elles.
         let piles = inventaire.as_ref().is_some_and(|i| i.provisions.piles > 0.0);
         let valide = piles == (optique || reconnaissance > 0.0 && vehicule.is_none())
             && (!optique || vue_de_nuit.is_some())
-            && !((infirmier || civil || inventaire.is_some()) && vehicule.is_some())
+            && !((infirmier || civil || respirateur || inventaire.is_some()) && vehicule.is_some())
             && (0.0..=GUIDAGE_MAX).contains(&guidage)
             && (0.0..=RECONNAISSANCE_MAX).contains(&reconnaissance)
             && (0.0..=1.0).contains(&experience);
@@ -611,6 +615,7 @@ impl TypeUnite {
             inventaire,
             vue_de_nuit,
             optique,
+            respirateur,
         })
     }
 }

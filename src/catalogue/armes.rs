@@ -56,7 +56,13 @@ pub struct TypeArme {
     /// Arme servie à deux (mitrailleuse sur trépied, poste de missile, fusil d'élite) : ce que perd
     /// son tireur sans second à côté de lui ; `None` : il s'en sert aussi bien seul.
     pub servie: Option<ArmeServie>,
+    /// Longueur de tuyaux d'une lance à incendie (m) : elle prend son eau à un engin arrêté à cette distance au plus,
+    /// dont la lance porte la sienne ; 0 : elle a sa propre citerne. Sa dotation est ce que tiennent les tuyaux.
+    pub tuyaux: f32,
 }
+
+/// Longueur de tuyaux au plus (m) : la recherche d'un engin autour d'une lance.
+pub const TUYAUX_MAX: f32 = 500.0;
 
 /// Arme servie à deux (D-02) : un second l'approvisionne, ou observe pour le tireur. Ses autres
 /// chiffres sont ceux de l'arme servie ; ceux-ci les corrigent quand le tireur est seul.
@@ -223,6 +229,7 @@ impl TypeArme {
         }
         w.u16(self.groupe_min);
         feu::ecrire_option(w, self.servie.as_ref(), ArmeServie::ecrire);
+        w.f32(self.tuyaux);
     }
 
     /// Lit l'objet d'identifiant `id`, après son identifiant ; il désigne des objets déjà lus.
@@ -303,6 +310,10 @@ impl TypeArme {
         if servie.is_some() && (tourelle || indirect.is_some()) {
             return Err(Invalid);
         }
+        let tuyaux = fini(r)?;
+        if !(0.0..=TUYAUX_MAX).contains(&tuyaux) || tuyaux > 0.0 && munitions[0].extinction.is_none() {
+            return Err(Invalid);
+        }
         let valide = portee > 0.0
             && (0.0..=portee).contains(&portee_errants)
             && intervalle > 0.0
@@ -338,6 +349,7 @@ impl TypeArme {
             indirect,
             groupe_min,
             servie,
+            tuyaux,
         })
     }
 }

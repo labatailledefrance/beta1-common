@@ -421,6 +421,7 @@ fn contenu() -> Contenu {
                 indirect: None,
                 groupe_min: 1,
                 servie: Some(ArmeServie { portee: 5.0, rechargement_seul: 3.0, precision_seul: 0.7 }),
+                tuyaux: 0.0,
             },
             TypeArme {
                 id: "m811".into(),
@@ -461,6 +462,7 @@ fn contenu() -> Contenu {
                 indirect: None,
                 groupe_min: 3,
                 servie: None,
+                tuyaux: 0.0,
             },
             // Artillerie : tir indirect, un obus par munition.
             TypeArme {
@@ -491,6 +493,7 @@ fn contenu() -> Contenu {
                 indirect: Some(TirIndirect { portee_min: 4500.0, portee_max: 40_000.0, mise_en_batterie: 60.0 }),
                 groupe_min: 1,
                 servie: None,
+                tuyaux: 0.0,
             },
         ],
         unites: vec![
@@ -516,6 +519,7 @@ fn contenu() -> Contenu {
                 }),
                 vue_de_nuit: None,
                 optique: false,
+                respirateur: false,
                 abri: ABRI,
             },
             TypeUnite {
@@ -540,6 +544,7 @@ fn contenu() -> Contenu {
                 }),
                 vue_de_nuit: Some(YEUX),
                 optique: true,
+                respirateur: false,
                 abri: ABRI,
             },
             TypeUnite {
@@ -596,6 +601,7 @@ fn contenu() -> Contenu {
                 inventaire: None,
                 vue_de_nuit: None,
                 optique: false,
+                respirateur: false,
                 abri: ABRI,
             },
         ],
@@ -2199,7 +2205,7 @@ fn ponts_et_armes_de_bord() {
 #[test]
 fn eau_et_feu() {
     let eau = Extinction { rayon: 8.0, duree: 600.0, retardant: false };
-    // Un avion qui largue de l'eau et écope, une lance à incendie.
+    // Un avion qui largue de l'eau et écope, une lance à incendie et ses tuyaux, un pompier.
     let pompiers = || {
         let mut c = contenu();
         let largage = LargageEau { extinction: eau, litres: 500.0, hauteur: 40.0 };
@@ -2209,6 +2215,8 @@ fn eau_et_feu() {
         c.aeronefs[1].chargements.push(Chargement { id: "eau".into(), bombe: IdBombe(3), nombre: 12 });
         c.aeronefs[1].ecopage = Some(Ecopage { longueur: 1200.0, rayon: 30_000.0 });
         c.armes[0].munitions[0].extinction = Some(eau);
+        c.armes[0].tuyaux = 80.0;
+        c.unites[1].respirateur = true;
         c
     };
     let c = Catalogue::new(pompiers()).unwrap();
@@ -2236,6 +2244,10 @@ fn eau_et_feu() {
         |c| c.armes[0].munitions[0].rayon_effet = 2.0,
         |c| c.armes[1].munitions[1].extinction = c.armes[0].munitions[0].extinction,
         |c| c.armes[0].munitions[0].extinction.as_mut().unwrap().duree = -1.0,
+        // Tuyaux d'un fusil, trop longs ; respirateur d'un véhicule.
+        |c| c.armes[1].tuyaux = 10.0,
+        |c| c.armes[0].tuyaux = 501.0,
+        |c| c.unites[2].respirateur = true,
         // Règles du feu hors bornes.
         |c| c.feu.as_mut().unwrap().eau_batiment = 0.0,
         |c| c.feu.as_mut().unwrap().densite = 1.5,
