@@ -584,6 +584,15 @@ pub enum Consigne {
         /// Centre de la zone.
         zone: Pos,
     },
+    /// Ordre permanent d'une formation (G-06) : **sécuriser** la commune où est `zone`. Chacun de ses groupes va au
+    /// zombie le plus proche de lui dans la commune, l'abat et passe au suivant, sans qu'ils soient deux sur le même ; il
+    /// laisse les hordes trop nombreuses pour lui. Quand il n'y en a plus, il se tient près de la mairie, prêt pour ceux
+    /// qui y reviennent. Donné à des unités, elles forment d'abord ensemble un groupe ad hoc. Hors d'une commune, et pour
+    /// les navires et les aéronefs, sans effet.
+    Securiser {
+        /// Un point de la commune.
+        zone: Pos,
+    },
     /// Installer autour de `zone` les colons à bord d'un navire (A-15) : il rejoint le port repris le
     /// plus proche de ce point, les y débarque, et chacun marche jusqu'à un logement libre, le plus près
     /// du point d'abord. Un navire sans colons, et les autres unités, l'ignorent.
@@ -680,6 +689,7 @@ impl Consigne {
             Consigne::RemettreEnRoute { .. } => CONSIGNE_REMETTRE_EN_ROUTE,
             Consigne::Eteindre { .. } => CONSIGNE_ETEINDRE,
             Consigne::Installer { .. } => CONSIGNE_INSTALLER,
+            Consigne::Securiser { .. } => CONSIGNE_SECURISER,
             Consigne::Mobiliser { .. } => CONSIGNE_MOBILISER,
             Consigne::Instruire { .. } => CONSIGNE_INSTRUIRE,
             Consigne::Produire { .. } => CONSIGNE_PRODUIRE,
@@ -696,6 +706,7 @@ impl Consigne {
             | Consigne::Approvisionner { zone }
             | Consigne::Eteindre { zone }
             | Consigne::Installer { zone }
+            | Consigne::Securiser { zone }
             | Consigne::Mobiliser { zone, .. } => Some(*zone),
             Consigne::Patrouiller(p) => Some(p.centre),
             Consigne::Parcourir(p) => p.points.first().copied(),
@@ -815,8 +826,11 @@ pub const CONSIGNE_FRET: u8 = 34;
 /// Genre de [`Consigne::RemettreEnRoute`].
 pub const CONSIGNE_REMETTRE_EN_ROUTE: u8 = 35;
 
-/// Genre de [`Consigne::Poster`] (le plus grand).
+/// Genre de [`Consigne::Poster`].
 pub const CONSIGNE_POSTER: u8 = 36;
+
+/// Genre de [`Consigne::Securiser`] (le plus grand).
+pub const CONSIGNE_SECURISER: u8 = 37;
 
 pub(super) const VERS_DEPOT: u8 = 0;
 
@@ -912,6 +926,7 @@ impl Codec for Consigne {
             | Consigne::Batir { zone: p }
             | Consigne::Eteindre { zone: p }
             | Consigne::Installer { zone: p }
+            | Consigne::Securiser { zone: p }
             | Consigne::Decontaminer { zone: p } => w.pos(*p),
             Consigne::Embarquer { vehicule: n }
             | Consigne::Depanner { vehicule: n }
@@ -1026,6 +1041,7 @@ impl Codec for Consigne {
             CONSIGNE_BATIR => Consigne::Batir { zone: r.pos()? },
             CONSIGNE_ETEINDRE => Consigne::Eteindre { zone: r.pos()? },
             CONSIGNE_INSTALLER => Consigne::Installer { zone: r.pos()? },
+            CONSIGNE_SECURISER => Consigne::Securiser { zone: r.pos()? },
             CONSIGNE_DECONTAMINER => Consigne::Decontaminer { zone: r.pos()? },
             CONSIGNE_TRAITER_CORPS => Consigne::TraiterCorps { site: Varint::lire(r)? },
             CONSIGNE_MISSION_DE_FEU => {

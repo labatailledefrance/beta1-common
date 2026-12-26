@@ -296,6 +296,11 @@ pub enum GenreAlerte {
     /// L'aéronef a volé jusqu'au bout de son potentiel : il ne redécolle plus que pour rejoindre une base, où
     /// l'entretenir.
     EntretienDu = 36,
+    /// La commune qu'une formation sécurise n'a plus un zombie (G-06) ; `unite` est son code, la position sa mairie.
+    CommuneSure = 37,
+    /// Il ne reste dans la commune qu'on sécurise que des hordes trop nombreuses pour les groupes qui y sont (G-06) :
+    /// ils attendent du renfort ; `unite` est son code, la position la horde la plus proche.
+    HordeTropForte = 38,
 }
 
 /// Priorité d'une alerte (D-04) : la plus haute se montre d'abord, et s'envoie quand elles sont trop.
@@ -311,7 +316,7 @@ pub enum Priorite {
 
 impl GenreAlerte {
     /// Tous les genres, dans l'ordre de leur code.
-    pub const TOUS: [GenreAlerte; 37] = [
+    pub const TOUS: [GenreAlerte; 39] = [
         GenreAlerte::MunitionsBasses,
         GenreAlerte::CarburantBas,
         GenreAlerte::PisteBloquee,
@@ -349,6 +354,8 @@ impl GenreAlerte {
         GenreAlerte::MerForte,
         GenreAlerte::EquipageEjecte,
         GenreAlerte::EntretienDu,
+        GenreAlerte::CommuneSure,
+        GenreAlerte::HordeTropForte,
     ];
 
     /// Elle concerne une construction : [`AlerteVue::unite`] en est le numéro.
@@ -378,6 +385,8 @@ impl GenreAlerte {
                 | GenreAlerte::UsineArretee
                 | GenreAlerte::Arrivage
                 | GenreAlerte::EquipageEjecte
+                | GenreAlerte::CommuneSure
+                | GenreAlerte::HordeTropForte
         );
         !lieu && !self.de_construction()
     }
@@ -406,6 +415,7 @@ impl GenreAlerte {
             | GenreAlerte::ConstructionAttaquee
             | GenreAlerte::ConstructionDetruite
             | GenreAlerte::PontDetruit
+            | GenreAlerte::HordeTropForte
             | GenreAlerte::EquipageEjecte => Priorite::Haute,
             GenreAlerte::BlessePsychique
             | GenreAlerte::Releve
@@ -417,6 +427,7 @@ impl GenreAlerte {
             | GenreAlerte::PlafondBas
             | GenreAlerte::MerForte
             | GenreAlerte::EntretienDu
+            | GenreAlerte::CommuneSure
             | GenreAlerte::CentraleEnMarche
             | GenreAlerte::Arrivage
             | GenreAlerte::FinDeTraversee
