@@ -59,6 +59,8 @@ pub struct NavireInitial {
     pub aviation: Vec<(IdRessource, f32)>,
     /// Colons à bord (A-15), au plus ceux que prend son type.
     pub colons: u16,
+    /// Son groupe naval au départ (D-01) : rang parmi les groupes constitués du scénario ([`Scenario::constitues`]).
+    pub groupe: Option<u16>,
 }
 
 /// Longueur au plus du nom affiché d'un navire (octets).
@@ -82,6 +84,8 @@ pub struct AeronefInitial {
     /// Posé sur le pont d'envol de ce navire au départ (indice dans les navires du scénario),
     /// sur le premier spot libre ; sa position est alors celle du navire.
     pub pont: Option<u16>,
+    /// Sa patrouille au départ (D-01) : rang parmi les groupes constitués du scénario ([`Scenario::constitues`]).
+    pub groupe: Option<u16>,
 }
 
 /// SNLE en patrouille au départ (G-05) : invisible, sans besoins ; il ne fait que tirer ses
@@ -261,6 +265,18 @@ pub(super) fn lire_navire(r: &mut Reader) -> Result<Option<u16>> {
     }
 }
 
+/// [`Scenario::constitues`] ; `None` : un rang sans membre, ou qui réunit des navires et des aéronefs.
+fn constitues(navires: &[NavireInitial], aeronefs: &[AeronefInitial]) -> Option<Vec<Echelon>> {
+    let rangs = |x: &mut dyn Iterator<Item = Option<u16>>| x.flatten().collect::<BTreeSet<u16>>();
+    let (navals, patrouilles) =
+        (rangs(&mut navires.iter().map(|n| n.groupe)), rangs(&mut aeronefs.iter().map(|a| a.groupe)));
+    let suite = navals.iter().chain(&patrouilles).copied();
+    let echelons = [(Echelon::GroupeNaval, navals.len()), (Echelon::Patrouille, patrouilles.len())];
+    suite
+        .eq(0..(navals.len() + patrouilles.len()) as u16)
+        .then(|| echelons.iter().flat_map(|&(e, n)| std::iter::repeat_n(e, n)).collect())
+}
+
 impl Scenario {
     /// Écrit l'objet, après son identifiant.
     pub(super) fn ecrire(&self, w: &mut Writer, _: &Contenu) {
@@ -305,6 +321,7 @@ impl Scenario {
             ecrire_lots(w, &n.stocks);
             ecrire_lots(w, &n.aviation);
             w.u16(n.colons);
+            ecrire_navire(w, n.groupe);
         }
         w.varint(self.formations.len() as u64);
         for f in &self.formations {
@@ -330,6 +347,7 @@ impl Scenario {
             ecrire_lots(w, &a.cargaison);
             w.u8(a.chargement);
             ecrire_navire(w, a.pont);
+            ecrire_navire(w, a.groupe);
         }
         w.varint(self.depots.len() as u64);
         for d in &self.depots {
@@ -377,6 +395,12 @@ impl Scenario {
         for n in self.refugies {
             w.varint(u64::from(n));
         }
+    }
+
+    /// Échelon de chaque groupe constitué au départ (D-01), par rang : les groupes navals, puis les patrouilles d'aéronefs.
+    /// Leurs membres sont les navires et les aéronefs qui portent ce rang ; le premier commande.
+    pub fn constitues(&self) -> Vec<Echelon> {
+        constitues(&self.navires, &self.aeronefs).unwrap_or_default()
     }
 
     /// Les lieux que le scénario pose lui-même sur la carte : ses bases avancées, ses poches, et les autres.
@@ -430,6 +454,7 @@ impl Scenario {
         }
         let formations = lire_formations(r, c, &navires)?;
         let aeronefs = lire_aeronefs(r, c, &navires)?;
+        constitues(&navires, &aeronefs).ok_or(Invalid)?;
         let depots = lire_depots(r, c)?;
         let constructions = lire_constructions(r, c)?;
         let stocks_lieux = lire_stocks_lieux(r, c)?;
@@ -589,7 +614,8 @@ fn lire_navires(r: &mut Reader<'_>, c: &Contenu) -> Result<Vec<NavireInitial>> {
         if colons > c.navires[genre.0 as usize].colons {
             return Err(Invalid);
         }
-        navires.push(NavireInitial { genre, position, cap, porteur, nom, stocks, aviation, colons });
+        let groupe = lire_navire(r)?;
+        navires.push(NavireInitial { genre, position, cap, porteur, nom, stocks, aviation, colons, groupe });
     }
     Ok(navires)
 }
@@ -660,7 +686,8 @@ fn lire_aeronefs(r: &mut Reader<'_>, c: &Contenu, navires: &[NavireInitial]) -> 
                 return Err(Invalid);
             }
         }
-        aeronefs.push(AeronefInitial { genre, position, cap, carburant, cargaison, chargement, pont });
+        let groupe = lire_navire(r)?;
+        aeronefs.push(AeronefInitial { genre, position, cap, carburant, cargaison, chargement, pont, groupe });
     }
     Ok(aeronefs)
 }

@@ -101,29 +101,46 @@ impl Patrouille {
 pub const MAX_UNITES_ORDRE: usize = 256;
 
 /// Échelon d'une formation (D-01), du plus petit au plus grand. La brigade et au-dessus ne
-/// sont pas commandables : l'organigramme du jeu s'arrête au régiment.
+/// sont pas commandables : à terre, l'organigramme du jeu s'arrête au régiment.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Echelon {
     /// Équipe (une demi-groupe : binôme, équipe de pièce).
     Equipe = 0,
     /// Groupe (groupe de combat, équipage d'un char isolé).
     Groupe = 1,
+    /// Patrouille d'aéronefs.
+    Patrouille = 2,
     /// Section (ou peloton).
-    Section = 2,
+    Section = 3,
     /// Compagnie (ou escadron, batterie).
-    Compagnie = 3,
+    Compagnie = 4,
     /// Régiment.
-    Regiment = 4,
+    Regiment = 5,
+    /// Groupe naval : des navires qui naviguent ensemble.
+    GroupeNaval = 6,
 }
 
 impl Echelon {
     /// Tous les échelons, du plus petit au plus grand.
-    pub const TOUS: [Echelon; 5] =
-        [Echelon::Equipe, Echelon::Groupe, Echelon::Section, Echelon::Compagnie, Echelon::Regiment];
+    pub const TOUS: [Echelon; 7] = [
+        Echelon::Equipe,
+        Echelon::Groupe,
+        Echelon::Patrouille,
+        Echelon::Section,
+        Echelon::Compagnie,
+        Echelon::Regiment,
+        Echelon::GroupeNaval,
+    ];
 
     /// Échelon d'un octet de l'encodage (`echelon as u8`).
     pub fn depuis(o: u8) -> Option<Echelon> {
         Echelon::TOUS.get(usize::from(o)).copied()
+    }
+
+    /// L'échelon d'une troupe à terre : seuls eux ont des modèles au catalogue. Un groupe naval, une patrouille se
+    /// composent de navires et d'aéronefs un par un.
+    pub fn a_terre(self) -> bool {
+        !matches!(self, Echelon::Patrouille | Echelon::GroupeNaval)
     }
 }
 
@@ -151,7 +168,7 @@ pub struct FormationVue {
     pub ordinal: u8,
     /// Régiment (indice dans les régiments du catalogue).
     pub regiment: Option<u16>,
-    /// Membres directs (numéros d'unités), [`MAX_PLAGES_MEMBRES`] plages au plus.
+    /// Membres directs (numéros d'unités, de navires et d'aéronefs), [`MAX_PLAGES_MEMBRES`] plages au plus.
     pub membres: Plages,
     /// Genre de sa consigne ([`Consigne::genre`]).
     pub consigne: u8,
