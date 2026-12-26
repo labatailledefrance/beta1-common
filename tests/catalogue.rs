@@ -1,22 +1,22 @@
 //! Catalogue compilé : aller-retour, hash, refus du décodage strict.
 
 use beta1_common::catalogue::{
-    Abri, AeronefInitial, ArmeDeBord, ArmeNucleaire, Arrivages, Atelier, Balistique, CanonNaval, Catalogue, Categorie,
-    Charge, ChargePont, Chargement, Chute, ClasseItineraire, ConstructionInitiale, Contenance, Contenu, Depannage,
-    DepotInitial, Dotation, Echelon, Eclairage, Eclats, Ecopage, Ejection, Electrique, ElementFormation, ElementPlan,
-    Elingue, Emballages, Emplacement, Entretien, Escale, Essence, Extinction, FormationInitiale, Fret, Fusee, Gabarit,
-    GroupeElectrogene, GroupeInitial, Groupes, Heliportage, Hopital, IdAeronef, IdArme, IdBombe, IdCombustible,
-    IdConstruction, IdFormation, IdItineraire, IdNavire, IdRecette, IdRegiment, IdRessource, IdTrain, IdUnite,
-    IdZombie, Instruction, Inventaire, LONGUEUR_VOITURE_MAX, LargageEau, LargageFret, LienMer, Logement,
-    MAX_EFFECTIF_FORMATION, MAX_EQUIPAGE, MAX_POCHES, ModeleEpave, Motorisation, MunitionArme, NavireInitial, Obstacle,
-    Oceans, Ouvert, PartEssence, Passage, Plan, PocheInitiale, PontDuGenie, PontEnvol, Porte, Poste, Propulsion,
-    Provisions, Ravitailleur, RavitailleurEnVol, Recette, Redemarrage, Regiment, ReglesColons, ReglesCrateres,
-    ReglesEaux, ReglesEpaves, ReglesFeu, ReglesGravats, ReglesSante, Remise, RemiseEnRoute, Reparation, Repas,
-    RoleConstruction, Saut, Scenario, SiteInitial, SnleInitial, Solidite, SousEtage, SouteVehicules, StocksLieux,
-    SurchargeMaree, Terrassement, Textes, TirIndirect, Traitement, TraitementEau, Travaux, Treuil, TronconDePiste,
-    TypeAeronef, TypeArme, TypeBombe, TypeCombustible, TypeConstruction, TypeConteneur, TypeEmballage, TypeEssence,
-    TypeFormation, TypeLieu, TypeNavire, TypeOuvrage, TypePeuplement, TypeRessource, TypeTrain, TypeUnite, TypeZombie,
-    UniteCompte, VoilureFixe, Voiture, VueDeNuit,
+    Abri, Acces, AeronefInitial, ArmeDeBord, ArmeNucleaire, Arrivages, Atelier, Balistique, Bassin, CanonNaval,
+    Catalogue, Categorie, Charge, ChargePont, Chargement, Chute, ClasseItineraire, ConstructionInitiale, Contenance,
+    Contenu, Depannage, DepotInitial, Dotation, Echelon, Eclairage, Eclats, Ecopage, Ejection, Electrique,
+    ElementFormation, ElementPlan, Elingue, Emballages, Emplacement, Entretien, Escale, Essence, Extinction,
+    FormationInitiale, Fret, Fusee, Gabarit, GroupeElectrogene, GroupeInitial, Groupes, Heliportage, Hopital,
+    IdAeronef, IdArme, IdBombe, IdCombustible, IdConstruction, IdFormation, IdItineraire, IdNavire, IdRecette,
+    IdRegiment, IdRessource, IdTrain, IdUnite, IdZombie, Instruction, Inventaire, LONGUEUR_VOITURE_MAX, LargageEau,
+    LargageFret, LienMer, Logement, MAX_EFFECTIF_FORMATION, MAX_EQUIPAGE, MAX_POCHES, ModeleEpave, Motorisation,
+    MunitionArme, NavireInitial, Obstacle, Oceans, Ouvert, PartEssence, Passage, Plan, PocheInitiale, PontDuGenie,
+    PontEnvol, Porte, Poste, Propulsion, Provisions, Ravitailleur, RavitailleurEnVol, Recette, Redemarrage, Regiment,
+    ReglesColons, ReglesCrateres, ReglesEaux, ReglesEpaves, ReglesFeu, ReglesGravats, ReglesSante, Remise,
+    RemiseEnRoute, Reparation, Repas, RoleConstruction, Saut, Scenario, SiteInitial, SnleInitial, Solidite, SousEtage,
+    SouteVehicules, StocksLieux, SurchargeMaree, Terrassement, Textes, TirIndirect, Traitement, TraitementEau, Travaux,
+    Treuil, TronconDePiste, TypeAeronef, TypeArme, TypeBombe, TypeCombustible, TypeConstruction, TypeConteneur,
+    TypeEmballage, TypeEssence, TypeFormation, TypeLieu, TypeNavire, TypeOuvrage, TypePeuplement, TypeRessource,
+    TypeTrain, TypeUnite, TypeZombie, UniteCompte, VoilureFixe, Voiture, VueDeNuit,
 };
 use beta1_common::emprise::{Emprise, genent};
 use beta1_common::geo::{Pos, TileId};
@@ -986,7 +986,13 @@ fn contenu() -> Contenu {
                 groupes: None,
                 recettes: vec![],
                 arrivages: Some(Arrivages { periode: 1.2e6, stocks: vec![(IdRessource(2), 5e5)] }),
-                escale: Some(Escale { portee: 3000.0, debit: 100.0, passages: 60.0, rail: false }),
+                escale: Some(Escale {
+                    portee: 3000.0,
+                    debit: 100.0,
+                    passages: 60.0,
+                    rail: false,
+                    bassin: Some(BASSIN),
+                }),
                 atelier: None,
                 entretien: false,
             },
@@ -1113,12 +1119,34 @@ fn seule_une_centrale_se_redemarre() {
     assert!(!avec(1, &|t| t.redemarrage = Some(Redemarrage { ressource: IdRessource(99), ..r })));
     assert!(!avec(0, &|t| t.groupes = Some(Groupes { ressource: IdRessource(2), par_heure: -1.0 })));
     // Une base navale a son port, comme les ports ; on y mouille à une distance, et on y charge à un débit.
-    let e = Escale { portee: 3000.0, debit: 100.0, passages: 60.0, rail: false };
+    let e = Escale { portee: 3000.0, debit: 100.0, passages: 60.0, rail: false, bassin: None };
     assert!(avec(0, &|t| t.escale = Some(e)));
     assert!(avec(3, &|t| t.escale = Some(Escale { rail: true, ..e })));
     assert!(!avec(3, &|t| t.escale = Some(Escale { portee: 0.0, ..e })));
     assert!(!avec(3, &|t| t.escale = Some(Escale { debit: f32::INFINITY, ..e })));
     assert!(!avec(3, &|t| t.escale = Some(Escale { passages: 0.0, ..e })));
+    let bassin = |b| Some(Escale { bassin: Some(b), ..e });
+    assert!(avec(3, &|t| t.escale = bassin(BASSIN)));
+    assert!(!avec(3, &|t| t.escale = bassin(Bassin { longueur: 0.0, ..BASSIN })));
+    assert!(!avec(3, &|t| t.escale = bassin(Bassin { chalands: 1.5, ..BASSIN })));
+}
+
+/// Quais d'un petit port.
+const BASSIN: Bassin = Bassin { longueur: 90.0, tirant: 3.0, chalands: 0.5 };
+
+#[test]
+fn a_quai_selon_la_longueur_et_la_maree() {
+    let c = Catalogue::new(contenu()).unwrap();
+    let navire = |longueur, tirant_eau| TypeNavire { longueur, tirant_eau, ..c.navires()[0].clone() };
+    let e = Escale { portee: 3000.0, debit: 100.0, passages: 60.0, rail: false, bassin: Some(BASSIN) };
+    let (court, profond, long) = (navire(60.0, 2.5), navire(90.0, 5.0), navire(199.0, 2.0));
+    assert_eq!(e.acces(&court, 0.0), Acces::AQuai);
+    assert_eq!((e.acces(&profond, 1.9), e.acces(&profond, 2.0)), (Acces::TropProfond, Acces::AQuai));
+    assert_eq!(e.acces(&long, 10.0), Acces::TropLong);
+    assert_eq!((e.part(Acces::AQuai), e.part(Acces::TropLong), e.part(Acces::TropProfond)), (1.0, 0.5, 0.5));
+    // Sans bassin, aucune limite.
+    let sans = Escale { bassin: None, ..e };
+    assert_eq!((sans.acces(&long, 0.0), sans.part(Acces::TropLong)), (Acces::AQuai, 1.0));
 }
 
 #[test]
