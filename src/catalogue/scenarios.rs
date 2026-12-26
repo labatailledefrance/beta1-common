@@ -2,7 +2,9 @@
 
 #[allow(unused_imports)]
 use super::*;
-use crate::codec::format::lire_n;
+use crate::codec::Format;
+use crate::codec::format::{Tableau, Varint, lire_n};
+use crate::geo::TERRITOIRES;
 use crate::lieux::{CATEGORIES, DU_SCENARIO, FOB, Lieu, MAX_NOM, SURVIVANTS};
 
 /// Cap d'un objet du scénario, du fichier (degrés, 0 = nord, sens horaire, comme une
@@ -55,7 +57,7 @@ pub struct NavireInitial {
     /// Soute d'aviation (ressource, quantité), ressources strictement croissantes : carburant
     /// et munitions des hélicoptères posés sur son pont ; une navette ne la débarque pas.
     pub aviation: Vec<(IdRessource, f32)>,
-    /// Colons à bord (A-15), au plus les places à pied de son type.
+    /// Colons à bord (A-15), au plus ceux que prend son type.
     pub colons: u16,
 }
 
@@ -201,6 +203,8 @@ pub struct Scenario {
     pub lieux: Vec<LieuInitial>,
     /// Ce qu'il change aux bâtiments : ceux qu'il pose, ceux qu'il retire, les dégâts de départ.
     pub batiments: Batiments,
+    /// Réfugiés de l'outre-mer au départ, par territoire (A-14) ; aucun en métropole.
+    pub refugies: [u32; TERRITOIRES],
 }
 
 /// Stocks partiels des lieux d'une catégorie (bases militaires, dépôts pétroliers, hôpitaux…), ou d'un seul de ses types
@@ -370,6 +374,9 @@ impl Scenario {
             x.site.ecrire(w);
         }
         self.batiments.ecrire(w);
+        for n in self.refugies {
+            w.varint(u64::from(n));
+        }
     }
 
     /// Les lieux que le scénario pose lui-même sur la carte : ses bases avancées, ses poches, et les autres.
@@ -451,6 +458,10 @@ impl Scenario {
         let n = r.count()?;
         let lieux = lire_n(r, n, |r| lire_lieu(r, c))?;
         let batiments = Batiments::lire(r)?;
+        let refugies: [u32; TERRITOIRES] = Tableau::<Varint>::lire(r)?;
+        if refugies[0] != 0 {
+            return Err(Invalid);
+        }
         Ok(Scenario {
             id,
             graine,
@@ -471,6 +482,7 @@ impl Scenario {
             poches,
             lieux,
             batiments,
+            refugies,
         })
     }
 }
@@ -574,7 +586,7 @@ fn lire_navires(r: &mut Reader<'_>, c: &Contenu) -> Result<Vec<NavireInitial>> {
             return Err(Invalid);
         }
         let colons = r.u16()?;
-        if colons > c.navires[genre.0 as usize].passagers {
+        if colons > c.navires[genre.0 as usize].colons {
             return Err(Invalid);
         }
         navires.push(NavireInitial { genre, position, cap, porteur, nom, stocks, aviation, colons });

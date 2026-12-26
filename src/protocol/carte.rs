@@ -12,6 +12,8 @@ pub struct Bilan {
     pub incineres: u64,
     /// Zombies encore en vie dans la partie.
     pub restants: u64,
+    /// Réfugiés de l'outre-mer qui attendent de revenir en métropole, par territoire (A-14).
+    pub refugies: [u32; TERRITOIRES],
 }
 
 /// État d'une commune dans la vue contrôle (C-02, A-19) : sa couleur s'en déduit
@@ -517,7 +519,7 @@ impl Codec for MeteoLocale {
     }
 }
 
-codec_struct!(Bilan { elimines: Varint, incineres: Varint, restants: Varint });
+codec_struct!(Bilan { elimines: Varint, incineres: Varint, restants: Varint, refugies: Tableau<Varint> });
 
 impl Numerote for EtatCommune {
     fn numero(&self) -> u32 {

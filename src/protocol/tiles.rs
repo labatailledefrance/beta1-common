@@ -549,11 +549,11 @@ fn dans_la_tile(p: &[f32; 2]) -> bool {
     p.iter().all(|v| v.abs() <= 501.0)
 }
 
-codec_struct!(CratereVue { local: Paire<F32>, rayon: F32, coupe: Booleen }
+codec_struct!(CratereVue { local: Tableau<F32>, rayon: F32, coupe: Booleen }
     si dans_la_tile(&local) && rayon > 0.0 && rayon <= 500.0);
 
 codec_struct!(PontVue {
-    local: Paire<F32>,
+    local: Tableau<F32>,
     etat: OctetDans<PONT_ENDOMMAGE, PONT_DETRUIT>,
     tabliers: ListeCourte<U64, MAX_TABLIERS_PONT>,
 } si dans_la_tile(&local));
@@ -562,9 +562,9 @@ codec_struct!(CoupuresTile {
     tile: Tuile,
     crateres: Liste<Lui, MAX_CRATERES_TILE>,
     ponts: Liste<Lui, MAX_PONTS_TILE>,
-    voies: Liste<Paire<F32>, MAX_VOIES_COUPEES>,
+    voies: Liste<Tableau<F32>, MAX_VOIES_COUPEES>,
     epaves_degagees: Suite<MAX_EPAVES_TILE>,
-    barrages: Liste<Paire<F32>, MAX_EPAVES_TILE>,
+    barrages: Liste<Tableau<F32>, MAX_EPAVES_TILE>,
 } si voies.iter().chain(&barrages).all(dans_la_tile));
 
 /// Portée des logements de colons envoyés autour de la vue du client (m).

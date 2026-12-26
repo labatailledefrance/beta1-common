@@ -593,11 +593,19 @@ pub enum Consigne {
         /// Un point de la commune.
         zone: Pos,
     },
-    /// Installer autour de `zone` les colons à bord d'un navire (A-15) : il rejoint le port repris le
-    /// plus proche de ce point, les y débarque, et chacun marche jusqu'à un logement libre, le plus près
-    /// du point d'abord. Un navire sans colons, et les autres unités, l'ignorent.
+    /// Installer des colons autour de `zone` (A-15) : le navire rejoint le port repris le plus proche de ce
+    /// point, y débarque les siens, et chacun marche jusqu'à un logement libre, le plus près du point d'abord.
+    /// Sans colons à bord, il fait la navette : il va en chercher outre-mer, comme pour [`Consigne::ChercherColons`], les
+    /// installe, et recommence jusqu'à un autre ordre. Les navires sans place pour eux, et les autres unités, l'ignorent.
     Installer {
         /// Où les loger.
+        zone: Pos,
+    },
+    /// Embarquer des colons parmi les réfugiés de l'outre-mer (A-14, A-15) : le navire rejoint le port d'outre-mer le
+    /// plus proche de `zone` où il en reste, y fait le plein et y attend la suite. Les navires sans place pour eux, et
+    /// les autres unités, l'ignorent.
+    ChercherColons {
+        /// Un point près du port où les prendre.
         zone: Pos,
     },
     /// Lever une formation parmi les colons logés autour de `zone` (A-18) : les colons valides les plus
@@ -690,6 +698,7 @@ impl Consigne {
             Consigne::Eteindre { .. } => CONSIGNE_ETEINDRE,
             Consigne::Installer { .. } => CONSIGNE_INSTALLER,
             Consigne::Securiser { .. } => CONSIGNE_SECURISER,
+            Consigne::ChercherColons { .. } => CONSIGNE_CHERCHER_COLONS,
             Consigne::Mobiliser { .. } => CONSIGNE_MOBILISER,
             Consigne::Instruire { .. } => CONSIGNE_INSTRUIRE,
             Consigne::Produire { .. } => CONSIGNE_PRODUIRE,
@@ -706,6 +715,7 @@ impl Consigne {
             | Consigne::Approvisionner { zone }
             | Consigne::Eteindre { zone }
             | Consigne::Installer { zone }
+            | Consigne::ChercherColons { zone }
             | Consigne::Securiser { zone }
             | Consigne::Mobiliser { zone, .. } => Some(*zone),
             Consigne::Patrouiller(p) => Some(p.centre),
@@ -829,8 +839,11 @@ pub const CONSIGNE_REMETTRE_EN_ROUTE: u8 = 35;
 /// Genre de [`Consigne::Poster`].
 pub const CONSIGNE_POSTER: u8 = 36;
 
-/// Genre de [`Consigne::Securiser`] (le plus grand).
+/// Genre de [`Consigne::Securiser`].
 pub const CONSIGNE_SECURISER: u8 = 37;
+
+/// Genre de [`Consigne::ChercherColons`] (le plus grand).
+pub const CONSIGNE_CHERCHER_COLONS: u8 = 38;
 
 pub(super) const VERS_DEPOT: u8 = 0;
 
@@ -926,6 +939,7 @@ impl Codec for Consigne {
             | Consigne::Batir { zone: p }
             | Consigne::Eteindre { zone: p }
             | Consigne::Installer { zone: p }
+            | Consigne::ChercherColons { zone: p }
             | Consigne::Securiser { zone: p }
             | Consigne::Decontaminer { zone: p } => w.pos(*p),
             Consigne::Embarquer { vehicule: n }
@@ -1042,6 +1056,7 @@ impl Codec for Consigne {
             CONSIGNE_ETEINDRE => Consigne::Eteindre { zone: r.pos()? },
             CONSIGNE_INSTALLER => Consigne::Installer { zone: r.pos()? },
             CONSIGNE_SECURISER => Consigne::Securiser { zone: r.pos()? },
+            CONSIGNE_CHERCHER_COLONS => Consigne::ChercherColons { zone: r.pos()? },
             CONSIGNE_DECONTAMINER => Consigne::Decontaminer { zone: r.pos()? },
             CONSIGNE_TRAITER_CORPS => Consigne::TraiterCorps { site: Varint::lire(r)? },
             CONSIGNE_MISSION_DE_FEU => {

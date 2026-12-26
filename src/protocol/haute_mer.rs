@@ -64,6 +64,8 @@ pub struct TraverseeVue {
     pub tonnes: u32,
     /// Colons à bord.
     pub colons: u32,
+    /// Où en est l'ordre d'installer des colons, ou d'en chercher ([`NavireVue::convoi`]).
+    pub convoi: Option<EtapeConvoi>,
     /// D'abord où il est au tick du message (au large), ou va prendre le large ; puis les passages de sa
     /// route, jusqu'à celui où il retrouve les tiles.
     pub etapes: Vec<EtapeMer>,
@@ -71,7 +73,8 @@ pub struct TraverseeVue {
 
 codec_struct!(TraverseeVue {
     numero: Varint, genre: U16, rang: U16, au_large: Booleen, but: Peut<Position>,
-    unites: Varint, embarcations: U8, tonnes: Varint, colons: Varint, etapes: Liste<Lui, MAX_ETAPES>
+    unites: Varint, embarcations: U8, tonnes: Varint, colons: Varint, convoi: Peut<Lui>,
+    etapes: Liste<Lui, MAX_ETAPES>
 } si !etapes.is_empty() && (au_large || but.is_some()));
 
 impl Cle for TraverseeVue {
