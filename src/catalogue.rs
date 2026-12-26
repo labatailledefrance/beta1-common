@@ -77,7 +77,7 @@ pub use lieux::{Escale, Groupes, Redemarrage, TypeLieu};
 pub use navires::*;
 pub use oceans::{Jambe, LienMer, MAX_PASSAGES, Oceans, Passage, Porte};
 pub use ouvrages::TypeOuvrage;
-pub use recettes::{Arrivages, IdRecette, Recette};
+pub use recettes::{Arrivages, Engin, EnginNeuf, IdRecette, Recette};
 pub use sante::*;
 pub use scenarios::*;
 pub use trains::{IdTrain, LONGUEUR_VOITURE_MAX, MAX_VOITURES, TypeTrain, Voiture};
@@ -86,7 +86,7 @@ pub use unites::*;
 pub use vue::VueDeNuit;
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 74;
+pub const FORMAT: u8 = 75;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Identifiant d'objet ou de mod : minuscules ASCII, chiffres, tirets, commence par une lettre.

@@ -4,9 +4,9 @@ use beta1_common::catalogue::{
     Abri, Acces, AeronefInitial, ArmeDeBord, ArmeNucleaire, Arrivages, Atelier, Balistique, Bassin, CanonNaval,
     Catalogue, Categorie, Charge, ChargePont, Chargement, Chute, ClasseItineraire, ConstructionInitiale, Contenance,
     Contenu, Depannage, DepotInitial, Dotation, Echelon, Eclairage, Eclats, Ecopage, Ejection, Electrique,
-    ElementFormation, ElementPlan, Elingue, Emballages, Emplacement, Entretien, Escale, Essence, Extinction,
-    FormationInitiale, Fret, Fusee, Gabarit, GroupeElectrogene, GroupeInitial, Groupes, Heliportage, Hopital,
-    IdAeronef, IdArme, IdBombe, IdCombustible, IdConstruction, IdFormation, IdItineraire, IdNavire, IdRecette,
+    ElementFormation, ElementPlan, Elingue, Emballages, Emplacement, Engin, EnginNeuf, Entretien, Escale, Essence,
+    Extinction, FormationInitiale, Fret, Fusee, Gabarit, GroupeElectrogene, GroupeInitial, Groupes, Heliportage,
+    Hopital, IdAeronef, IdArme, IdBombe, IdCombustible, IdConstruction, IdFormation, IdItineraire, IdNavire, IdRecette,
     IdRegiment, IdRessource, IdTrain, IdUnite, IdZombie, Instruction, Inventaire, LONGUEUR_VOITURE_MAX, LargageEau,
     LargageFret, LienMer, Logement, MAX_EFFECTIF_FORMATION, MAX_EQUIPAGE, MAX_POCHES, ModeleEpave, Motorisation,
     MunitionArme, NavireInitial, Obstacle, Oceans, Ouvert, PartEssence, Passage, Plan, PocheInitiale, PontDuGenie,
@@ -928,12 +928,14 @@ fn contenu() -> Contenu {
                 id: "cartouches".into(),
                 intrants: vec![(IdRessource(3), 2.0), (IdRessource(4), 1.0)],
                 produits: vec![(IdRessource(5), 100.0)],
+                engin: None,
                 duree: 60.0,
             },
             Recette {
                 id: "raffinage".into(),
                 intrants: vec![(IdRessource(0), 1e5)],
                 produits: vec![(IdRessource(1), 4e4), (IdRessource(2), 5e4)],
+                engin: None,
                 duree: 3600.0,
             },
         ],
@@ -1250,6 +1252,26 @@ fn recettes_et_arrivages() {
     assert!(!avec(&|c| c.recettes[0].produits = vec![(r(1), 1.0), (r(1), 2.0)]));
     assert!(!avec(&|c| c.recettes[0].intrants = vec![(r(99), 1.0)]));
     assert!(!avec(&|c| c.recettes[0].duree = 0.0));
+    // Un engin neuf : un véhicule, un aéronef ou un navire du catalogue, seul ou avec des produits.
+    let monte = |quoi, portee, seul: bool| {
+        avec(&|c| {
+            let x = &mut c.recettes[0];
+            x.engin = Some(EnginNeuf { quoi, equipage: 2, portee });
+            if seul {
+                x.produits.clear();
+            }
+        })
+    };
+    let vehicule = c.unites().iter().position(|t| t.vehicule.is_some()).unwrap() as u16;
+    for quoi in [Engin::Unite(IdUnite(vehicule)), Engin::Aeronef(IdAeronef(0)), Engin::Navire(IdNavire(1))] {
+        assert!(monte(quoi, 500.0, true) && monte(quoi, 500.0, false));
+        assert!(!monte(quoi, 0.0, true));
+    }
+    // Ni une personne, ni un type inconnu.
+    for quoi in [Engin::Unite(IdUnite(0)), Engin::Unite(IdUnite(99)), Engin::Aeronef(IdAeronef(99))] {
+        assert!(!monte(quoi, 500.0, true));
+    }
+    assert!(!monte(Engin::Navire(IdNavire(99)), 500.0, true));
     // Les recettes d'un lieu existent, dans l'ordre.
     assert!(!avec(&|c| c.lieux[0].recettes = vec![IdRecette(2)]));
     assert!(!avec(&|c| c.lieux[0].recettes = vec![IdRecette(1), IdRecette(0)]));
