@@ -254,14 +254,26 @@ pub struct Travaux {
     pub consommation: f32,
 }
 
-/// Réparation d'un véhicule en atelier, d'une barre de vie vide à pleine ; une avarie partielle en
-/// coûte sa part.
+/// Réparation d'un véhicule en atelier, d'une barre de vie vide à pleine, ou [entretien](Entretien) d'un aéronef ; une
+/// avarie partielle en coûte sa part.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Reparation {
     /// Pièces et liquides pris au dépôt : (ressource, quantité), ressources strictement croissantes.
     pub cout: Vec<(IdRessource, f32)>,
-    /// Durée (s).
+    /// Durée (s), plus de 0.
     pub duree: f32,
+}
+
+impl Reparation {
+    pub(super) fn ecrire(&self, w: &mut Writer) {
+        ecrire_lots(w, &self.cout);
+        w.f32(self.duree);
+    }
+
+    pub(super) fn lire(r: &mut Reader<'_>, c: &Contenu) -> Result<Reparation> {
+        let x = Reparation { cout: lire_lots(r, c)?, duree: fini(r)? };
+        if x.duree > 0.0 { Ok(x) } else { Err(Invalid) }
+    }
 }
 
 fn ecrire_depannage(w: &mut Writer, depannage: &Option<Depannage>) {
@@ -401,8 +413,7 @@ impl TypeUnite {
                 ecrire_lots(w, &v.dotation);
                 ecrire_depannage(w, &v.depannage);
                 ecrire_travaux(w, v.travaux);
-                ecrire_lots(w, &v.reparation.cout);
-                w.f32(v.reparation.duree);
+                v.reparation.ecrire(w);
             }
         }
         let drapeaux = u8::from(self.sanitaire)
@@ -462,7 +473,7 @@ impl TypeUnite {
                 let dotation = lire_lots(r, c)?;
                 let depannage = lire_depannage(r, c)?;
                 let travaux = lire_travaux(r)?;
-                let reparation = Reparation { cout: lire_lots(r, c)?, duree: fini(r)? };
+                let reparation = Reparation::lire(r, c)?;
                 let valide = vitesse_tourelle >= 0.0
                     && (0.0..=1.0).contains(&seuil_alerte)
                     && reservoir.min(debit_plein).min(ecart).min(largeur).min(masse) > 0.0
@@ -471,7 +482,6 @@ impl TypeUnite {
                     && gue >= 0.0
                     && 0.0 < souffle[0]
                     && souffle[0] <= souffle[1]
-                    && reparation.duree > 0.0
                     && (fret.is_some() || dotation.is_empty())
                     && largeur <= longueur;
                 if !valide {

@@ -4,7 +4,7 @@ use beta1_common::catalogue::{
     Abri, AeronefInitial, ArmeDeBord, ArmeNucleaire, Arrivages, Atelier, Balistique, CanonNaval, Catalogue, Categorie,
     Charge, ChargePont, Chargement, Chute, ClasseItineraire, ConstructionInitiale, Contenance, Contenu, Depannage,
     DepotInitial, Dotation, Echelon, Eclairage, Eclats, Ecopage, Ejection, Electrique, ElementFormation, ElementPlan,
-    Elingue, Emballages, Emplacement, Escale, Essence, Extinction, FormationInitiale, Fret, Fusee, Gabarit,
+    Elingue, Emballages, Emplacement, Entretien, Escale, Essence, Extinction, FormationInitiale, Fret, Fusee, Gabarit,
     GroupeElectrogene, GroupeInitial, Groupes, Heliportage, Hopital, IdAeronef, IdArme, IdBombe, IdCombustible,
     IdConstruction, IdFormation, IdItineraire, IdNavire, IdRecette, IdRegiment, IdRessource, IdTrain, IdUnite,
     IdZombie, Instruction, Inventaire, LONGUEUR_VOITURE_MAX, LargageEau, LargageFret, LienMer, Logement,
@@ -648,6 +648,10 @@ fn contenu() -> Contenu {
                 soute: None,
                 saut: Some(Saut { hauteur: 300.0, descente: 6.0, intervalle: 25.0 }),
                 ejection: None,
+                entretien: Some(Entretien {
+                    intervalle: 36_000.0,
+                    travail: Reparation { cout: vec![(IdRessource(2), 40.0)], duree: 7200.0 },
+                }),
                 treuil: Some(Treuil { hauteur: 30.0, montee: 30.0, descente: 5.0 }),
                 elingue: Some(Elingue { masse: 4000.0, longueur: 12.0, vitesse: 45.0 }),
                 heliportage: Some(Heliportage { chargement: 60.0 }),
@@ -698,6 +702,7 @@ fn contenu() -> Contenu {
                 soute: Some(SouteVehicules { masse: 37_000.0, longueur: 17.7, largeur: 4.0 }),
                 saut: None,
                 ejection: Some(Ejection { equipage: vec![IdUnite(0)], hauteur: 600.0, descente: 6.0 }),
+                entretien: None,
                 treuil: None,
                 elingue: None,
                 heliportage: None,
@@ -947,6 +952,8 @@ fn contenu() -> Contenu {
                 recettes: vec![IdRecette(0), IdRecette(1)],
                 arrivages: None,
                 escale: None,
+                atelier: Some(Atelier { postes: 4, rayon: 500.0 }),
+                entretien: true,
             },
             // Une centrale, à redémarrer.
             TypeLieu {
@@ -963,6 +970,8 @@ fn contenu() -> Contenu {
                 recettes: vec![],
                 arrivages: None,
                 escale: None,
+                atelier: None,
+                entretien: false,
             },
             TypeLieu {
                 id: "grand-port".into(),
@@ -978,6 +987,8 @@ fn contenu() -> Contenu {
                 recettes: vec![],
                 arrivages: Some(Arrivages { periode: 1.2e6, stocks: vec![(IdRessource(2), 5e5)] }),
                 escale: Some(Escale { portee: 3000.0, debit: 100.0, passages: 60.0, rail: false }),
+                atelier: None,
+                entretien: false,
             },
             TypeLieu {
                 id: "port".into(),
@@ -993,6 +1004,8 @@ fn contenu() -> Contenu {
                 recettes: vec![],
                 arrivages: None,
                 escale: None,
+                atelier: None,
+                entretien: false,
             },
             // Un port précis, aussi gardé que le grand port dont il a le nom.
             TypeLieu {
@@ -1009,6 +1022,8 @@ fn contenu() -> Contenu {
                 recettes: vec![],
                 arrivages: None,
                 escale: None,
+                atelier: None,
+                entretien: false,
             },
         ],
         sante: Some(ReglesSante { eau: IdRessource(2), ..ReglesSante::uniformes(IdRessource(5), 0.5) }),
@@ -1741,6 +1756,12 @@ fn refus() {
         |c| c.aeronefs[1].ejection.as_mut().unwrap().equipage = vec![IdUnite(0); MAX_EQUIPAGE + 1],
         |c| c.aeronefs[1].ejection.as_mut().unwrap().descente = 0.0,
         |c| c.aeronefs[0].ejection = c.aeronefs[1].ejection.clone(),
+        // Un entretien sans intervalle, sans durée, ou d'une ressource inconnue.
+        |c| c.aeronefs[0].entretien.as_mut().unwrap().intervalle = 0.0,
+        |c| c.aeronefs[0].entretien.as_mut().unwrap().travail.duree = 0.0,
+        |c| c.aeronefs[0].entretien.as_mut().unwrap().travail.cout[0].0 = IdRessource(99),
+        |c| c.lieux[0].atelier.as_mut().unwrap().postes = 0,
+        |c| c.lieux[0].atelier.as_mut().unwrap().rayon = -1.0,
         |c| c.aeronefs[1].ravitailleur.as_mut().unwrap().tuyaux = 0,
         |c| c.aeronefs[0].ravitailleur = c.aeronefs[1].ravitailleur,
         |c| c.unites[2].vehicule.as_mut().unwrap().masse = 0.0,

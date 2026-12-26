@@ -4,7 +4,7 @@
 
 use super::feu::{ecrire_option, lire_option};
 use super::{
-    Arrivages, Catalogue, Contenu, IdRecette, IdRegiment, IdRessource, IdUnite, Recette, ecrire_types, fini,
+    Arrivages, Atelier, Catalogue, Contenu, IdRecette, IdRegiment, IdRessource, IdUnite, Recette, ecrire_types, fini,
     lire_types, ressource,
 };
 use crate::codec::{Invalid, Reader, Result, Writer};
@@ -78,6 +78,10 @@ pub struct TypeLieu {
     pub arrivages: Option<Arrivages>,
     /// Un port ou une gare : les navires, ou les trains, y font escale.
     pub escale: Option<Escale>,
+    /// On y répare les véhicules, comme dans un atelier de maintenance.
+    pub atelier: Option<Atelier>,
+    /// On y fait l'[entretien](super::Entretien) des aéronefs posés dans son emprise.
+    pub entretien: bool,
 }
 
 impl TypeLieu {
@@ -120,6 +124,8 @@ impl TypeLieu {
             w.f32(x.passages);
             w.u8(u8::from(x.rail));
         });
+        ecrire_option(w, self.atelier.as_ref(), Atelier::ecrire);
+        w.u8(u8::from(self.entretien));
     }
 
     /// Lit l'objet d'identifiant `id`, après son identifiant ; `avant` : les types déjà lus. Deux types d'une
@@ -167,6 +173,7 @@ impl TypeLieu {
         let escale = lire_option(r, |r| {
             Ok(Escale { portee: positif(r)?, debit: positif(r)?, passages: positif(r)?, rail: booleen(r)? })
         })?;
+        let (atelier, entretien) = (lire_option(r, Atelier::lire)?, booleen(r)?);
         if redemarrage.is_some() && !categorie_de_centrale(categorie) {
             return Err(Invalid);
         }
@@ -189,6 +196,8 @@ impl TypeLieu {
             recettes,
             arrivages,
             escale,
+            atelier,
+            entretien,
         })
     }
 }
