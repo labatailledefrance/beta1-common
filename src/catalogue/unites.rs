@@ -93,7 +93,13 @@ pub struct TypeUnite {
     pub optique: bool,
     /// Un fantassin a un appareil respiratoire (pompier, A-06) : la fumée d'un incendie ne l'intoxique pas.
     pub respirateur: bool,
+    /// Officier ou chef d'un échelon au-dessus du groupe (D-01, A-18) : distance (m) à laquelle sa présence fait, sur
+    /// tout soldat, ce que le chef de son groupe fait sur les siens ([`ReglesSante::rayon_chef`]) ; 0 : il n'en est pas un.
+    pub commandement: f32,
 }
+
+/// Portée de commandement d'une unité au plus (m) : moins d'une demi-tile, pour ne chercher que dans les voisines.
+pub const COMMANDEMENT_MAX: f32 = 500.0;
 
 /// Armes d'une unité au plus.
 pub const MAX_ARMES_UNITE: usize = 4;
@@ -473,7 +479,7 @@ impl TypeUnite {
         if let Some(x) = self.reaffectation {
             w.u16(x.0);
         }
-        for v in [self.guidage, self.reconnaissance, self.experience] {
+        for v in [self.guidage, self.reconnaissance, self.experience, self.commandement] {
             w.f32(v);
         }
         inventaire::ecrire(w, &self.inventaire);
@@ -581,17 +587,19 @@ impl TypeUnite {
         let reaffectation = if drapeaux & 2 != 0 { Some(IdUnite(r.u16()?)) } else { None };
         let (infirmier, civil, optique) = (drapeaux & 4 != 0, drapeaux & 8 != 0, drapeaux & 16 != 0);
         let respirateur = drapeaux & 32 != 0;
-        let (guidage, reconnaissance, experience) = (fini(r)?, fini(r)?, fini(r)?);
+        let (guidage, reconnaissance, experience, commandement) = (fini(r)?, fini(r)?, fini(r)?, fini(r)?);
         let inventaire = inventaire::lire(r)?;
         let vue_de_nuit = vue::lire(r)?;
-        // Un infirmier, un civil est un fantassin, un inventaire, un respirateur est celui d'un fantassin ; drones et
-        // guidage à portée bornée. Des piles vont avec une optique ou des drones, et une optique avec la vue qui reste sans elles.
+        // Un infirmier, un civil, un officier est un fantassin, un inventaire, un respirateur est celui d'un fantassin ;
+        // drones, guidage et commandement à portée bornée. Des piles vont avec une optique ou des drones, et une optique avec la vue qui reste sans elles.
         let piles = inventaire.as_ref().is_some_and(|i| i.provisions.piles > 0.0);
         let valide = piles == (optique || reconnaissance > 0.0 && vehicule.is_none())
             && (!optique || vue_de_nuit.is_some())
-            && !((infirmier || civil || respirateur || inventaire.is_some()) && vehicule.is_some())
+            && !((infirmier || civil || respirateur || inventaire.is_some() || commandement > 0.0)
+                && vehicule.is_some())
             && (0.0..=GUIDAGE_MAX).contains(&guidage)
             && (0.0..=RECONNAISSANCE_MAX).contains(&reconnaissance)
+            && (0.0..=COMMANDEMENT_MAX).contains(&commandement)
             && (0.0..=1.0).contains(&experience);
         if !valide {
             return Err(Invalid);
@@ -616,6 +624,7 @@ impl TypeUnite {
             vue_de_nuit,
             optique,
             respirateur,
+            commandement,
         })
     }
 }

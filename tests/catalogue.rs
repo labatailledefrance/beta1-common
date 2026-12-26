@@ -319,6 +319,7 @@ fn contenu() -> Contenu {
                     stocks: vec![(IdRessource(0), 1200.0), (IdRessource(1), 3.5)],
                     aviation: vec![(IdRessource(2), 300_000.0)],
                     colons: 400,
+                    groupe: Some(0),
                 },
                 NavireInitial {
                     genre: IdNavire(0),
@@ -329,6 +330,7 @@ fn contenu() -> Contenu {
                     stocks: vec![],
                     aviation: vec![],
                     colons: 0,
+                    groupe: None,
                 },
             ],
             aeronefs: vec![AeronefInitial {
@@ -339,6 +341,7 @@ fn contenu() -> Contenu {
                 cargaison: vec![(IdRessource(2), 800.0), (IdRessource(5), 40.0)],
                 chargement: 0,
                 pont: None,
+                groupe: Some(1),
             }],
             depots: vec![DepotInitial {
                 position: Pos { tile: TileId { ix: 103, iy: 6848 }, local: [0.0, 100.0] },
@@ -538,6 +541,7 @@ fn contenu() -> Contenu {
                 vue_de_nuit: None,
                 optique: false,
                 respirateur: false,
+                commandement: 0.0,
                 abri: ABRI,
             },
             TypeUnite {
@@ -563,6 +567,7 @@ fn contenu() -> Contenu {
                 vue_de_nuit: Some(YEUX),
                 optique: true,
                 respirateur: false,
+                commandement: 0.0,
                 abri: ABRI,
             },
             TypeUnite {
@@ -620,6 +625,7 @@ fn contenu() -> Contenu {
                 vue_de_nuit: None,
                 optique: false,
                 respirateur: false,
+                commandement: 0.0,
                 abri: ABRI,
             },
         ],
@@ -1525,6 +1531,7 @@ fn aller_retour() {
     assert_eq!((d.charge_pont(83_297_306), d.charge_pont(1)), (Some(120), None));
     assert_eq!(d.charges_ponts().len(), 2);
     assert_eq!(d.id_formation("section"), Some(IdFormation(2)));
+    assert_eq!(s.constitues(), [Echelon::GroupeNaval, Echelon::Patrouille]);
     assert_eq!(d.formation(IdFormation(2)).map(|f| f.echelon), Some(Echelon::Section));
     assert!(d.formation(IdFormation(3)).is_none());
     assert_eq!([0, 1, 2, 3].map(|k| d.effectif(IdFormation(k))), [28, 3, 9, 0]);
@@ -2073,6 +2080,15 @@ fn refus() {
         |c| c.unites[0].guidage = 50_000.0,
         |c| c.unites[1].reconnaissance = 9_000.0,
         |c| c.unites[0].experience = 1.5,
+        |c| c.unites[0].commandement = -1.0,
+        |c| c.unites[0].commandement = 600.0,
+        |c| c.unites[2].commandement = 100.0,
+        // Groupes constitués : un rang sauté, un navire et un aéronef du même groupe, les patrouilles avant les groupes
+        // navals ; un modèle de formation de cet échelon.
+        |c| c.scenarios[0].aeronefs[0].groupe = Some(2),
+        |c| c.scenarios[0].aeronefs[0].groupe = Some(0),
+        |c| (c.scenarios[0].navires[0].groupe, c.scenarios[0].aeronefs[0].groupe) = (Some(1), Some(0)),
+        |c| c.formations[1].echelon = Echelon::Patrouille,
         |c| c.sante.as_mut().unwrap().stabilisation = 1.5,
         |c| c.sante.as_mut().unwrap().risque_brulure = 1.5,
         |c| c.sante.as_mut().unwrap().risque_effondrement = 1.5,

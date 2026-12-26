@@ -146,7 +146,7 @@ impl TypeFormation {
 
     /// Lit l'objet d'identifiant `id`, après son identifiant ; il désigne des objets déjà lus.
     pub(super) fn lire(r: &mut Reader<'_>, c: &Contenu, id: String) -> Result<TypeFormation> {
-        let echelon = Echelon::depuis(r.u8()?).ok_or(Invalid)?;
+        let echelon = Echelon::depuis(r.u8()?).filter(|e| e.a_terre()).ok_or(Invalid)?;
         let k = r.count()?;
         if k > MAX_EFFECTIF_FORMATION as usize {
             return Err(Invalid);

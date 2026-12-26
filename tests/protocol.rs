@@ -2197,7 +2197,8 @@ fn organigramme() {
         ServerMessage::decode(&w.buf).is_ok()
     };
     assert!(un(Echelon::Groupe as u8 | 0x20, CONSIGNE_TENIR));
-    assert!(!un(5 | 0x20, CONSIGNE_TENIR));
+    assert!(un(Echelon::GroupeNaval as u8 | 0x20, CONSIGNE_TENIR));
+    assert!(!un(7 | 0x20, CONSIGNE_TENIR));
     assert!(!un(Echelon::Groupe as u8 | 0x28, CONSIGNE_TENIR));
     assert!(!un(Echelon::Groupe as u8 | 0x20, 20));
 }
