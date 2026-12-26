@@ -290,6 +290,9 @@ pub enum GenreAlerte {
     PlafondBas = 33,
     /// La mer est trop forte (A-11) : l'engin de débarquement attend pour s'échouer, l'aéronef pour apponter.
     MerForte = 34,
+    /// L'équipage d'un avion perdu s'est éjecté : il descend en parachute, il sera à récupérer ; `unite` est le numéro de
+    /// l'avion, la position l'endroit où il touchera le sol.
+    EquipageEjecte = 35,
 }
 
 /// Priorité d'une alerte (D-04) : la plus haute se montre d'abord, et s'envoie quand elles sont trop.
@@ -305,7 +308,7 @@ pub enum Priorite {
 
 impl GenreAlerte {
     /// Tous les genres, dans l'ordre de leur code.
-    pub const TOUS: [GenreAlerte; 35] = [
+    pub const TOUS: [GenreAlerte; 36] = [
         GenreAlerte::MunitionsBasses,
         GenreAlerte::CarburantBas,
         GenreAlerte::PisteBloquee,
@@ -341,6 +344,7 @@ impl GenreAlerte {
         GenreAlerte::GroupeASec,
         GenreAlerte::PlafondBas,
         GenreAlerte::MerForte,
+        GenreAlerte::EquipageEjecte,
     ];
 
     /// Elle concerne une construction : [`AlerteVue::unite`] en est le numéro.
@@ -369,6 +373,7 @@ impl GenreAlerte {
                 | GenreAlerte::LieuSansCourant
                 | GenreAlerte::UsineArretee
                 | GenreAlerte::Arrivage
+                | GenreAlerte::EquipageEjecte
         );
         !lieu && !self.de_construction()
     }
@@ -396,7 +401,8 @@ impl GenreAlerte {
             | GenreAlerte::UsineArretee
             | GenreAlerte::ConstructionAttaquee
             | GenreAlerte::ConstructionDetruite
-            | GenreAlerte::PontDetruit => Priorite::Haute,
+            | GenreAlerte::PontDetruit
+            | GenreAlerte::EquipageEjecte => Priorite::Haute,
             GenreAlerte::BlessePsychique
             | GenreAlerte::Releve
             | GenreAlerte::Malade

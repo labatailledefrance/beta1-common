@@ -255,6 +255,8 @@ pub enum SousVoile {
     Fret(u16),
     /// Un parachutiste : cette unité (son numéro), à bord de son parachute jusqu'au sol.
     Parachutiste(u32),
+    /// Un membre de l'équipage d'un avion perdu, de ce type d'unité (indice dans le catalogue) : au sol, il en devient une.
+    Ejecte(u16),
 }
 
 /// Une plateforme de largage ou un parachutiste vus par le client : ils descendent à la verticale, dérivés par le vent.
@@ -827,6 +829,10 @@ impl Numerote for PlateformeVue {
                 w.u8(1);
                 w.varint(u64::from(unite));
             }
+            SousVoile::Ejecte(genre) => {
+                w.u8(2);
+                w.u16(genre);
+            }
         }
         w.u8(self.cap);
     }
@@ -835,6 +841,7 @@ impl Numerote for PlateformeVue {
         let charge = match r.u8()? {
             0 => SousVoile::Fret(r.u16()?),
             1 => SousVoile::Parachutiste(Varint::lire(r)?),
+            2 => SousVoile::Ejecte(r.u16()?),
             _ => return Err(Invalid),
         };
         Ok(PlateformeVue { numero, pos, hauteur, charge, cap: r.u8()? })

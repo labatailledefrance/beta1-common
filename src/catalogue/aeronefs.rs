@@ -98,6 +98,8 @@ pub struct TypeAeronef {
     pub soute: Option<SouteVehicules>,
     /// Ses passagers sautent en parachute (ordre Larguer).
     pub saut: Option<Saut>,
+    /// Sièges éjectables : son équipage le quitte avant qu'il ne s'écrase.
+    pub ejection: Option<Ejection>,
     /// Hélicoptère : il fait monter et descendre au treuil.
     pub treuil: Option<Treuil>,
     /// Hélicoptère : il emporte un véhicule léger sous élingue.
@@ -142,6 +144,49 @@ pub struct Chargement {
     pub bombe: IdBombe,
     /// Nombre, plein fait.
     pub nombre: u16,
+}
+
+/// Équipage au plus d'un aéronef à sièges éjectables.
+pub const MAX_EQUIPAGE: usize = 4;
+
+/// Sièges éjectables d'un avion : à sec, son équipage le quitte sous [`Self::hauteur`] et descend en parachute. Au sol, ce
+/// sont des unités à pied, à récupérer.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Ejection {
+    /// Ceux qui s'éjectent, de 1 à [`MAX_EQUIPAGE`], tous à pied.
+    pub equipage: Vec<IdUnite>,
+    /// Hauteur sous laquelle ils quittent l'avion perdu (m).
+    pub hauteur: f32,
+    /// Vitesse de descente sous voile (m/s).
+    pub descente: f32,
+}
+
+impl Ejection {
+    fn ecrire(&self, w: &mut Writer) {
+        w.u8(self.equipage.len() as u8);
+        for x in &self.equipage {
+            w.u16(x.0);
+        }
+        w.f32(self.hauteur);
+        w.f32(self.descente);
+    }
+
+    fn lire(r: &mut Reader<'_>, c: &Contenu) -> Result<Ejection> {
+        let n = usize::from(r.u8()?);
+        if !(1..=MAX_EQUIPAGE).contains(&n) {
+            return Err(Invalid);
+        }
+        let mut equipage = Vec::with_capacity(n);
+        for _ in 0..n {
+            let genre = IdUnite(r.u16()?);
+            if !c.unites.get(usize::from(genre.0)).is_some_and(TypeUnite::a_pied) {
+                return Err(Invalid);
+            }
+            equipage.push(genre);
+        }
+        let e = Ejection { equipage, hauteur: fini(r)?, descente: fini(r)? };
+        if e.hauteur.min(e.descente) > 0.0 { Ok(e) } else { Err(Invalid) }
+    }
 }
 
 impl TypeAeronef {
@@ -264,6 +309,7 @@ impl TypeAeronef {
         feu::ecrire_option(w, self.ecopage.as_ref(), Ecopage::ecrire);
         feu::ecrire_option(w, self.soute.as_ref(), SouteVehicules::ecrire);
         feu::ecrire_option(w, self.saut.as_ref(), Saut::ecrire);
+        feu::ecrire_option(w, self.ejection.as_ref(), Ejection::ecrire);
         feu::ecrire_option(w, self.treuil.as_ref(), Treuil::ecrire);
         feu::ecrire_option(w, self.elingue.as_ref(), Elingue::ecrire);
         feu::ecrire_option(w, self.heliportage.as_ref(), Heliportage::ecrire);
@@ -342,11 +388,13 @@ impl TypeAeronef {
             return Err(Invalid);
         }
         let (soute, saut) = (feu::lire_option(r, SouteVehicules::lire)?, feu::lire_option(r, Saut::lire)?);
+        let ejection = feu::lire_option(r, |r| Ejection::lire(r, c))?;
         let sur_place = transport::SurPlace { avion: voilure_fixe.is_some(), soute: soute.is_some(), places, vitesse };
         let (treuil, elingue, heliportage) = sur_place.lire(r, hauteur_croisiere)?;
         let (ravitailleur, perche) = (feu::lire_option(r, RavitailleurEnVol::lire)?, feu::booleen(r)?);
-        // On saute quand on a des passagers, on ravitaille depuis un avion.
-        if saut.is_some() && places == 0 || ravitailleur.is_some() && voilure_fixe.is_none() {
+        // On saute quand on a des passagers ; on ravitaille depuis un avion, et on s'en éjecte.
+        let d_avion = ravitailleur.is_some() || ejection.is_some();
+        if saut.is_some() && places == 0 || d_avion && voilure_fixe.is_none() {
             return Err(Invalid);
         }
         let (guidage, plafond, reconnaissance) = (fini(r)?, fini(r)?, fini(r)?);
@@ -380,6 +428,7 @@ impl TypeAeronef {
             ecopage,
             soute,
             saut,
+            ejection,
             treuil,
             elingue,
             heliportage,

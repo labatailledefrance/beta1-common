@@ -1610,6 +1610,7 @@ fn cargaisons_et_alertes() {
     assert!(!GenreAlerte::Vote.d_unite() && !GenreAlerte::Vote.de_construction());
     assert!(!GenreAlerte::ColonieAffamee.d_unite() && !GenreAlerte::ColonieAffamee.de_construction());
     assert!(!GenreAlerte::PocheABout.d_unite() && !GenreAlerte::PocheABout.de_construction());
+    assert!(!GenreAlerte::EquipageEjecte.d_unite() && !GenreAlerte::EquipageEjecte.de_construction());
     // Trop d'alertes : les plus pressantes restent (D-04).
     assert!(GenreAlerte::Vote.priorite() > GenreAlerte::PontDetruit.priorite());
     assert!(GenreAlerte::PontDetruit.priorite() > GenreAlerte::Releve.priorite());
@@ -1691,6 +1692,7 @@ fn munitions_en_vol() {
                 charge: SousVoile::Parachutiste(70_000),
                 cap: 0,
             },
+            PlateformeVue { numero: 4002, pos: BREST, hauteur: 900, charge: SousVoile::Ejecte(12), cap: 0 },
         ],
         batiments: vec![],
     };

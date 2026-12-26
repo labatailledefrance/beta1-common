@@ -189,12 +189,15 @@ pub struct Scenario {
     pub poches: Vec<PocheInitiale>,
 }
 
-/// Stocks partiels des lieux d'une catégorie (bases militaires, dépôts pétroliers, hôpitaux…) :
-/// le serveur pose un dépôt sur chaque lieu de cette catégorie de la publication (G-06).
+/// Stocks partiels des lieux d'une catégorie (bases militaires, dépôts pétroliers, hôpitaux…), ou d'un seul de ses types
+/// (aéroports) : le serveur pose un dépôt sur chacun de ces lieux de la publication (G-06).
 #[derive(Debug, Clone, PartialEq)]
 pub struct StocksLieux {
     /// Catégorie (indice dans [`crate::lieux::CATEGORIES`]).
     pub categorie: u8,
+    /// Type de lieu (indice dans [`Contenu::lieux`]), de cette catégorie ; `None` : tous ses lieux, sauf ceux d'un type
+    /// qui a ses propres stocks.
+    pub genre: Option<u8>,
     /// Rayon où l'on y puise (m).
     pub rayon: f32,
     /// (ressource, quantité), ressources strictement croissantes.
@@ -326,6 +329,7 @@ impl Scenario {
         w.varint(self.stocks_lieux.len() as u64);
         for x in &self.stocks_lieux {
             w.u8(x.categorie);
+            feu::ecrire_option(w, x.genre.as_ref(), |genre, w| w.u8(*genre));
             w.f32(x.rayon);
             ecrire_lots(w, &x.stocks);
         }
@@ -657,15 +661,18 @@ fn lire_stocks_lieux(r: &mut Reader<'_>, c: &Contenu) -> Result<Vec<StocksLieux>
     let mut stocks_lieux: Vec<StocksLieux> = Vec::new();
     for _ in 0..r.count()? {
         let categorie = r.u8()?;
+        let genre = feu::lire_option(r, |r| r.u8())?;
         let rayon = fini(r)?;
+        let en_est = |g: u8| c.lieux.get(usize::from(g)).is_some_and(|t| t.categorie == categorie);
         if usize::from(categorie) >= crate::lieux::CATEGORIES.len()
+            || genre.is_some_and(|g| !en_est(g))
             || rayon < 0.0
-            || stocks_lieux.last().is_some_and(|p| p.categorie >= categorie)
+            || stocks_lieux.last().is_some_and(|p| (p.categorie, p.genre) >= (categorie, genre))
         {
             return Err(Invalid);
         }
         let stocks = lire_stocks(r, c)?;
-        stocks_lieux.push(StocksLieux { categorie, rayon, stocks });
+        stocks_lieux.push(StocksLieux { categorie, genre, rayon, stocks });
     }
     Ok(stocks_lieux)
 }
