@@ -237,7 +237,7 @@ pub struct Ouvert {
 }
 
 /// Ce qu'un dépanneur a de plus qu'un autre véhicule (SYSTEMES, véhicules) : il attelle un véhicule
-/// immobilisé et le remorque.
+/// immobilisé et le remorque. Un porte-char en est un, qui a un [`Plateau`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct Depannage {
     /// Classes d'itinéraire des véhicules qu'il remorque, strictement croissantes, au moins une.
@@ -246,6 +246,19 @@ pub struct Depannage {
     pub vitesse: f32,
     /// Temps qu'il met à l'atteler (s).
     pub attelage: f32,
+    /// Porte-char : il porte le véhicule au lieu de le tirer, et en prend aussi un en état de rouler.
+    pub plateau: Option<Plateau>,
+}
+
+/// Le plateau d'un porte-char.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Plateau {
+    /// Classe d'itinéraire du porte-char, un véhicule dessus ; à vide, c'est celle de son type.
+    pub charge: IdItineraire,
+    /// Milieu du plateau, en arrière du centre du porte-char (m).
+    pub recul: f32,
+    /// Hauteur du plancher au-dessus du sol (m).
+    pub hauteur: f32,
 }
 
 /// Ce qu'un engin du génie a de plus qu'un autre véhicule (CONSTRUCTIONS.md) : il bâtit les constructions dont il
@@ -290,6 +303,12 @@ fn ecrire_depannage(w: &mut Writer, depannage: &Option<Depannage>) {
             }
             w.f32(d.vitesse);
             w.f32(d.attelage);
+            w.u8(u8::from(d.plateau.is_some()));
+            if let Some(p) = d.plateau {
+                w.u8(p.charge.0);
+                w.f32(p.recul);
+                w.f32(p.hauteur);
+            }
         }
     }
 }
@@ -312,7 +331,15 @@ fn lire_depannage(r: &mut Reader<'_>, c: &Contenu) -> Result<Option<Depannage>> 
     if vitesse <= 0.0 || attelage < 0.0 {
         return Err(Invalid);
     }
-    Ok(Some(Depannage { classes, vitesse, attelage }))
+    let plateau = match r.u8()? {
+        0 => None,
+        1 => Some(Plateau { charge: IdItineraire(r.u8()?), recul: fini(r)?, hauteur: fini(r)? }),
+        _ => return Err(Invalid),
+    };
+    if plateau.is_some_and(|p| usize::from(p.charge.0) >= c.itineraires.len() || p.recul < 0.0 || p.hauteur < 0.0) {
+        return Err(Invalid);
+    }
+    Ok(Some(Depannage { classes, vitesse, attelage, plateau }))
 }
 
 fn ecrire_travaux(w: &mut Writer, travaux: Option<Travaux>) {

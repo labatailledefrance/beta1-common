@@ -10,7 +10,7 @@ use beta1_common::catalogue::{
     IdMetier, IdNavire, IdRecette, IdRegiment, IdRessource, IdTrain, IdUnite, IdZombie, Instruction, Inventaire,
     Journee, LONGUEUR_VOITURE_MAX, LargageEau, LargageFret, LienMer, Logement, MAX_EFFECTIF_FORMATION, MAX_EQUIPAGE,
     MAX_POCHES, Metier, ModeleEpave, Motorisation, MunitionArme, NavireInitial, Obstacle, Oceans, Ouvert, PartEssence,
-    Passage, Plan, PocheInitiale, PontDuGenie, PontEnvol, Porte, Poste, Propulsion, Provisions, Ravitailleur,
+    Passage, Plan, Plateau, PocheInitiale, PontDuGenie, PontEnvol, Porte, Poste, Propulsion, Provisions, Ravitailleur,
     RavitailleurEnVol, Recette, Redemarrage, Regiment, ReglesColons, ReglesCrateres, ReglesEaux, ReglesEpaves,
     ReglesFeu, ReglesGravats, ReglesSante, Remise, RemiseEnRoute, Reparation, Repas, RoleConstruction, Saut, Scenario,
     SiteInitial, SnleInitial, Solidite, SousEtage, SouteVehicules, StocksLieux, SurchargeMaree, Terrassement, Textes,
@@ -528,7 +528,12 @@ fn contenu() -> Contenu {
                     gue: 1.2,
                     fret: Some(Fret { masse: 2000.0, volume: 6000.0, citerne: 0.0, debit: 50.0, levage: 90.0 }),
                     dotation: vec![(IdRessource(1), 2.0)],
-                    depannage: Some(Depannage { classes: vec![IdItineraire(0)], vitesse: 11.0, attelage: 60.0 }),
+                    depannage: Some(Depannage {
+                        classes: vec![IdItineraire(0)],
+                        vitesse: 11.0,
+                        attelage: 60.0,
+                        plateau: Some(Plateau { charge: IdItineraire(0), recul: 3.5, hauteur: 1.1 }),
+                    }),
                     travaux: Some(Travaux { bras: 10, consommation: 0.005 }),
                     reparation: Reparation {
                         cout: vec![(IdRessource(0), 4.0), (IdRessource(1), 800.0)],
@@ -1509,6 +1514,10 @@ fn depannage(c: &mut Contenu) -> &mut Depannage {
     c.unites[2].vehicule.as_mut().and_then(|v| v.depannage.as_mut()).unwrap()
 }
 
+fn plateau(c: &mut Contenu) -> &mut Plateau {
+    depannage(c).plateau.as_mut().unwrap()
+}
+
 #[test]
 fn refus() {
     let cas: &[fn(&mut Contenu)] = &[
@@ -1552,6 +1561,9 @@ fn refus() {
         |c| depannage(c).classes = vec![IdItineraire(0), IdItineraire(0)],
         |c| depannage(c).vitesse = 0.0,
         |c| depannage(c).attelage = -1.0,
+        |c| plateau(c).charge = IdItineraire(9),
+        |c| plateau(c).recul = -1.0,
+        |c| plateau(c).hauteur = f32::NAN,
         // Engin du génie, fossé et talus : flancs plus larges que lui, empilé, ou franchissable.
         |c| c.unites[2].vehicule.as_mut().unwrap().fret = None,
         // Aucune place pour son conducteur.
