@@ -343,4 +343,7 @@ fn sections_diverses() {
 
     assert_eq!(tile::codes::commune_insee(tile::codes::commune_code("2B033")), "2B033");
     assert_eq!(tile::codes::commune_insee(tile::codes::commune_code("01004")), "01004");
+    // Saint-Denis de La Réunion ; ni Lille, ni Ajaccio, ni Bastia.
+    let outre_mer = |insee: &str| tile::codes::outre_mer(tile::codes::commune_code(insee));
+    assert_eq!(["97411", "59350", "2A004", "2B033"].map(outre_mer), [true, false, false, false]);
 }

@@ -167,6 +167,11 @@ pub fn commune_code(insee: &str) -> u32 {
     }
 }
 
+/// La commune de ce code ([`commune_code`]) est outre-mer (`971…` à `976…`) ; ceux de Corse viennent bien après.
+pub fn outre_mer(code: u32) -> bool {
+    (97_000..98_000).contains(&code)
+}
+
 /// Code INSEE d'un code numérique ([`commune_code`] à l'envers).
 pub fn commune_insee(code: u32) -> String {
     match code {

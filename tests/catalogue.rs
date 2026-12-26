@@ -546,6 +546,7 @@ fn contenu() -> Contenu {
                 vehicule: Some(Motorisation {
                     places: 9,
                     conducteur: true,
+                    soins: false,
                     ouvert: Some(Ouvert { equipage: 0 }),
                     tireurs: 2,
                     carburant: IdRessource(2),
@@ -1669,6 +1670,8 @@ fn refus() {
         // Un passager le conduit, et il a un équipage ; ni l'un ni l'autre ; plus de tireurs que de passagers.
         |c| c.unites[2].vehicule.as_mut().unwrap().ouvert = Some(Ouvert { equipage: 2 }),
         |c| c.unites[2].vehicule.as_mut().unwrap().conducteur = false,
+        // Personne à son bord pour soigner : un de ses passagers le conduit.
+        |c| c.unites[2].vehicule.as_mut().unwrap().soins = true,
         |c| c.unites[2].vehicule.as_mut().unwrap().tireurs = 10,
         // Un carburant de secours inconnu, ou le même.
         |c| c.unites[2].vehicule.as_mut().unwrap().secours = Some(IdRessource(6)),
@@ -2254,6 +2257,21 @@ fn obus_eclairant() {
         f(&mut c);
         assert!(Catalogue::new(c).is_err(), "cas {k}");
     }
+}
+
+#[test]
+fn un_vehicule_sanitaire_a_un_equipage_et_des_places() {
+    let avec = |f: &dyn Fn(&mut Motorisation)| {
+        let mut c = contenu();
+        let v = c.unites[2].vehicule.as_mut().unwrap();
+        (v.conducteur, v.ouvert, v.soins) = (false, None, true);
+        f(v);
+        Catalogue::new(c)
+    };
+    let lu = Catalogue::decode(avec(&|_| {}).unwrap().octets()).unwrap();
+    let v = lu.unites()[2].vehicule.as_ref().unwrap();
+    assert_eq!((v.soins, v.conducteur, v.places), (true, false, 9));
+    assert!(avec(&|v| (v.places, v.tireurs) = (0, 0)).is_err(), "personne à soigner");
 }
 
 #[test]
