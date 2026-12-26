@@ -6,7 +6,7 @@ use beta1_common::catalogue::{
     BatimentAjoute, BatimentDesigne, Batiments, CanonNaval, Cargaison, Catalogue, Categorie, Charge, ChargePont,
     Chargement, Chute, ClasseBatiment, ClasseItineraire, ConstructionInitiale, Contenance, Contenu, Depannage,
     DepotInitial, Dotation, Echelon, Eclairage, Eclats, Ecopage, Ejection, Electrique, ElementFormation, ElementPlan,
-    Elingue, Emballages, Emplacement, Emploi, Engin, EnginNeuf, Entretien, Escale, Essence, Extinction,
+    Elingue, Emballages, Emplacement, Emploi, Engin, EnginNeuf, Entretien, Escale, Essence, Extinction, Fleuve,
     FormationInitiale, Fret, Fusee, Gabarit, GroupeElectrogene, GroupeInitial, Groupes, Heliportage, Hopital,
     IdAeronef, IdArme, IdBombe, IdCombustible, IdConstruction, IdFormation, IdItineraire, IdMetier, IdNavire,
     IdRecette, IdRegiment, IdRessource, IdTrain, IdUnite, IdZombie, Instruction, Inventaire, Journee,
@@ -990,6 +990,11 @@ fn contenu() -> Contenu {
             source: TileId { ix: 124, iy: 6830 },
             tiles: vec![TileId { ix: 143, iy: 6830 }, TileId { ix: 143, iy: 6831 }, TileId { ix: 144, iy: 6830 }],
         }],
+        fleuves: vec![Fleuve {
+            id: "loire".into(),
+            profondeur: 800,
+            tiles: vec![TileId { ix: 310, iy: 6700 }, TileId { ix: 311, iy: 6700 }],
+        }],
         surcharges_batiments: vec![SurchargeBatiments {
             id: "monuments".into(),
             batiments: Batiments {
@@ -1526,6 +1531,7 @@ fn aller_retour() {
     assert!(e.emplacement.unwrap().gabarit.accueille(avion));
     assert!(!Gabarit::Chasseur.accueille(Gabarit::GrosPorteur));
     assert_eq!(d.surcharges_marees()[0].tiles.len(), 3);
+    assert_eq!((d.fleuves()[0].profondeur, d.fleuves()[0].tiles.len()), (800, 2));
     // Ce que les mods changent aux bâtiments, puis le scénario.
     assert_eq!(d.batiments_changes(None).count(), 1);
     let changes: Vec<&Batiments> = d.batiments_changes(Some(s)).collect();
@@ -1967,6 +1973,10 @@ fn refus() {
         },
         |c| c.surcharges_marees.push(SurchargeMaree { id: "z".into(), ..c.surcharges_marees[0].clone() }),
         |c| c.surcharges_marees[0].tiles.reverse(),
+        // Fleuve : à sec, sans tile, ses tiles en désordre.
+        |c| c.fleuves[0].profondeur = 0,
+        |c| c.fleuves[0].tiles.clear(),
+        |c| c.fleuves[0].tiles.reverse(),
         // Bâtiments : non triés, deux fois le même, des dégâts nuls ; un ajout au contour croisé, sans hauteur ni
         // étage, la porte sur un côté qu'il n'a pas, d'une nature inconnue.
         |c| c.surcharges_batiments[0].batiments.supprimes.reverse(),
