@@ -85,6 +85,7 @@
 use crate::codec::format::*;
 use crate::codec::{Codec, Format, Invalid, Reader, Result, Writer, codec_enum, codec_struct};
 use crate::geo::{Pos, TERRITOIRES, TileId};
+pub use crate::geo::{cap_octet, cap_radians};
 
 mod unites;
 pub use unites::*;
@@ -200,12 +201,6 @@ fn varint_len(mut v: u64) -> usize {
         n += 1;
     }
     n
-}
-
-/// Cap en 1/256 de tour.
-pub fn cap_octet(radians: f32) -> u8 {
-    let tour = radians.rem_euclid(std::f32::consts::TAU) / std::f32::consts::TAU;
-    (tour * 256.0).round() as u32 as u8
 }
 
 /// Raison d'un rejet.

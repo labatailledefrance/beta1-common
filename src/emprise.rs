@@ -6,10 +6,8 @@
 //! fantôme aux constructions voisines et prévoir ce que le serveur acceptera. Même
 //! code des deux côtés : même réponse.
 
-use std::f32::consts::TAU;
-
 use crate::catalogue::TypeConstruction;
-use crate::geo::{Pos, TileId};
+use crate::geo::{Pos, TileId, cap_radians};
 use crate::tile::sections::GRID;
 
 /// Côté d'une case de la grille des tiles (m).
@@ -45,7 +43,7 @@ impl Emprise {
     /// Emprise d'un élément de `longueur` × `largeur`, centré en `centre`, son axe au cap
     /// `cap` (1/256 de tour depuis l'est, sens direct).
     pub fn new(centre: Pos, cap: u8, longueur: f32, largeur: f32) -> Emprise {
-        let a = f32::from(cap) / 256.0 * TAU;
+        let a = cap_radians(cap);
         // libm : même axe au client (Linux, Windows, macOS) et au serveur.
         Emprise { centre, axe: [libm::cosf(a), libm::sinf(a)], demi: [longueur / 2.0, largeur / 2.0] }
     }

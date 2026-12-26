@@ -1,5 +1,7 @@
 //! Positions (C-01) : tile de 1 km + position locale f32 centrée (±500 m).
-//! Aucune position absolue en f32, ni en simulation, ni dans le protocole.
+//! Aucune position absolue en f32, ni en simulation, ni dans le protocole. Un cap y tient sur un octet.
+
+use std::f32::consts::TAU;
 
 /// Une tile est (zone de projection, ix, iy). La zone est portée par `ix`, en
 /// bandes de [`ZONE_STRIDE`] tiles : deux zones sont toujours à des milliers de
@@ -93,5 +95,32 @@ impl Pos {
     pub fn distance(self, o: Pos) -> f32 {
         let v = self.vector_to(o);
         (v[0] * v[0] + v[1] * v[1]).sqrt()
+    }
+}
+
+/// Cap (1/256 de tour depuis l'est, sens direct) d'un angle en radians.
+pub fn cap_octet(radians: f32) -> u8 {
+    let tour = radians.rem_euclid(TAU) / TAU;
+    (tour * 256.0).round() as u32 as u8
+}
+
+/// Angle (rad, dans [0, 2π[) d'un cap : l'inverse de [`cap_octet`].
+pub fn cap_radians(cap: u8) -> f32 {
+    f32::from(cap) / 256.0 * TAU
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn caps() {
+        for cap in 0..=u8::MAX {
+            assert_eq!(cap_octet(cap_radians(cap)), cap);
+        }
+        assert_eq!((cap_radians(0), cap_radians(64)), (0.0, std::f32::consts::FRAC_PI_2));
+        // Un tour de plus ou de moins, un rien sous un tour entier : le même cap.
+        assert_eq!([TAU + 0.1, 0.1 - TAU, 0.1].map(cap_octet), [4; 3]);
+        assert_eq!(cap_octet(-1e-4), 0);
     }
 }

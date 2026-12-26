@@ -11,7 +11,7 @@
 //! Hors du fingerprint du protocole : il a sa propre version ([`FORMAT`]).
 //! Ordre de l'encodage : mods, ressources, emballages, zombies, itinéraires, armes, bombes, combustibles,
 //! essences d'arbres, peuplements, ouvrages d'art, unités, aéronefs, constructions, régiments, formations, scénarios, surcharges de marée, règles
-//! de santé, règles du feu, des gravats, des cratères, des colons, camps d'entraînement, textes ; chaque liste ne renvoie qu'à celles d'avant (sauf la réaffectation d'un type
+//! de santé, règles du feu, des bâtiments, des gravats, des cratères, des colons, camps d'entraînement, textes ; chaque liste ne renvoie qu'à celles d'avant (sauf la réaffectation d'un type
 //! d'unité, qui peut viser n'importe quel type, et les subordonnées d'une formation, n'importe
 //! quelle formation d'un échelon plus petit). Décodage strict :
 //! identifiants valides et triés, indices dans les bornes, réels finis ; une
@@ -25,6 +25,7 @@ mod aeronefs;
 mod arbres;
 mod armes;
 mod bassins;
+mod batiments;
 mod bombes;
 mod colons;
 mod combustibles;
@@ -60,6 +61,7 @@ pub use aeronefs::*;
 pub use arbres::{Chute, Essence, PartEssence, SousEtage, TypeEssence, TypePeuplement};
 pub use armes::*;
 pub use bassins::{Acces, Bassin};
+pub use batiments::{CLASSES_BATIMENTS, ClasseBatiment, ReglesBatiments};
 pub use bombes::{ArmeNucleaire, Balistique, Charge, Eclats, IdBombe, MAX_TETES, TypeBombe};
 pub use colons::{Journee, ReglesColons};
 pub use combustibles::TypeCombustible;
@@ -92,7 +94,7 @@ pub use vue::VueDeNuit;
 pub use crate::identifiant::identifiant_valide;
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 90;
+pub const FORMAT: u8 = 91;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Indice d'une ressource dans le catalogue.
@@ -342,6 +344,8 @@ pub struct Contenu {
     pub sante: Option<ReglesSante>,
     /// Règles du feu (le serveur exige qu'un mod les donne).
     pub feu: Option<ReglesFeu>,
+    /// Règles des bâtiments ; sans elles, rien ne les abîme ni ne les brûle.
+    pub batiments: Option<ReglesBatiments>,
     /// Règles des gravats (le serveur les exige d'un mod qui les déblaie).
     pub gravats: Option<ReglesGravats>,
     /// Règles des cratères (le serveur les exige d'un mod dont une arme en creuse).
@@ -608,6 +612,10 @@ impl Catalogue {
     /// Règles du feu, si un mod les donne.
     pub fn feu(&self) -> Option<&ReglesFeu> {
         self.contenu.feu.as_ref()
+    }
+    /// Règles des bâtiments, si un mod les donne.
+    pub fn batiments(&self) -> Option<&ReglesBatiments> {
+        self.contenu.batiments.as_ref()
     }
     /// Règles des gravats, si un mod les donne.
     pub fn gravats(&self) -> Option<&ReglesGravats> {
@@ -888,6 +896,7 @@ fn encode(c: &Contenu) -> Vec<u8> {
         }
     }
     feu::ecrire_option(&mut w, c.feu.as_ref(), ReglesFeu::ecrire);
+    feu::ecrire_option(&mut w, c.batiments.as_ref(), ReglesBatiments::ecrire);
     feu::ecrire_option(&mut w, c.gravats.as_ref(), ReglesGravats::ecrire);
     feu::ecrire_option(&mut w, c.crateres.as_ref(), ReglesCrateres::ecrire);
     feu::ecrire_option(&mut w, c.eaux.as_ref(), ReglesEaux::ecrire);
@@ -1103,6 +1112,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
         return Err(Invalid);
     }
     c.feu = feu::lire_option(&mut r, ReglesFeu::lire)?;
+    c.batiments = feu::lire_option(&mut r, ReglesBatiments::lire)?;
     c.gravats = feu::lire_option(&mut r, ReglesGravats::lire)?;
     c.crateres = feu::lire_option(&mut r, ReglesCrateres::lire)?;
     c.eaux = feu::lire_option(&mut r, ReglesEaux::lire)?;

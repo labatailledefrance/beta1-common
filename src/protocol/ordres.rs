@@ -79,7 +79,7 @@ impl Patrouille {
                 self.centre.offset([r * a.cos(), r * a.sin()])
             }
             Forme::Huit => {
-                let axe = f32::from(self.axe) / 256.0 * tau;
+                let axe = cap_radians(self.axe);
                 let (ux, uy) = (axe.cos(), axe.sin());
                 // Repère du huit : x le long de l'axe, y à sa gauche.
                 let (x, y) = if s < 0.5 {

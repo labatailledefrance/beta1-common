@@ -398,7 +398,7 @@ impl Plan {
     /// (type, centre, cap, niveau), dans l'ordre du plan. Même calcul au client et au serveur
     /// (`libm`).
     pub fn poser(&self, pivot: Pos, tour: u8) -> Vec<(IdConstruction, Pos, u8, u8)> {
-        let a = f32::from(tour) / 256.0 * std::f32::consts::TAU;
+        let a = crate::geo::cap_radians(tour);
         let (c, s) = (libm::cosf(a), libm::sinf(a));
         self.elements
             .iter()
