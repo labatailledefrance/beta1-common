@@ -42,6 +42,7 @@ mod gravats;
 mod instruction;
 mod inventaire;
 mod lieux;
+mod marche;
 mod metiers;
 mod navires;
 mod oceans;
@@ -78,6 +79,7 @@ pub use gravats::ReglesGravats;
 pub use instruction::Instruction;
 pub use inventaire::{Contenance, Inventaire, Provisions, Repas};
 pub use lieux::{Escale, Groupes, Redemarrage, TypeLieu};
+pub use marche::ReglesMarche;
 pub use metiers::{Emploi, IdMetier, Metier};
 pub use navires::*;
 pub use oceans::{Jambe, LienMer, MAX_PASSAGES, Oceans, Passage, Porte};
@@ -94,7 +96,7 @@ pub use vue::VueDeNuit;
 pub use crate::identifiant::identifiant_valide;
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 92;
+pub const FORMAT: u8 = 93;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Indice d'une ressource dans le catalogue.
@@ -354,6 +356,8 @@ pub struct Contenu {
     pub eaux: Option<ReglesEaux>,
     /// Règles des épaves ; sans elles, les routes sont vides.
     pub epaves: Option<ReglesEpaves>,
+    /// Règles de la marche motorisée ; sans elles, on va partout à pied, sauf ordre d'embarquer.
+    pub marche: Option<ReglesMarche>,
     /// Règles des colons (le serveur les exige d'un scénario qui en embarque).
     pub colons: Option<ReglesColons>,
     /// Passages de la haute mer (G-01) ; sans eux, un navire ne quitte pas son territoire.
@@ -633,6 +637,10 @@ impl Catalogue {
     pub fn epaves(&self) -> Option<&ReglesEpaves> {
         self.contenu.epaves.as_ref()
     }
+    /// Règles de la marche motorisée, si un mod les donne.
+    pub fn marche(&self) -> Option<&ReglesMarche> {
+        self.contenu.marche.as_ref()
+    }
     /// Règles des colons, si un mod les donne.
     pub fn colons(&self) -> Option<&ReglesColons> {
         self.contenu.colons.as_ref()
@@ -901,6 +909,7 @@ fn encode(c: &Contenu) -> Vec<u8> {
     feu::ecrire_option(&mut w, c.crateres.as_ref(), ReglesCrateres::ecrire);
     feu::ecrire_option(&mut w, c.eaux.as_ref(), ReglesEaux::ecrire);
     feu::ecrire_option(&mut w, c.epaves.as_ref(), ReglesEpaves::ecrire);
+    feu::ecrire_option(&mut w, c.marche.as_ref(), ReglesMarche::ecrire);
     feu::ecrire_option(&mut w, c.colons.as_ref(), ReglesColons::ecrire);
     feu::ecrire_option(&mut w, c.oceans.as_ref(), Oceans::ecrire);
     w.varint(c.textes.len() as u64);
@@ -1117,6 +1126,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
     c.crateres = feu::lire_option(&mut r, ReglesCrateres::lire)?;
     c.eaux = feu::lire_option(&mut r, ReglesEaux::lire)?;
     c.epaves = feu::lire_option(&mut r, |r| ReglesEpaves::lire(r, &c))?;
+    c.marche = feu::lire_option(&mut r, ReglesMarche::lire)?;
     c.colons = feu::lire_option(&mut r, |r| ReglesColons::lire(r, &c))?;
     c.oceans = feu::lire_option(&mut r, Oceans::lire)?;
     // Un civil mange les vivres des colons.

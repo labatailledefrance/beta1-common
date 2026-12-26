@@ -45,6 +45,9 @@ pub struct ReglesBatiments {
     pub portee_contagion: f32,
     /// Chance, toutes les 30 s, que la végétation ou un objet en feu contre ses murs l'allume, dans [0, 1].
     pub vegetation: f32,
+    /// Chance qu'une arme incendiaire (bombe, lance-flammes, grenade) allume un bâtiment dont elle atteint les murs, dans
+    /// [0, 1].
+    pub incendiaire: f32,
 }
 
 impl ClasseBatiment {
@@ -79,7 +82,7 @@ impl ReglesBatiments {
         for c in &self.classes {
             c.ecrire(w);
         }
-        let voisins = [self.contagion, self.ecart_contagion, self.portee_contagion, self.vegetation];
+        let voisins = [self.contagion, self.ecart_contagion, self.portee_contagion, self.vegetation, self.incendiaire];
         for x in [self.ecart, self.eventres, self.effondres].into_iter().chain(voisins) {
             w.f32(x);
         }
@@ -99,8 +102,9 @@ impl ReglesBatiments {
             ecart_contagion: fini(r)?,
             portee_contagion: fini(r)?,
             vegetation: fini(r)?,
+            incendiaire: fini(r)?,
         };
-        let parts = [x.eventres, x.effondres, x.contagion, x.vegetation];
+        let parts = [x.eventres, x.effondres, x.contagion, x.vegetation, x.incendiaire];
         let valide = (0.0..=1.0).contains(&x.ecart)
             && parts.iter().all(|p| (0.0..=1.0).contains(p))
             && x.ecart_contagion > 0.0
@@ -124,6 +128,7 @@ mod tests {
         ecart_contagion: 6.0,
         portee_contagion: 40.0,
         vegetation: 0.25,
+        incendiaire: 0.6,
     };
 
     fn relire(x: &ReglesBatiments) -> Result<ReglesBatiments> {
@@ -151,6 +156,7 @@ mod tests {
             ReglesBatiments { contagion: 1.1, ..REGLES },
             ReglesBatiments { ecart_contagion: 0.0, ..REGLES },
             ReglesBatiments { vegetation: f32::NAN, ..REGLES },
+            ReglesBatiments { incendiaire: 1.2, ..REGLES },
         ] {
             assert_eq!(relire(&faux), Err(Invalid), "{faux:?}");
         }
