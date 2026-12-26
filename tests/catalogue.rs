@@ -14,12 +14,12 @@ use beta1_common::catalogue::{
     MAX_EQUIPAGE, MAX_POCHES, Metier, ModeleEpave, Motorisation, MunitionArme, NavireInitial, Obstacle, Oceans, Ouvert,
     PartEssence, Passage, Plan, Plateau, PocheInitiale, PontDuGenie, PontEnvol, Porte, Poste, Propulsion, Provisions,
     Ravitailleur, RavitailleurEnVol, Recette, Redemarrage, Regiment, ReglesBatiments, ReglesColons, ReglesCrateres,
-    ReglesEaux, ReglesEpaves, ReglesFeu, ReglesGravats, ReglesSante, Remise, RemiseEnRoute, Reparation, Repas,
-    RoleConstruction, Saut, Scenario, SiteInitial, SnleInitial, Solidite, SousEtage, SouteVehicules, StocksLieux,
-    SurchargeBatiments, SurchargeMaree, Terrassement, Textes, TirIndirect, Traitement, TraitementEau, Travaux, Treuil,
-    TronconDePiste, TypeAeronef, TypeArme, TypeBombe, TypeCombustible, TypeConstruction, TypeConteneur, TypeEmballage,
-    TypeEssence, TypeFormation, TypeLieu, TypeNavire, TypeOuvrage, TypePeuplement, TypeRessource, TypeTrain, TypeUnite,
-    TypeZombie, UniteCompte, VoilureFixe, Voiture, VueDeNuit,
+    ReglesEaux, ReglesEpaves, ReglesFeu, ReglesGravats, ReglesMarche, ReglesSante, Remise, RemiseEnRoute, Reparation,
+    Repas, RoleConstruction, Saut, Scenario, SiteInitial, SnleInitial, Solidite, SousEtage, SouteVehicules,
+    StocksLieux, SurchargeBatiments, SurchargeMaree, Terrassement, Textes, TirIndirect, Traitement, TraitementEau,
+    Travaux, Treuil, TronconDePiste, TypeAeronef, TypeArme, TypeBombe, TypeCombustible, TypeConstruction,
+    TypeConteneur, TypeEmballage, TypeEssence, TypeFormation, TypeLieu, TypeNavire, TypeOuvrage, TypePeuplement,
+    TypeRessource, TypeTrain, TypeUnite, TypeZombie, UniteCompte, VoilureFixe, Voiture, VueDeNuit,
 };
 use beta1_common::emprise::{Emprise, genent};
 use beta1_common::geo::{Pos, TileId};
@@ -35,6 +35,7 @@ const ABRI: Abri = Abri { menace: 1.0, rayon_menace: 60.0, pertes: 0.5, portee: 
 const GRAVATS: ReglesGravats = ReglesGravats { etalement: 0.3, hauteur: 1.5, cout: 40 };
 /// Règles des cratères (B-05).
 const EAUX: ReglesEaux = ReglesEaux { gue: 6.0, allure: 0.4 };
+const MARCHE: ReglesMarche = ReglesMarche { a_pied: 500.0, rayon: 150.0, attente: 90.0, renoncement: 120.0 };
 
 /// Règles des épaves (B-05), avec un seul modèle.
 fn epaves() -> ReglesEpaves {
@@ -80,6 +81,7 @@ const BATIMENTS: ReglesBatiments = ReglesBatiments {
     ecart_contagion: 6.0,
     portee_contagion: 40.0,
     vegetation: 0.25,
+    incendiaire: 0.6,
 };
 const CRATERES: ReglesCrateres = ReglesCrateres { profondeur: 0.4, levre: 0.1, etendue: 1.6, bande: 12.0 };
 /// Règles des colons (A-15).
@@ -1043,6 +1045,7 @@ fn contenu() -> Contenu {
         crateres: Some(CRATERES),
         eaux: Some(EAUX),
         epaves: Some(epaves()),
+        marche: Some(MARCHE),
         colons: Some(COLONS),
         oceans: Some(oceans()),
         // Un port, plus gardé s'il est de commerce, tenu par la légion seule ; un camp d'entraînement.
@@ -1489,7 +1492,7 @@ fn aller_retour() {
     assert_eq!(d.constructions()[2].obstacle, Obstacle { cout: 4, traversee: Some(0.2), porte: false });
     assert_eq!([0, 1, 2].map(|k| d.constructions()[k].depot), [None, Some(40.0), None]);
     assert_eq!([0, 1, 2].map(|k| d.constructions()[k].terrassement), [Some(TRANCHEE), None, None]);
-    assert_eq!((d.eaux(), d.epaves()), (Some(&EAUX), Some(&epaves())));
+    assert_eq!((d.eaux(), d.epaves(), d.marche()), (Some(&EAUX), Some(&epaves()), Some(&MARCHE)));
     // Une personne vaut un bâtisseur ; un engin du génie, plusieurs.
     assert_eq!([0, 2].map(|k| d.unite(IdUnite(k)).map(|u| u.bras())), [Some(1), Some(10)]);
     // Franchissable et plus haute que l'œil, elle passe par-dessus les autres : plus rien ne se gêne.
@@ -1771,6 +1774,7 @@ fn refus() {
         |c| c.crateres = Some(ReglesCrateres { etendue: 1.0, ..CRATERES }),
         |c| c.eaux = Some(ReglesEaux { gue: -1.0, ..EAUX }),
         |c| c.eaux = Some(ReglesEaux { allure: 0.0, ..EAUX }),
+        |c| c.marche = Some(ReglesMarche { a_pied: 0.0, ..MARCHE }),
         // Épaves les unes sur les autres, part de plus d'une, sans modèle, d'une ressource inconnue.
         |c| c.epaves = Some(ReglesEpaves { ecart: 1.0, ..epaves() }),
         |c| c.epaves = Some(ReglesEpaves { parts: [1.5; 6], ..epaves() }),

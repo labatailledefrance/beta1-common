@@ -415,11 +415,13 @@ pub enum Tache {
     RemettreEnRoute = 17,
     /// Monte à une tour de guet, ou y est postée.
     Poster = 18,
+    /// Attend ceux qui montent à son bord, ou qui en descendent (D-01).
+    AttendrePassagers = 19,
 }
 
 impl Tache {
     /// Toutes, dans l'ordre de leur octet.
-    pub const TOUTES: [Tache; 19] = [
+    pub const TOUTES: [Tache; 20] = [
         Tache::Tenir,
         Tache::Rejoindre,
         Tache::Embarquer,
@@ -439,6 +441,7 @@ impl Tache {
         Tache::Instruire,
         Tache::RemettreEnRoute,
         Tache::Poster,
+        Tache::AttendrePassagers,
     ];
 }
 
