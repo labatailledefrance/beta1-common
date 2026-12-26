@@ -45,6 +45,8 @@ pub struct TypeNavire {
     /// Stocks qu'il porte au plus dans ses cales (kg) : d'un port à l'autre (D-03) ou, pour un engin de débarquement,
     /// d'un navire à la grève ; 0 : aucun.
     pub charge: f32,
+    /// Ce que ces cales prennent.
+    pub cargaison: Cargaison,
     /// Pont d'envol, s'il en a un : des hélicoptères s'y posent et s'y ravitaillent.
     pub pont: Option<PontEnvol>,
     /// Hauteur des vagues (m) au-delà de laquelle un engin de débarquement ne s'échoue plus, et rien n'apponte plus sur ce
@@ -60,6 +62,38 @@ pub struct TypeNavire {
     pub hauteur_tir: f32,
     /// Ravitailleur : il refait les pleins des autres à la mer, de ce qu'il a dans ses cales.
     pub ravitailleur: Option<Ravitailleur>,
+}
+
+/// Ce que prennent les cales d'un navire.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
+pub enum Cargaison {
+    /// Tout : des soutes et des cales, ou des citernes et des conteneurs sur le pont.
+    #[default]
+    Mixte = 0,
+    /// Des liquides en vrac seulement : un pétrolier.
+    Liquide = 1,
+    /// Tout sauf eux : un vraquier, un porte-conteneurs.
+    Seche = 2,
+}
+
+impl Cargaison {
+    /// Elles prennent une ressource comptée en `unite`.
+    pub fn prend(self, unite: UniteCompte) -> bool {
+        match self {
+            Cargaison::Mixte => true,
+            Cargaison::Liquide => unite == UniteCompte::Litre,
+            Cargaison::Seche => unite != UniteCompte::Litre,
+        }
+    }
+
+    fn lire(r: &mut Reader<'_>) -> Result<Cargaison> {
+        match r.u8()? {
+            0 => Ok(Cargaison::Mixte),
+            1 => Ok(Cargaison::Liquide),
+            2 => Ok(Cargaison::Seche),
+            _ => Err(Invalid),
+        }
+    }
 }
 
 /// Moteurs d'un navire, et ce qu'ils brûlent.
@@ -136,6 +170,7 @@ impl TypeNavire {
             w.u16(v);
         }
         w.u8(u8::from(self.embarcation));
+        w.u8(self.cargaison as u8);
         match &self.pont {
             None => w.u8(0),
             Some(p) => {
@@ -180,6 +215,7 @@ impl TypeNavire {
             1 => true,
             _ => return Err(Invalid),
         };
+        let cargaison = Cargaison::lire(r)?;
         if vitesse <= 0.0
             || virage <= 0.0
             || tirant_eau < 0.0
@@ -252,6 +288,7 @@ impl TypeNavire {
             portee_bruit,
             chargement,
             charge,
+            cargaison,
             pont,
             mer,
             propulsion,

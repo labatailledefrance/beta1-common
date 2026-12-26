@@ -50,6 +50,7 @@ mod tests {
             regiments: vec![],
             batisseurs_min: 1,
             duree: 60.0,
+            remblai: 0.0,
             portee_materiaux: 0.0,
             franchissable: false,
             terrassement: Some(Terrassement { creuse, flanc: 1.0 }),

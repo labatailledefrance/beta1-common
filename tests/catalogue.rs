@@ -1,18 +1,19 @@
 //! Catalogue compilé : aller-retour, hash, refus du décodage strict.
 
+use beta1_common::assise::Assise;
 use beta1_common::catalogue::{
     Abri, Acces, AeronefInitial, ArmeDeBord, ArmeNucleaire, ArmeServie, Arrivages, Atelier, Balistique, Bassin,
-    BatimentAjoute, BatimentDesigne, Batiments, CanonNaval, Catalogue, Categorie, Charge, ChargePont, Chargement,
-    Chute, ClasseItineraire, ConstructionInitiale, Contenance, Contenu, Depannage, DepotInitial, Dotation, Echelon,
-    Eclairage, Eclats, Ecopage, Ejection, Electrique, ElementFormation, ElementPlan, Elingue, Emballages, Emplacement,
-    Emploi, Engin, EnginNeuf, Entretien, Escale, Essence, Extinction, FormationInitiale, Fret, Fusee, Gabarit,
-    GroupeElectrogene, GroupeInitial, Groupes, Heliportage, Hopital, IdAeronef, IdArme, IdBombe, IdCombustible,
-    IdConstruction, IdFormation, IdItineraire, IdMetier, IdNavire, IdRecette, IdRegiment, IdRessource, IdTrain,
-    IdUnite, IdZombie, Instruction, Inventaire, Journee, LONGUEUR_VOITURE_MAX, LargageEau, LargageFret, LienMer,
-    LieuInitial, Logement, MAX_EFFECTIF_FORMATION, MAX_EQUIPAGE, MAX_POCHES, Metier, ModeleEpave, Motorisation,
-    MunitionArme, NavireInitial, Obstacle, Oceans, Ouvert, PartEssence, Passage, Plan, Plateau, PocheInitiale,
-    PontDuGenie, PontEnvol, Porte, Poste, Propulsion, Provisions, Ravitailleur, RavitailleurEnVol, Recette,
-    Redemarrage, Regiment, ReglesColons, ReglesCrateres, ReglesEaux, ReglesEpaves, ReglesFeu, ReglesGravats,
+    BatimentAjoute, BatimentDesigne, Batiments, CanonNaval, Cargaison, Catalogue, Categorie, Charge, ChargePont,
+    Chargement, Chute, ClasseItineraire, ConstructionInitiale, Contenance, Contenu, Depannage, DepotInitial, Dotation,
+    Echelon, Eclairage, Eclats, Ecopage, Ejection, Electrique, ElementFormation, ElementPlan, Elingue, Emballages,
+    Emplacement, Emploi, Engin, EnginNeuf, Entretien, Escale, Essence, Extinction, FormationInitiale, Fret, Fusee,
+    Gabarit, GroupeElectrogene, GroupeInitial, Groupes, Heliportage, Hopital, IdAeronef, IdArme, IdBombe,
+    IdCombustible, IdConstruction, IdFormation, IdItineraire, IdMetier, IdNavire, IdRecette, IdRegiment, IdRessource,
+    IdTrain, IdUnite, IdZombie, Instruction, Inventaire, Journee, LONGUEUR_VOITURE_MAX, LargageEau, LargageFret,
+    LienMer, LieuInitial, Logement, MAX_EFFECTIF_FORMATION, MAX_EQUIPAGE, MAX_POCHES, Metier, ModeleEpave,
+    Motorisation, MunitionArme, NavireInitial, Obstacle, Oceans, Ouvert, PartEssence, Passage, Plan, Plateau,
+    PocheInitiale, PontDuGenie, PontEnvol, Porte, Poste, Propulsion, Provisions, Ravitailleur, RavitailleurEnVol,
+    Recette, Redemarrage, Regiment, ReglesColons, ReglesCrateres, ReglesEaux, ReglesEpaves, ReglesFeu, ReglesGravats,
     ReglesSante, Remise, RemiseEnRoute, Reparation, Repas, RoleConstruction, Saut, Scenario, SiteInitial, SnleInitial,
     Solidite, SousEtage, SouteVehicules, StocksLieux, SurchargeBatiments, SurchargeMaree, Terrassement, Textes,
     TirIndirect, Traitement, TraitementEau, Travaux, Treuil, TronconDePiste, TypeAeronef, TypeArme, TypeBombe,
@@ -800,6 +801,7 @@ fn contenu() -> Contenu {
                 portee_bruit: 1500.0,
                 chargement: 300.0,
                 charge: 80_000.0,
+                cargaison: Cargaison::Mixte,
                 pont: None,
                 mer: 2.0,
                 propulsion: None,
@@ -824,6 +826,7 @@ fn contenu() -> Contenu {
                 portee_bruit: 3000.0,
                 chargement: 0.0,
                 charge: 0.0,
+                cargaison: Cargaison::Liquide,
                 pont: Some(PontEnvol { hauteur: 15.6, spots: vec![[-80.0, 8.0], [70.0, 8.0]], avions: true }),
                 mer: 4.0,
                 propulsion: Some(Propulsion {
@@ -856,6 +859,7 @@ fn contenu() -> Contenu {
                 regiments: vec![],
                 batisseurs_min: 2,
                 duree: 600.0,
+                remblai: 240.0,
                 portee_materiaux: 300.0,
                 franchissable: false,
                 terrassement: Some(TRANCHEE),
@@ -885,6 +889,7 @@ fn contenu() -> Contenu {
                 regiments: vec![],
                 batisseurs_min: 2,
                 duree: 1800.0,
+                remblai: 240.0,
                 portee_materiaux: 0.0,
                 franchissable: true,
                 terrassement: None,
@@ -914,6 +919,7 @@ fn contenu() -> Contenu {
                 regiments: vec![],
                 batisseurs_min: 1,
                 duree: 900.0,
+                remblai: 240.0,
                 portee_materiaux: 50.0,
                 franchissable: false,
                 terrassement: None,
@@ -2103,6 +2109,9 @@ fn refus() {
         |c| c.scenarios[0].refugies[0] = 1,
         |c| c.navires[1].charge = -1.0,
         |c| c.navires[0].mer = -1.0,
+        // De la terre qui se poserait en moins de rien.
+        |c| c.constructions[2].remblai = -1.0,
+        |c| c.constructions[2].remblai = f32::NAN,
         |c| c.scenarios[0].navires[0].stocks[0].0 = IdRessource(999),
         |c| c.scenarios[0].navires[0].stocks[1].0 = IdRessource(0),
         |c| c.scenarios[0].navires[0].stocks[0].1 = 0.0,
@@ -2358,4 +2367,46 @@ fn une_soute_prend_des_vehicules_a_sa_mesure() {
     assert!(soute.accueille([&leger, &leger, &leger], &leger));
     assert!(!soute.accueille([&leger, &leger, &leger, &leger], &leger));
     assert!(!soute.accueille([], &Motorisation { largeur: 4.1, ..leger }));
+}
+
+#[test]
+fn des_cales_prennent_ce_pour_quoi_elles_sont_faites() {
+    let unites = [UniteCompte::Litre, UniteCompte::Kilogramme, UniteCompte::Piece];
+    let prend = |c: Cargaison| unites.map(|u| c.prend(u));
+    assert_eq!(prend(Cargaison::Mixte), [true; 3]);
+    assert_eq!(prend(Cargaison::Liquide), [true, false, false]);
+    assert_eq!(prend(Cargaison::Seche), [false, true, true]);
+}
+
+#[test]
+fn une_pente_demande_de_la_terre() {
+    let c = contenu().constructions;
+    let ici = Pos { tile: TileId { ix: 146, iy: 6837 }, local: [0.0; 2] };
+    // Le sol monte d'un mètre pour dix vers l'est.
+    let sol = |p: Pos| Some(p.local[0] / 10.0);
+    let mur = TypeConstruction { longueur: 10.0, largeur: 4.0, batisseurs_min: 2, ..c[2].clone() };
+    let e = Emprise::de(&mur, ici, 0);
+    let a = Assise::de(&mur, &e, sol).unwrap();
+    // Sa base est au coin le plus haut, un mètre au-dessus du plus bas : un demi-mètre de terre en moyenne.
+    assert!((a.base - 0.5).abs() < 1e-3 && a.pente == 0.0, "{a:?}");
+    assert!((a.remblai(&mur, &e) - 20.0).abs() < 1e-2, "{a:?}");
+    // Vingt mètres cubes à 240 s chacun, partagés entre deux bâtisseurs.
+    assert!((mur.duree_sur(20.0) - (900.0 + 2400.0)).abs() < 1e-2);
+    // En travers de la pente, moins d'écart, moins de terre.
+    let travers = Emprise::de(&mur, ici, 64);
+    let b = Assise::de(&mur, &travers, sol).unwrap();
+    assert!((b.remblai(&mur, &travers) - 8.0).abs() < 1e-2, "{b:?}");
+    // Un tronçon de piste suit la pente ; un terrassement et une remise en état ne se posent pas dessus.
+    let piste = TypeConstruction { piste: Some(TronconDePiste { denivele: 1.5 }), ..mur.clone() };
+    let p = Assise::de(&piste, &e, sol).unwrap();
+    assert!((p.pente - 0.1).abs() < 1e-3 && p.remblai(&piste, &e).abs() < 1e-3, "{p:?}");
+    let fosse = TypeConstruction { terrassement: Some(TRANCHEE), ..mur.clone() };
+    let comblement = TypeConstruction { remise: Some(Remise::Cratere), ..mur.clone() };
+    assert_eq!((a.remblai(&fosse, &e), a.remblai(&comblement, &e)), (0.0, 0.0));
+    // Un pont d'assaut va d'une rive à l'autre, sans terre.
+    let pont = TypeConstruction { pont: Some(PontDuGenie::Assaut), ..mur.clone() };
+    let q = Assise::de(&pont, &e, sol).unwrap();
+    assert!((q.pente - 0.1).abs() < 1e-3 && q.remblai(&pont, &e) == 0.0, "{q:?}");
+    // Tant que le relief d'un coin manque, on ne sait pas.
+    assert_eq!(Assise::de(&mur, &e, |p| (p.local[0] > 0.0).then_some(0.0)), None);
 }

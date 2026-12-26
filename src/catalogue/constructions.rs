@@ -57,6 +57,9 @@ pub struct TypeConstruction {
     pub batisseurs_min: u16,
     /// Durée du travail (s) avec `batisseurs_min` bâtisseurs ; la moitié avec le double.
     pub duree: f32,
+    /// Travail (s, d'un bâtisseur seul) de chaque m³ de terre à mettre sous elle, sur une pente
+    /// ([`Assise::remblai`](crate::assise::Assise::remblai)).
+    pub remblai: f32,
     /// Distance (m) sous laquelle le chantier prend ses matériaux à un dépôt, ou à un véhicule
     /// logistique à l'arrêt, même hors de son rayon : les bâtisseurs les portent.
     pub portee_materiaux: f32,
@@ -442,6 +445,11 @@ impl TypeConstruction {
         self.batisseurs.binary_search(&genre).is_ok() && (self.regiments.is_empty() || du_regiment())
     }
 
+    /// Durée (s) de son chantier avec `batisseurs_min` bâtisseurs, sur `terre` m³ de remblai.
+    pub fn duree_sur(&self, terre: f32) -> f32 {
+        self.duree + terre * self.remblai / f32::from(self.batisseurs_min.max(1))
+    }
+
     /// Bâtie, elle ferme le passage de ses cases : elle arrête ou ralentit les zombies ; pas une remise en état, qui
     /// disparaît. Une porte ne le ferme qu'à eux ([`TypeConstruction::arrete_les_notres`]).
     pub fn ferme_le_passage(&self) -> bool {
@@ -475,6 +483,7 @@ impl TypeConstruction {
         self.regiments.iter().for_each(|x| w.u16(x.0));
         w.u16(self.batisseurs_min);
         w.f32(self.duree);
+        w.f32(self.remblai);
         w.f32(self.portee_materiaux);
         w.u16(
             u16::from(self.franchissable)
@@ -553,7 +562,7 @@ impl TypeConstruction {
         let cout = lire_lots(r, c)?;
         let (batisseurs, regiments) = lire_batisseurs(r, c)?;
         let batisseurs_min = r.u16()?;
-        let duree = fini(r)?;
+        let (duree, remblai) = (fini(r)?, fini(r)?);
         let portee_materiaux = fini(r)?;
         let drapeaux = r.u16()?;
         if drapeaux & !16383 != 0 {
@@ -635,6 +644,7 @@ impl TypeConstruction {
             && !batisseurs.is_empty()
             && batisseurs_min >= 1
             && duree > 0.0
+            && remblai >= 0.0
             && portee_materiaux >= 0.0;
         if !valide {
             return Err(Invalid);
@@ -651,6 +661,7 @@ impl TypeConstruction {
             regiments,
             batisseurs_min,
             duree,
+            remblai,
             portee_materiaux,
             franchissable: drapeaux & 1 != 0,
             terrassement,
