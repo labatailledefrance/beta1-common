@@ -147,6 +147,8 @@ mod tests {
         vent_max: 25.0,
         pente: 3.9,
         fumee: 0.025,
+        prise: 0.1,
+        vehicule: 6.0,
     };
     const PLEINE: Comptes = [(COTE * COTE) as u32; MAILLES * MAILLES];
 

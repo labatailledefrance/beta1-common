@@ -196,6 +196,8 @@ pub struct Solidite {
     pub demontage: f32,
     /// Part de ses matériaux que rend son démontage, de 0 à 1.
     pub recuperation: f32,
+    /// Temps que le feu met à la détruire, bâtie et intacte (min, A-06) ; 0 : elle ne brûle pas.
+    pub feu: f32,
 }
 
 /// Ce que remet en état une construction (B-05), une fois bâtie : elle disparaît ensuite.
@@ -539,7 +541,7 @@ impl TypeConstruction {
             w.u8(m as u8);
         }
         let s = self.solidite;
-        for v in [s.points, s.seuils[0], s.seuils[1], s.demontage, s.recuperation] {
+        for v in [s.points, s.seuils[0], s.seuils[1], s.demontage, s.recuperation, s.feu] {
             w.f32(v);
         }
         w.u16(self.obstacle.cout);
@@ -611,13 +613,19 @@ impl TypeConstruction {
         }
         let pont = if drapeaux & 512 != 0 { Some(PontDuGenie::lire(r)?) } else { None };
         let remise = if drapeaux & 16 != 0 { Some(Remise::lire(r)?) } else { None };
-        let solidite =
-            Solidite { points: fini(r)?, seuils: [fini(r)?, fini(r)?], demontage: fini(r)?, recuperation: fini(r)? };
+        let solidite = Solidite {
+            points: fini(r)?,
+            seuils: [fini(r)?, fini(r)?],
+            demontage: fini(r)?,
+            recuperation: fini(r)?,
+            feu: fini(r)?,
+        };
         let solide = solidite.points > 0.0
             && solidite.seuils[0] > 0.0
             && solidite.seuils[0] < solidite.seuils[1]
             && solidite.demontage > 0.0
-            && (0.0..=1.0).contains(&solidite.recuperation);
+            && (0.0..=1.0).contains(&solidite.recuperation)
+            && solidite.feu >= 0.0;
         let (cout_zombies, traversee) = (r.u16()?, fini(r)?);
         // Une porte arrête les zombies : ils ne la traversent pas, et elle ferme le passage.
         let porte = drapeaux & 4096 != 0;
