@@ -1,6 +1,7 @@
 //! Trains (UNITS.md, véhicules lourds) : du matériel électrique trouvé en gare, qui ne se recompose pas.
 
 use super::*;
+use crate::asset::modele_valide;
 
 /// Indice d'un type de train dans le catalogue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -88,8 +89,7 @@ impl TypeTrain {
             part_des_gares: fini(r)?,
             seuils: [fini(r)?, fini(r)?],
         };
-        let voiture =
-            |v: &Voiture| identifiant_valide(&v.modele) && v.longueur > 0.0 && v.longueur <= LONGUEUR_VOITURE_MAX;
+        let voiture = |v: &Voiture| modele_valide(&v.modele) && v.longueur > 0.0 && v.longueur <= LONGUEUR_VOITURE_MAX;
         let parts: f32 = avant.iter().map(|x| x.part_des_gares).sum();
         let valide = (1..=MAX_VOITURES).contains(&t.voitures.len())
             && t.voitures.iter().all(voiture)

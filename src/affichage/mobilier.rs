@@ -5,8 +5,9 @@
 //!
 //! Toutes les longueurs sont en **millimètres**.
 
-use crate::catalogue::identifiant_valide;
+use crate::asset::modele_valide;
 use crate::codec::{Invalid, Reader, Result, Writer};
+use crate::identifiant::identifiant_valide;
 
 /// Éléments au plus.
 pub const ELEMENTS_MAX: usize = 64;
@@ -113,7 +114,7 @@ impl Element {
         place
             && self.lumiere.is_none_or(lumiere)
             && identifiant_valide(&self.id)
-            && identifiant_valide(&self.modele)
+            && modele_valide(&self.modele)
             && self.face < 360
             && self.recul <= RECUL_MAX
             && (1..=100).contains(&self.part)

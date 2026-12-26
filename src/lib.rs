@@ -1,6 +1,7 @@
 //! La Bataille de France, beta 1 : code partagé par le serveur, le client et la
 //! chaîne de données.
 //!
+//! - [`asset`] : identifiants des assets des mods et leur place dans la publication (F-03) ;
 //! - [`astres`] : soleil et lune pour l'heure et le lieu réels (A-11, jour et nuit) ;
 //! - [`catalogue`] : catalogue compilé (types, scénarios, textes), serveur → client au handshake ;
 //! - [`affichage`] : affichage compilé (styles régionaux), hors du hash d'état, serveur → client au handshake ;
@@ -26,6 +27,7 @@
 //! - [`paquets`] : liste des paquets de tiles de chaque département (chaîne → client) ;
 //! - [`piste`] : pistes en dur des tiles et rattachement des emplacements d'avion (serveur et client).
 //! - [`heure`] : heure légale des territoires (serveur et client, A-11) ;
+//! - [`identifiant`] : forme des identifiants d'objets et de mods ;
 //! - [`batiment`] : porte et capacité des bâtiments contenants (serveur et client, B-02) ;
 //! - [`surcharges`] : bâtiments d'une tile retouchés par les mods et le scénario (serveur et client, B-02) ;
 //! - [`tempete`] : vents convergents d'un grand incendie (serveur et client, A-06) ;
@@ -34,6 +36,7 @@
 pub mod affichage;
 pub mod allumage;
 pub mod arbres;
+pub mod asset;
 pub mod assise;
 pub mod astres;
 pub mod batiment;
@@ -53,6 +56,7 @@ pub mod geodesie;
 pub mod graph;
 pub mod gravats;
 pub mod heure;
+pub mod identifiant;
 pub mod index;
 pub mod lieux;
 pub mod marees;

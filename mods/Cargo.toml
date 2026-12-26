@@ -1,0 +1,20 @@
+[package]
+name = "beta1-mods"
+version = "0.149.0"
+edition = "2024"
+rust-version = "1.100"
+license = "AGPL-3.0-or-later"
+description = "La Bataille de France, beta 1 : lecture des mods (mod.toml, ordre de chargement, assets.toml), partagée par le serveur et l'outil d'assets."
+repository = "https://github.com/labatailledefrance/beta1-common"
+publish = false
+
+# Versions exactes (dernière version publiée).
+[dependencies]
+beta1-common = { version = "=0.149.0", path = ".." }
+serde = { version = "=1.0.230", features = ["derive"] }
+toml = { version = "=1.2.3", default-features = false, features = ["parse", "serde"] }
+# JSON Schema de mod.toml et d'assets.toml, publiés par le serveur.
+schemars = "=1.2.3"
+
+[lints]
+workspace = true
