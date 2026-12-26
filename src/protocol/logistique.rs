@@ -318,6 +318,9 @@ pub enum GenreAlerte {
     DepotEnFeu = 44,
     /// Le navire n'a plus de place pour ceux qui attendent à la grève d'y monter (G-06).
     NavirePlein = 45,
+    /// Un navire parti installer des colons, ou en chercher, attend un port ou un logement (A-15) : ni l'un ni l'autre
+    /// ne viendra tout seul.
+    ColonsEnAttente = 46,
 }
 
 /// Priorité d'une alerte (D-04) : la plus haute se montre d'abord, et s'envoie quand elles sont trop.
@@ -333,7 +336,7 @@ pub enum Priorite {
 
 impl GenreAlerte {
     /// Tous les genres, dans l'ordre de leur code.
-    pub const TOUS: [GenreAlerte; 46] = [
+    pub const TOUS: [GenreAlerte; 47] = [
         GenreAlerte::MunitionsBasses,
         GenreAlerte::CarburantBas,
         GenreAlerte::PisteBloquee,
@@ -380,6 +383,7 @@ impl GenreAlerte {
         GenreAlerte::ConstructionEnFeu,
         GenreAlerte::DepotEnFeu,
         GenreAlerte::NavirePlein,
+        GenreAlerte::ColonsEnAttente,
     ];
 
     /// Elle concerne une construction : [`AlerteVue::unite`] en est le numéro.
@@ -461,6 +465,7 @@ impl GenreAlerte {
             | GenreAlerte::PlafondBas
             | GenreAlerte::MerForte
             | GenreAlerte::NavirePlein
+            | GenreAlerte::ColonsEnAttente
             | GenreAlerte::EntretienDu
             | GenreAlerte::CommuneSure
             | GenreAlerte::EnginNeuf
