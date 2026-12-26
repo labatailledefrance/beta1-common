@@ -188,7 +188,7 @@ pub struct NavireVue {
     pub tonnes: u32,
     /// Rang dans les navires du scénario : son nom y est, s'il en a un.
     pub rang: u16,
-    /// Navette de débarquement en cours ([`Consigne::Transborder`]).
+    /// Navette de débarquement ou de rembarquement en cours ([`Consigne::Transborder`], [`Consigne::Rembarquer`]).
     pub navette: Option<NavetteVue>,
     /// Colons à bord ([`Consigne::Installer`]).
     pub colons: u32,
@@ -235,33 +235,35 @@ impl Codec for EtapeConvoi {
     }
 }
 
-/// Navette d'un engin de débarquement vue par le client ([`Consigne::Transborder`]).
+/// Navette d'un engin de débarquement vue par le client ([`Consigne::Transborder`], [`Consigne::Rembarquer`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct NavetteVue {
-    /// Numéro du navire qu'il vide.
+    /// Numéro du navire qu'il vide, ou qu'il remplit.
     pub navire: u32,
-    /// Ce qu'il fait.
+    /// Où il en est.
     pub etape: EtapeNavette,
+    /// Rembarquement : il prend à terre et porte au navire.
+    pub retour: bool,
 }
 
-/// Étape d'une navette de débarquement.
+/// Étape d'une navette entre un navire et la terre : où est l'engin, quel que soit le sens où il porte.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Default)]
 pub enum EtapeNavette {
     /// Il va au navire.
     #[default]
     VersNavire = 0,
-    /// Bord à bord, il charge.
-    Chargement = 1,
+    /// Bord à bord du navire, ou sur son pont : il y prend ce qu'il porte, ou l'y laisse.
+    AuNavire = 1,
     /// Il va à la grève.
     VersPlage = 2,
-    /// À la grève, il débarque ; il attend une place découverte s'il n'y en a plus.
-    Dechargement = 3,
+    /// À la grève : il débarque, et attend une place découverte s'il n'y en a plus ; ou il embarque ceux qui l'attendent.
+    ATerre = 3,
 }
 
 impl EtapeNavette {
     /// Toutes les étapes, dans l'ordre de leur code.
     pub const TOUTES: [EtapeNavette; 4] =
-        [EtapeNavette::VersNavire, EtapeNavette::Chargement, EtapeNavette::VersPlage, EtapeNavette::Dechargement];
+        [EtapeNavette::VersNavire, EtapeNavette::AuNavire, EtapeNavette::VersPlage, EtapeNavette::ATerre];
 
     /// Étape d'un code.
     pub fn depuis(code: u8) -> Option<EtapeNavette> {
@@ -417,11 +419,13 @@ pub enum Tache {
     Poster = 18,
     /// Attend ceux qui montent à son bord, ou qui en descendent (D-01).
     AttendrePassagers = 19,
+    /// Va à la grève où un engin de débarquement la prendra, ou l'y attend (G-06).
+    Rembarquer = 20,
 }
 
 impl Tache {
     /// Toutes, dans l'ordre de leur octet.
-    pub const TOUTES: [Tache; 20] = [
+    pub const TOUTES: [Tache; 21] = [
         Tache::Tenir,
         Tache::Rejoindre,
         Tache::Embarquer,
@@ -442,6 +446,7 @@ impl Tache {
         Tache::RemettreEnRoute,
         Tache::Poster,
         Tache::AttendrePassagers,
+        Tache::Rembarquer,
     ];
 }
 
@@ -799,7 +804,7 @@ impl Numerote for NavireVue {
         }
         if let Some(x) = &self.navette {
             w.varint(u64::from(x.navire));
-            w.u8(x.etape as u8);
+            w.u8(u8::from(x.retour) << 7 | x.etape as u8);
         }
         if self.colons > 0 {
             w.varint(u64::from(self.colons));
@@ -819,8 +824,8 @@ impl Numerote for NavireVue {
         let but = if d & 0x80 != 0 { Some(r.pos()?) } else { None };
         let patrouille = if d & 0x40 != 0 { Some(Patrouille::lire(r)?) } else { None };
         let navette = if d & 0x20 != 0 {
-            let navire = Varint::lire(r)?;
-            Some(NavetteVue { navire, etape: EtapeNavette::depuis(r.u8()?).ok_or(Invalid)? })
+            let (navire, x) = (Varint::lire(r)?, r.u8()?);
+            Some(NavetteVue { navire, etape: EtapeNavette::depuis(x & 0x7f).ok_or(Invalid)?, retour: x & 0x80 != 0 })
         } else {
             None
         };

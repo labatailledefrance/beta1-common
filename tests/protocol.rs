@@ -908,7 +908,7 @@ fn navires_vus() {
         NavireVue { echoue: true, unites: 10, embarcations: 0, but: Some(BREST.offset([300.0, 40.0])), ..n(9) },
         NavireVue { patrouille: Some(cercle()), unites: 2400, tonnes: 3_000, rang: 12, colons: 1_800, ..n(70_000) },
         NavireVue {
-            navette: Some(NavetteVue { navire: 70_000, etape: EtapeNavette::VersPlage }),
+            navette: Some(NavetteVue { navire: 70_000, etape: EtapeNavette::VersPlage, retour: true }),
             but: Some(BREST),
             ..n(70_001)
         },
@@ -2145,6 +2145,7 @@ fn ordres_aux_formations() {
         ClientMessage::Ordre { unites: vec![4, 5], consigne: Consigne::Detacher },
         ClientMessage::Ordre { unites: vec![4], consigne: Consigne::Rattacher { formation: u32::MAX } },
         ClientMessage::Ordre { unites: vec![4, 9], consigne: Consigne::Transborder { navire: 70_000, plage: BREST } },
+        ClientMessage::Ordre { unites: vec![4, 9], consigne: Consigne::Rembarquer { navire: 70_000, plage: BREST } },
         ClientMessage::Ordre { unites: vec![4], consigne: navette_largage(vec![]) },
         ClientMessage::Ordre { unites: vec![4, 9], consigne: navette_largage(vec![2, 70, 65_535]) },
     ] {
@@ -2168,7 +2169,8 @@ fn ordres_aux_formations() {
 #[test]
 fn genres_et_buts_des_consignes() {
     use beta1_common::protocol::{
-        CONSIGNE_DETACHER, CONSIGNE_NAVETTE, CONSIGNE_REJOINDRE, CONSIGNE_TENIR, CONSIGNE_TRANSBORDER, Consigne,
+        CONSIGNE_DETACHER, CONSIGNE_NAVETTE, CONSIGNE_REJOINDRE, CONSIGNE_REMBARQUER, CONSIGNE_TENIR,
+        CONSIGNE_TRANSBORDER, Consigne,
     };
     assert_eq!(Consigne::Tenir.genre(), CONSIGNE_TENIR);
     assert_eq!(Consigne::Rejoindre { but: BREST }.genre(), CONSIGNE_REJOINDRE);
@@ -2181,6 +2183,8 @@ fn genres_et_buts_des_consignes() {
     assert_eq!(navette.genre(), CONSIGNE_NAVETTE);
     let transborder = Consigne::Transborder { navire: 7, plage: BREST };
     assert_eq!((transborder.genre(), transborder.but()), (CONSIGNE_TRANSBORDER, Some(BREST)));
+    let rembarquer = Consigne::Rembarquer { navire: 7, plage: BREST };
+    assert_eq!((rembarquer.genre(), rembarquer.but()), (CONSIGNE_REMBARQUER, Some(BREST)));
 }
 
 #[test]
