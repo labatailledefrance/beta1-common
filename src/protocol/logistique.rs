@@ -293,6 +293,9 @@ pub enum GenreAlerte {
     /// L'équipage d'un avion perdu s'est éjecté : il descend en parachute, il sera à récupérer ; `unite` est le numéro de
     /// l'avion, la position l'endroit où il touchera le sol.
     EquipageEjecte = 35,
+    /// L'aéronef a volé jusqu'au bout de son potentiel : il ne redécolle plus que pour rejoindre une base, où
+    /// l'entretenir.
+    EntretienDu = 36,
 }
 
 /// Priorité d'une alerte (D-04) : la plus haute se montre d'abord, et s'envoie quand elles sont trop.
@@ -308,7 +311,7 @@ pub enum Priorite {
 
 impl GenreAlerte {
     /// Tous les genres, dans l'ordre de leur code.
-    pub const TOUS: [GenreAlerte; 36] = [
+    pub const TOUS: [GenreAlerte; 37] = [
         GenreAlerte::MunitionsBasses,
         GenreAlerte::CarburantBas,
         GenreAlerte::PisteBloquee,
@@ -345,6 +348,7 @@ impl GenreAlerte {
         GenreAlerte::PlafondBas,
         GenreAlerte::MerForte,
         GenreAlerte::EquipageEjecte,
+        GenreAlerte::EntretienDu,
     ];
 
     /// Elle concerne une construction : [`AlerteVue::unite`] en est le numéro.
@@ -412,6 +416,7 @@ impl GenreAlerte {
             | GenreAlerte::InstructionFinie
             | GenreAlerte::PlafondBas
             | GenreAlerte::MerForte
+            | GenreAlerte::EntretienDu
             | GenreAlerte::CentraleEnMarche
             | GenreAlerte::Arrivage
             | GenreAlerte::FinDeTraversee

@@ -100,6 +100,8 @@ pub struct TypeAeronef {
     pub saut: Option<Saut>,
     /// Sièges éjectables : son équipage le quitte avant qu'il ne s'écrase.
     pub ejection: Option<Ejection>,
+    /// Entretien : le temps de vol qu'il a devant lui, et ce que coûte de le refaire ; `None` : il s'en passe.
+    pub entretien: Option<Entretien>,
     /// Hélicoptère : il fait monter et descendre au treuil.
     pub treuil: Option<Treuil>,
     /// Hélicoptère : il emporte un véhicule léger sous élingue.
@@ -186,6 +188,28 @@ impl Ejection {
         }
         let e = Ejection { equipage, hauteur: fini(r)?, descente: fini(r)? };
         if e.hauteur.min(e.descente) > 0.0 { Ok(e) } else { Err(Invalid) }
+    }
+}
+
+/// Entretien d'un aéronef : après [`Self::intervalle`] en vol, il ne redécolle que pour rejoindre une base
+/// ([`TypeLieu::entretien`]) ou un pont, où ses mécaniciens s'en chargent.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Entretien {
+    /// Temps de vol entre deux entretiens (s), plus de 0.
+    pub intervalle: f32,
+    /// L'entretien entier ; fait plus tôt, il n'en coûte que sa part.
+    pub travail: Reparation,
+}
+
+impl Entretien {
+    fn ecrire(&self, w: &mut Writer) {
+        w.f32(self.intervalle);
+        self.travail.ecrire(w);
+    }
+
+    fn lire(r: &mut Reader<'_>, c: &Contenu) -> Result<Entretien> {
+        let e = Entretien { intervalle: fini(r)?, travail: Reparation::lire(r, c)? };
+        if e.intervalle > 0.0 { Ok(e) } else { Err(Invalid) }
     }
 }
 
@@ -310,6 +334,7 @@ impl TypeAeronef {
         feu::ecrire_option(w, self.soute.as_ref(), SouteVehicules::ecrire);
         feu::ecrire_option(w, self.saut.as_ref(), Saut::ecrire);
         feu::ecrire_option(w, self.ejection.as_ref(), Ejection::ecrire);
+        feu::ecrire_option(w, self.entretien.as_ref(), Entretien::ecrire);
         feu::ecrire_option(w, self.treuil.as_ref(), Treuil::ecrire);
         feu::ecrire_option(w, self.elingue.as_ref(), Elingue::ecrire);
         feu::ecrire_option(w, self.heliportage.as_ref(), Heliportage::ecrire);
@@ -389,6 +414,7 @@ impl TypeAeronef {
         }
         let (soute, saut) = (feu::lire_option(r, SouteVehicules::lire)?, feu::lire_option(r, Saut::lire)?);
         let ejection = feu::lire_option(r, |r| Ejection::lire(r, c))?;
+        let entretien = feu::lire_option(r, |r| Entretien::lire(r, c))?;
         let sur_place = transport::SurPlace { avion: voilure_fixe.is_some(), soute: soute.is_some(), places, vitesse };
         let (treuil, elingue, heliportage) = sur_place.lire(r, hauteur_croisiere)?;
         let (ravitailleur, perche) = (feu::lire_option(r, RavitailleurEnVol::lire)?, feu::booleen(r)?);
@@ -429,6 +455,7 @@ impl TypeAeronef {
             soute,
             saut,
             ejection,
+            entretien,
             treuil,
             elingue,
             heliportage,

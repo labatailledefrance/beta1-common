@@ -1002,6 +1002,7 @@ fn aeronefs_vus() {
         munitions: 0,
         fret: None,
         charge: None,
+        potentiel: 255,
     };
     let fret = |etape, tournee| Some(FretVue { etape, tournee });
     let m = ServerMessage::Unites {
@@ -1024,7 +1025,7 @@ fn aeronefs_vus() {
             AeronefVue { pont: Some(70_001), munitions: 255, ..a(47, PhaseVol::Pose, None) },
             AeronefVue { fret: fret(EtapeFret::VersDepot, Tournee::Simple), ..a(48, PhaseVol::Croisiere, None) },
             AeronefVue { fret: fret(EtapeFret::VersDestination, Tournee::Largage), ..a(49, PhaseVol::Croisiere, None) },
-            a(50, PhaseVol::Treuil, Some(BREST)),
+            AeronefVue { potentiel: 0, ..a(50, PhaseVol::Treuil, Some(BREST)) },
             AeronefVue { charge: Some(3), pont: Some(1), ..a(51, PhaseVol::Croisiere, None) },
             AeronefVue {
                 fret: fret(EtapeFret::Dechargement, Tournee::Heliportage),
@@ -1069,7 +1070,7 @@ fn aeronefs_vus() {
     x[k] = 0;
     assert!(ServerMessage::decode(&x).is_ok());
     for fret in [0x38, 0x24, 0x01] {
-        x[k + 6] = fret;
+        x[k + 7] = fret;
         assert!(ServerMessage::decode(&x).is_err(), "{fret:#x}");
     }
     let trop = ServerMessage::Unites {
@@ -1610,6 +1611,7 @@ fn cargaisons_et_alertes() {
     assert!(!GenreAlerte::Vote.d_unite() && !GenreAlerte::Vote.de_construction());
     assert!(!GenreAlerte::ColonieAffamee.d_unite() && !GenreAlerte::ColonieAffamee.de_construction());
     assert!(!GenreAlerte::PocheABout.d_unite() && !GenreAlerte::PocheABout.de_construction());
+    assert!(GenreAlerte::EntretienDu.d_unite());
     assert!(!GenreAlerte::EquipageEjecte.d_unite() && !GenreAlerte::EquipageEjecte.de_construction());
     // Trop d'alertes : les plus pressantes restent (D-04).
     assert!(GenreAlerte::Vote.priorite() > GenreAlerte::PontDetruit.priorite());

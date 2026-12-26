@@ -322,6 +322,18 @@ pub struct Atelier {
     pub rayon: f32,
 }
 
+impl Atelier {
+    pub(super) fn ecrire(&self, w: &mut Writer) {
+        w.u16(self.postes);
+        w.f32(self.rayon);
+    }
+
+    pub(super) fn lire(r: &mut Reader<'_>) -> Result<Atelier> {
+        let a = Atelier { postes: r.u16()?, rayon: fini(r)? };
+        if a.postes > 0 && a.rayon > 0.0 { Ok(a) } else { Err(Invalid) }
+    }
+}
+
 /// Ce qu'une tour de guet a de plus qu'une autre construction (CONSTRUCTIONS.md) : on y monte
 /// ([`Consigne::Poster`](crate::protocol::Consigne::Poster)), et tant qu'elle tient, les zombies n'y mordent personne.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -496,8 +508,7 @@ impl TypeConstruction {
             w.f32(l.rayon);
         }
         if let Some(a) = self.atelier {
-            w.u16(a.postes);
-            w.f32(a.rayon);
+            a.ecrire(w);
         }
         if let Some(p) = self.poste {
             w.u16(p.places);
@@ -575,10 +586,7 @@ impl TypeConstruction {
         if logement.is_some_and(|l| l.places == 0 || l.rayon <= 0.0) {
             return Err(Invalid);
         }
-        let atelier = if drapeaux & 128 != 0 { Some(Atelier { postes: r.u16()?, rayon: fini(r)? }) } else { None };
-        if atelier.is_some_and(|a| a.postes == 0 || a.rayon <= 0.0) {
-            return Err(Invalid);
-        }
+        let atelier = if drapeaux & 128 != 0 { Some(Atelier::lire(r)?) } else { None };
         let poste = if drapeaux & 1024 != 0 { Some(Poste { places: r.u16()?, hauteur: fini(r)? }) } else { None };
         // Une plateforme sur une construction qui se dresse et que l'on ne traverse pas.
         let porte = |p: Poste| p.places > 0 && p.hauteur > 0.0 && p.hauteur <= hauteur && drapeaux & 1 == 0;
