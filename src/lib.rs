@@ -12,6 +12,7 @@
 //! - [`codec`] : `Reader` et `Writer` binaires, bornés : une entrée hostile ne
 //!   fait jamais paniquer le décodeur, elle rend une erreur ;
 //! - [`protocol`] : messages entre le client et le serveur, handshake ;
+//! - [`messages`] : leurs noms, pour les compter sans les décoder (H-08) ;
 //! - [`rng`] : aléatoire déterministe, indépendant de l'ordre et des threads ;
 //! - [`tile`] : format des tiles produites par la chaîne de données ;
 //! - [`graph`] : graphe routier national, ordre CCH compris (chaîne → serveur) ;
@@ -52,6 +53,7 @@ pub mod heure;
 pub mod index;
 pub mod lieux;
 pub mod marees;
+pub mod messages;
 pub mod meteo;
 pub mod monde;
 pub mod nucleaire;
