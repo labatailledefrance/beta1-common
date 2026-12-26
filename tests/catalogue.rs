@@ -4,19 +4,19 @@ use beta1_common::catalogue::{
     Abri, Acces, AeronefInitial, ArmeDeBord, ArmeNucleaire, Arrivages, Atelier, Balistique, Bassin, CanonNaval,
     Catalogue, Categorie, Charge, ChargePont, Chargement, Chute, ClasseItineraire, ConstructionInitiale, Contenance,
     Contenu, Depannage, DepotInitial, Dotation, Echelon, Eclairage, Eclats, Ecopage, Ejection, Electrique,
-    ElementFormation, ElementPlan, Elingue, Emballages, Emplacement, Engin, EnginNeuf, Entretien, Escale, Essence,
-    Extinction, FormationInitiale, Fret, Fusee, Gabarit, GroupeElectrogene, GroupeInitial, Groupes, Heliportage,
-    Hopital, IdAeronef, IdArme, IdBombe, IdCombustible, IdConstruction, IdFormation, IdItineraire, IdNavire, IdRecette,
-    IdRegiment, IdRessource, IdTrain, IdUnite, IdZombie, Instruction, Inventaire, LONGUEUR_VOITURE_MAX, LargageEau,
-    LargageFret, LienMer, Logement, MAX_EFFECTIF_FORMATION, MAX_EQUIPAGE, MAX_POCHES, ModeleEpave, Motorisation,
-    MunitionArme, NavireInitial, Obstacle, Oceans, Ouvert, PartEssence, Passage, Plan, PocheInitiale, PontDuGenie,
-    PontEnvol, Porte, Poste, Propulsion, Provisions, Ravitailleur, RavitailleurEnVol, Recette, Redemarrage, Regiment,
-    ReglesColons, ReglesCrateres, ReglesEaux, ReglesEpaves, ReglesFeu, ReglesGravats, ReglesSante, Remise,
-    RemiseEnRoute, Reparation, Repas, RoleConstruction, Saut, Scenario, SiteInitial, SnleInitial, Solidite, SousEtage,
-    SouteVehicules, StocksLieux, SurchargeMaree, Terrassement, Textes, TirIndirect, Traitement, TraitementEau, Travaux,
-    Treuil, TronconDePiste, TypeAeronef, TypeArme, TypeBombe, TypeCombustible, TypeConstruction, TypeConteneur,
-    TypeEmballage, TypeEssence, TypeFormation, TypeLieu, TypeNavire, TypeOuvrage, TypePeuplement, TypeRessource,
-    TypeTrain, TypeUnite, TypeZombie, UniteCompte, VoilureFixe, Voiture, VueDeNuit,
+    ElementFormation, ElementPlan, Elingue, Emballages, Emplacement, Emploi, Engin, EnginNeuf, Entretien, Escale,
+    Essence, Extinction, FormationInitiale, Fret, Fusee, Gabarit, GroupeElectrogene, GroupeInitial, Groupes,
+    Heliportage, Hopital, IdAeronef, IdArme, IdBombe, IdCombustible, IdConstruction, IdFormation, IdItineraire,
+    IdMetier, IdNavire, IdRecette, IdRegiment, IdRessource, IdTrain, IdUnite, IdZombie, Instruction, Inventaire,
+    LONGUEUR_VOITURE_MAX, LargageEau, LargageFret, LienMer, Logement, MAX_EFFECTIF_FORMATION, MAX_EQUIPAGE, MAX_POCHES,
+    Metier, ModeleEpave, Motorisation, MunitionArme, NavireInitial, Obstacle, Oceans, Ouvert, PartEssence, Passage,
+    Plan, PocheInitiale, PontDuGenie, PontEnvol, Porte, Poste, Propulsion, Provisions, Ravitailleur, RavitailleurEnVol,
+    Recette, Redemarrage, Regiment, ReglesColons, ReglesCrateres, ReglesEaux, ReglesEpaves, ReglesFeu, ReglesGravats,
+    ReglesSante, Remise, RemiseEnRoute, Reparation, Repas, RoleConstruction, Saut, Scenario, SiteInitial, SnleInitial,
+    Solidite, SousEtage, SouteVehicules, StocksLieux, SurchargeMaree, Terrassement, Textes, TirIndirect, Traitement,
+    TraitementEau, Travaux, Treuil, TronconDePiste, TypeAeronef, TypeArme, TypeBombe, TypeCombustible,
+    TypeConstruction, TypeConteneur, TypeEmballage, TypeEssence, TypeFormation, TypeLieu, TypeNavire, TypeOuvrage,
+    TypePeuplement, TypeRessource, TypeTrain, TypeUnite, TypeZombie, UniteCompte, VoilureFixe, Voiture, VueDeNuit,
 };
 use beta1_common::emprise::{Emprise, genent};
 use beta1_common::geo::{Pos, TileId};
@@ -84,6 +84,9 @@ const COLONS: ReglesColons = ReglesColons {
     entassement: 2.0,
     risque_entassement: 3.0,
     alerte_malades: 0.1,
+    embauche: 3000.0,
+    novice: 0.5,
+    plein_emploi: 4.0,
 };
 /// Ce qui abat un feuillu (B-04, G-05).
 const CHUTE: Chute = Chute { seuils: [1.6, 2.0], reponse: 0.2, encombrement: 0.7 };
@@ -942,6 +945,7 @@ fn contenu() -> Contenu {
                 duree: 3600.0,
             },
         ],
+        metiers: vec![Metier { id: "chimiste".into(), part: 0.25 }, Metier { id: "soudeur".into(), part: 0.5 }],
         lieux: vec![
             TypeLieu {
                 id: "camp".into(),
@@ -955,6 +959,7 @@ fn contenu() -> Contenu {
                 redemarrage: None,
                 groupes: Some(Groupes { ressource: IdRessource(2), par_heure: 20.0 }),
                 recettes: vec![IdRecette(0), IdRecette(1)],
+                emploi: Some(Emploi { postes: 400, metier: IdMetier(1) }),
                 arrivages: None,
                 escale: None,
                 atelier: Some(Atelier { postes: 4, rayon: 500.0 }),
@@ -973,6 +978,7 @@ fn contenu() -> Contenu {
                 redemarrage: Some(Redemarrage { ressource: IdRessource(2), quantite: 4e4, duree: 7200.0 }),
                 groupes: None,
                 recettes: vec![],
+                emploi: None,
                 arrivages: None,
                 escale: None,
                 atelier: None,
@@ -990,6 +996,7 @@ fn contenu() -> Contenu {
                 redemarrage: None,
                 groupes: None,
                 recettes: vec![],
+                emploi: None,
                 arrivages: Some(Arrivages { periode: 1.2e6, stocks: vec![(IdRessource(2), 5e5)] }),
                 escale: Some(Escale {
                     portee: 3000.0,
@@ -1013,6 +1020,7 @@ fn contenu() -> Contenu {
                 redemarrage: None,
                 groupes: None,
                 recettes: vec![],
+                emploi: None,
                 arrivages: None,
                 escale: None,
                 atelier: None,
@@ -1031,6 +1039,7 @@ fn contenu() -> Contenu {
                 redemarrage: None,
                 groupes: None,
                 recettes: vec![],
+                emploi: None,
                 arrivages: None,
                 escale: None,
                 atelier: None,
@@ -1275,6 +1284,9 @@ fn recettes_et_arrivages() {
         assert!(!monte(quoi, 500.0, true));
     }
     assert!(!monte(Engin::Navire(IdNavire(99)), 500.0, true));
+    // Un quart de chimistes, une moitié de soudeurs, et ceux qui n'ont pas de métier.
+    let metiers = [0.0, 0.24, 0.25, 0.74, 0.75, 0.99].map(|u| c.metier_de(u).map(|m| m.0));
+    assert_eq!(metiers, [Some(0), Some(0), Some(1), Some(1), None, None]);
     // Les recettes d'un lieu existent, dans l'ordre.
     assert!(!avec(&|c| c.lieux[0].recettes = vec![IdRecette(2)]));
     assert!(!avec(&|c| c.lieux[0].recettes = vec![IdRecette(1), IdRecette(0)]));
@@ -1603,6 +1615,14 @@ fn refus() {
         |c| c.colons = Some(ReglesColons { preavis: -1.0, ..COLONS }),
         |c| c.colons = Some(ReglesColons { entassement: 0.5, ..COLONS }),
         |c| c.colons = Some(ReglesColons { alerte_malades: 0.0, ..COLONS }),
+        |c| c.colons = Some(ReglesColons { embauche: 5001.0, ..COLONS }),
+        |c| c.colons = Some(ReglesColons { novice: 1.5, ..COLONS }),
+        |c| c.colons = Some(ReglesColons { plein_emploi: -1.0, ..COLONS }),
+        // Plus de gens de métier que de gens ; un emploi sans poste, ou d'un métier inconnu.
+        |c| c.metiers[1].part = 0.8,
+        |c| c.metiers[0].part = 0.0,
+        |c| c.lieux[0].emploi = Some(Emploi { postes: 0, metier: IdMetier(0) }),
+        |c| c.lieux[0].emploi = Some(Emploi { postes: 1, metier: IdMetier(2) }),
         |c| c.colons = Some(ReglesColons { vivres: IdRessource(999), ..COLONS }),
         |c| c.scenarios[0].navires[0].colons = 451,
         // Seuils du réflexe d'abri.

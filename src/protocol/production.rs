@@ -70,11 +70,16 @@ pub struct ProductionVue {
     pub avancement: u8,
     /// Lots finis depuis le début, toutes recettes confondues.
     pub lots: u32,
+    /// Colons qui y travaillent (A-15).
+    pub ouvriers: u32,
+    /// Ceux d'entre eux qui sont du métier.
+    pub qualifies: u32,
 }
 
 codec_struct!(ProductionVue {
-    categorie: U8, rang: Varint, recette: U16, etat: Lui, avancement: U8, lots: Varint
-} si usize::from(categorie) < crate::lieux::CATEGORIES.len());
+    categorie: U8, rang: Varint, recette: U16, etat: Lui, avancement: U8, lots: Varint,
+    ouvriers: Varint, qualifies: Varint
+} si usize::from(categorie) < crate::lieux::CATEGORIES.len() && qualifies <= ouvriers);
 
 impl Cle for ProductionVue {
     type Cle = (u8, u32);

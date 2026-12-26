@@ -41,6 +41,7 @@ mod gravats;
 mod instruction;
 mod inventaire;
 mod lieux;
+mod metiers;
 mod navires;
 mod oceans;
 mod ouvrages;
@@ -74,6 +75,7 @@ pub use gravats::ReglesGravats;
 pub use instruction::Instruction;
 pub use inventaire::{Contenance, Inventaire, Provisions, Repas};
 pub use lieux::{Escale, Groupes, Redemarrage, TypeLieu};
+pub use metiers::{Emploi, IdMetier, Metier};
 pub use navires::*;
 pub use oceans::{Jambe, LienMer, MAX_PASSAGES, Oceans, Passage, Porte};
 pub use ouvrages::TypeOuvrage;
@@ -86,7 +88,7 @@ pub use unites::*;
 pub use vue::VueDeNuit;
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 76;
+pub const FORMAT: u8 = 77;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Identifiant d'objet ou de mod : minuscules ASCII, chiffres, tirets, commence par une lettre.
@@ -332,6 +334,8 @@ pub struct Contenu {
     pub formations: Vec<TypeFormation>,
     /// Recettes de la production, triées par identifiant ; l'indice est un [`IdRecette`].
     pub recettes: Vec<Recette>,
+    /// Métiers des colons, triés par identifiant ; l'indice est un [`IdMetier`].
+    pub metiers: Vec<Metier>,
     /// Types de lieux, triés par identifiant.
     pub lieux: Vec<TypeLieu>,
     /// Règles de santé (le serveur exige qu'un mod les donne).
@@ -860,6 +864,7 @@ fn encode(c: &Contenu) -> Vec<u8> {
     ecrire_objets(&mut w, &c.regiments, |x: &Regiment| &x.id, |w, x| x.ecrire(w, c));
     ecrire_objets(&mut w, &c.formations, |x: &TypeFormation| &x.id, |w, x| x.ecrire(w, c));
     ecrire_objets(&mut w, &c.recettes, |x: &Recette| &x.id, |w, x| x.ecrire(w));
+    ecrire_objets(&mut w, &c.metiers, |x: &Metier| &x.id, |w, x| x.ecrire(w));
     ecrire_objets(&mut w, &c.lieux, |x: &TypeLieu| &x.id, |w, x| x.ecrire(w, c));
     ecrire_objets(&mut w, &c.scenarios, |x: &Scenario| &x.id, |w, x| x.ecrire(w, c));
     ecrire_objets(&mut w, &c.surcharges_marees, |x: &SurchargeMaree| &x.id, |w, x| x.ecrire(w, c));
@@ -1060,6 +1065,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
         return Err(Invalid);
     }
     c.recettes = liste(&mut r, u16::MAX as usize, |x: &Recette| &x.id, |r, _, id| Recette::lire(r, &c, id))?;
+    c.metiers = liste(&mut r, u16::MAX as usize, |x: &Metier| &x.id, Metier::lire)?;
     c.lieux = liste(&mut r, u8::MAX as usize, |x: &TypeLieu| &x.id, |r, avant, id| TypeLieu::lire(r, &c, avant, id))?;
     c.scenarios = liste(&mut r, usize::MAX, |x: &Scenario| &x.id, |r, _, id| Scenario::lire(r, &c, id))?;
     // Surcharges de marée : une tile surchargée une seule fois, jamais source d'elle-même.

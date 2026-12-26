@@ -1962,6 +1962,7 @@ fn controle_des_communes() {
         incinerateur: false,
         colons: 0,
         malades: 0,
+        travaillent: 0,
         hygiene: Hygiene::default(),
     };
     let serres = Hygiene { eaux_usees: true, entasses: true, ..Hygiene::default() };
@@ -1972,7 +1973,7 @@ fn controle_des_communes() {
         communes: vec![
             c(29_022, 0, 0, true),
             EtatCommune { incinerateur: true, ..c(29_238, 812, 35, false) },
-            EtatCommune { colons: 12_400, malades: 31, hygiene: serres, ..c(35_288, 0, 0, true) },
+            EtatCommune { colons: 12_400, malades: 31, hygiene: serres, travaillent: 800, ..c(35_288, 0, 0, true) },
             c(97_411, 0, 0, false),
         ],
     };
@@ -1988,12 +1989,14 @@ fn controle_des_communes() {
     let mut b = ServerMessage::Controle { tick: 1, bilan, communes: vec![c(1, 0, 0, true)] }.encode();
     *b.last_mut().unwrap() = 8;
     assert!(ServerMessage::decode(&b).is_err());
-    // Plus de malades que de colons ; une hygiène inconnue.
+    // Plus de malades, ou de travailleurs, que de colons ; une hygiène inconnue.
     let colonie = |malades| EtatCommune { colons: 2, malades, ..c(1, 0, 0, true) };
     let un = |x| ServerMessage::Controle { tick: 1, bilan, communes: vec![x] }.encode();
     assert!(ServerMessage::decode(&un(colonie(2))).is_ok() && ServerMessage::decode(&un(colonie(3))).is_err());
+    assert!(ServerMessage::decode(&un(EtatCommune { travaillent: 3, ..colonie(0) })).is_err());
     let mut b = un(colonie(1));
-    *b.last_mut().unwrap() = 8;
+    let hygiene = b.len() - 2;
+    b[hygiene] = 8;
     assert!(ServerMessage::decode(&b).is_err());
     assert!(!serres.saine() && Hygiene::default().avec(serres) == serres);
     let trop = (0..MAX_COMMUNES_CONTROLE as u32 + 1).map(|k| c(k, 1, 0, false)).collect();
@@ -2313,7 +2316,16 @@ fn energie_et_secours() {
 #[test]
 fn production_des_sites() {
     use beta1_common::protocol::{Consigne, EtatProduction, ProductionVue};
-    let p = |categorie, rang, etat| ProductionVue { categorie, rang, recette: 3, etat, avancement: 128, lots: 70_000 };
+    let p = |categorie, rang, etat| ProductionVue {
+        categorie,
+        rang,
+        recette: 3,
+        etat,
+        avancement: 128,
+        lots: 70_000,
+        ouvriers: 240,
+        qualifies: 31,
+    };
     let m = |sites: Vec<ProductionVue>| ServerMessage::Production { tick: 9, sites };
     let etats = [
         p(10, 4, EtatProduction::Marche),
@@ -2334,6 +2346,8 @@ fn production_des_sites() {
     let marche = EtatProduction::Marche;
     let refuse = |sites: Vec<ProductionVue>| assert!(ServerMessage::decode(&m(sites).encode()).is_err());
     refuse(vec![p(14, 0, marche)]);
+    // Plus de gens du métier que d'ouvriers.
+    refuse(vec![ProductionVue { ouvriers: 30, ..p(11, 0, marche) }]);
     refuse(vec![p(11, 0, marche), p(10, 0, marche)]);
     refuse(vec![p(11, 5, marche), p(11, 5, marche)]);
     // Un ordre à un site d'une catégorie inconnue.
