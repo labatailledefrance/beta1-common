@@ -10,8 +10,8 @@
 use std::collections::BTreeSet;
 
 use super::Teinte;
-use crate::catalogue::identifiant_valide;
 use crate::codec::{Invalid, Reader, Result, Writer};
+use crate::identifiant::identifiant_valide;
 use crate::lieux::MAX_CATEGORIES;
 
 /// Couleurs pour daltoniens, celles de la palette d'Okabe et Ito, dans l'ordre des codes.

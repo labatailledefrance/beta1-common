@@ -5,8 +5,9 @@
 //! Analogie : le plan de salle d'un théâtre. La billetterie compte les entrées, le plan dit où s'assied chacune.
 
 use super::GenreModele;
-use crate::catalogue::identifiant_valide;
+use crate::asset::modele_valide;
 use crate::codec::{Invalid, Reader, Result, Writer};
+use crate::identifiant::identifiant_valide;
 
 /// Postures, dans l'ordre des codes ; les animations des personnages de beta1-assets les suivent : assis les mains sur
 /// les cuisses, assis au volant, à califourchon au guidon, debout derrière une arme de bord.
@@ -75,7 +76,7 @@ fn place(r: &mut Reader<'_>) -> Result<Siege> {
     let position = [r.i16()?, r.i16()?, r.i16()?];
     let personnage = r.string()?;
     let bornee = position.iter().all(|x| (-PORTEE_MAX..=PORTEE_MAX).contains(x));
-    if usize::from(posture) >= POSTURES.len() || cap >= 360 || !bornee || !identifiant_valide(&personnage) {
+    if usize::from(posture) >= POSTURES.len() || cap >= 360 || !bornee || !modele_valide(&personnage) {
         return Err(Invalid);
     }
     Ok(Siege { passager, posture, cap, position, personnage })

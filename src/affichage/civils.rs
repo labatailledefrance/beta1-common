@@ -4,7 +4,7 @@
 //! joueurs ([`Civils::identite`]), comme un nom de machine tiré de son adresse. Il ne sert qu'à l'affichage : changer
 //! les listes rebaptise les gens, sans remettre le monde à zéro.
 
-use crate::catalogue::identifiant_valide;
+use crate::asset::modele_valide;
 use crate::codec::{Invalid, Reader, Result, Writer};
 use crate::rng::hash3;
 
@@ -72,7 +72,7 @@ impl Civils {
             !l.is_empty() && l.len() <= NOMS_MAX && l.iter().all(|n| nom_valide(n)) && l.windows(2).all(|p| p[0] < p[1])
         };
         [&self.femmes, &self.hommes, &self.familles].into_iter().all(liste)
-            && [&self.modele_femme, &self.modele_homme].into_iter().all(|m| identifiant_valide(m))
+            && [&self.modele_femme, &self.modele_homme].into_iter().all(|m| modele_valide(m))
     }
 }
 

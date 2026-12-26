@@ -12,9 +12,9 @@
 //! limite de travée : le premier (0) est au début de l'axe, le dernier à sa fin.
 
 use crate::affichage::Teinte;
-use crate::catalogue::identifiant_valide;
 use crate::codec::{Invalid, Reader, Result, Writer};
 use crate::geo::ZONES;
+use crate::identifiant::identifiant_valide;
 
 /// Plus grande dimension d'une pièce ou d'une travée (cm) : 1 km.
 pub const DIMENSION_MAX: u32 = 100_000;

@@ -29,8 +29,9 @@ pub mod sieges;
 
 use std::collections::BTreeSet;
 
-use crate::catalogue::identifiant_valide;
+use crate::asset::{Place, modele_valide};
 use crate::codec::{Invalid, Reader, Result, Writer};
+use crate::identifiant::identifiant_valide;
 use civils::Civils;
 use grands_ouvrages::GrandOuvrage;
 use lieux::CategorieLieux;
@@ -202,14 +203,12 @@ pub enum GenreModele {
 }
 
 impl GenreModele {
-    /// Fichier de la publication d'assets où sont les modèles de ce genre.
-    pub fn fichier(self) -> &'static str {
+    /// Où sont les modèles de ce genre dans la publication d'assets ; une unité à pied a, elle, un
+    /// [personnage](Place::Personnage).
+    pub fn place(self) -> Place {
         match self {
-            GenreModele::Unite | GenreModele::Aeronef | GenreModele::Navire | GenreModele::Arme => {
-                "modeles/vehicules.p24v"
-            }
-            GenreModele::Construction => "modeles/constructions.p24v",
-            GenreModele::Ressource => "modeles/objets-projet.p24v",
+            GenreModele::Unite | GenreModele::Aeronef | GenreModele::Navire | GenreModele::Arme => Place::Vehicule,
+            GenreModele::Construction | GenreModele::Ressource => Place::Construction,
         }
     }
 }
@@ -221,8 +220,8 @@ pub struct Modele {
     pub genre: GenreModele,
     /// Identifiant de l'objet dans le catalogue.
     pub id: String,
-    /// Nom du modèle dans le fichier de son genre ([`GenreModele::fichier`]) : identifiant du
-    /// manifeste de beta1-assets, sans l'auteur.
+    /// Son modèle ([`IdAsset`](crate::asset::IdAsset)), à la place de son genre ([`GenreModele::place`]) ;
+    /// pour une ressource, une famille de tas (`tas-<famille>`) ou une construction.
     pub modele: String,
 }
 
@@ -659,7 +658,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
         };
         let (id, modele) = (r.string()?, r.string()?);
         let apres = c.modeles.last().is_none_or(|p| (p.genre, p.id.as_str()) < (genre, id.as_str()));
-        if !identifiant_valide(&id) || !identifiant_valide(&modele) || !apres {
+        if !identifiant_valide(&id) || !modele_valide(&modele) || !apres {
             return Err(Invalid);
         }
         c.modeles.push(Modele { genre, id, modele });
@@ -814,9 +813,9 @@ mod tests {
         assert_eq!(a.modele(GenreModele::Aeronef, "nh90-caiman-tth"), Some("nh90-caiman"));
         assert_eq!(a.modele(GenreModele::Unite, "nh90-caiman-tth"), None);
         assert_eq!(a.modele(GenreModele::Construction, "hesco"), Some("hesco"));
-        assert_eq!(GenreModele::Construction.fichier(), "modeles/constructions.p24v");
+        assert_eq!(GenreModele::Construction.place(), Place::Construction);
         assert_eq!(a.modele(GenreModele::Ressource, "cartouche-5-56x45"), Some("cartouches"));
-        assert_eq!(GenreModele::Ressource.fichier(), "modeles/objets-projet.p24v");
+        assert_eq!(GenreModele::Arme.place(), Place::Vehicule);
         assert_eq!(a.modele(GenreModele::Arme, "mitrailleuse-7-62"), Some("mag-58"));
         // Modèles non triés, en double, ou nom invalide.
         for modeles in [

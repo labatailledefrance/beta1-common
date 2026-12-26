@@ -1,6 +1,6 @@
 [package]
 name = "beta1-common"
-version = "0.148.0"
+version = "0.149.0"
 edition = "2024"
 rust-version = "1.100"
 license = "AGPL-3.0-or-later"
@@ -23,11 +23,19 @@ libm = { version = "=0.2.16", default-features = false }
 [build-dependencies]
 blake3 = "=1.8.9"
 
-[lints.rust]
+[lints]
+workspace = true
+
+# Lecture des mods, à part : seuls le serveur et l'outil d'assets en ont besoin, avec le TOML.
+[workspace]
+members = ["mods"]
+exclude = ["fuzz"]
+
+[workspace.lints.rust]
 unsafe_code = "forbid"
 missing_docs = "warn"
 
-[lints.clippy]
+[workspace.lints.clippy]
 dbg_macro = "deny"
 unwrap_used = "deny"
 expect_used = "deny"
