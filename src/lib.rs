@@ -24,6 +24,7 @@
 //! - [`meteo`] : prévisions météo réelles d'ARPEGE (`meteo.bin`), chaîne → serveur (A-11) ;
 //! - [`paquets`] : liste des paquets de tiles de chaque département (chaîne → client) ;
 //! - [`piste`] : pistes en dur des tiles et rattachement des emplacements d'avion (serveur et client).
+//! - [`heure`] : heure légale des territoires (serveur et client, A-11) ;
 //! - [`batiment`] : porte et capacité des bâtiments contenants (serveur et client, B-02) ;
 //! - [`tempete`] : vents convergents d'un grand incendie (serveur et client, A-06) ;
 //! - [`vue`] : conditions de vue, du jour, de la nuit et de la météo (serveur et client, A-11).
@@ -47,6 +48,7 @@ pub mod geo;
 pub mod geodesie;
 pub mod graph;
 pub mod gravats;
+pub mod heure;
 pub mod index;
 pub mod lieux;
 pub mod marees;

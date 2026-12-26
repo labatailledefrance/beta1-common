@@ -15,10 +15,12 @@
 //! de beta1-assets), de chaque construction (`modeles/constructions.p24v`) et de chaque
 //! ressource (`modeles/objets-projet.p24v`), le **marquage** des routes (nombres de l'IISR,
 //! profil en long, ponts générés, têtes de tunnel et voies ferrées, C-09), les **grands
-//! ouvrages** célèbres ([`grands_ouvrages`]) et le **mobilier** des rues ([`mobilier`]). Format
+//! ouvrages** célèbres ([`grands_ouvrages`]), le **mobilier** des rues ([`mobilier`]) et l'identité des
+//! **civils** ([`civils`]). Format
 //! propre ([`FORMAT`]), dans le fingerprint du protocole (`build.rs`). Décodage strict, une seule
 //! écriture possible, fuzzé.
 
+pub mod civils;
 pub mod grands_ouvrages;
 pub mod mobilier;
 
@@ -26,12 +28,13 @@ use std::collections::BTreeSet;
 
 use crate::catalogue::identifiant_valide;
 use crate::codec::{Invalid, Reader, Result, Writer};
+use civils::Civils;
 use grands_ouvrages::GrandOuvrage;
 
 /// Version de l'encodage binaire de l'affichage (5 : marquage des routes ; 6 : ouvrages ;
 /// 7 : familles d'habitat des styles ; 8 : modèles des ressources, grands ouvrages ;
-/// 9 : modèles des armes ; 10 : mobilier des rues).
-pub const FORMAT: u8 = 11;
+/// 9 : modèles des armes ; 10 : mobilier des rues ; 12 : civils).
+pub const FORMAT: u8 = 12;
 const MAGIC: &[u8; 4] = b"AFFI";
 
 /// Matériaux des murs, dans l'ordre des codes (premier chiffre du code des
@@ -387,6 +390,8 @@ pub struct Contenu {
     pub grands_ouvrages: Vec<GrandOuvrage>,
     /// Mobilier et signalisation des rues, triés par identifiant.
     pub mobilier: Vec<mobilier::Element>,
+    /// Identité et allure des civils ; `None` : on ne les voit pas dans les rues.
+    pub civils: Option<Civils>,
 }
 
 /// Affichage compilé, en lecture seule ; son hash est celui de son encodage.
@@ -445,6 +450,10 @@ impl Affichage {
     pub fn mobilier(&self) -> &[mobilier::Element] {
         &self.contenu.mobilier
     }
+    /// Identité et allure des civils.
+    pub fn civils(&self) -> Option<&Civils> {
+        self.contenu.civils.as_ref()
+    }
     /// Style d'un département : celui qui le cite, sinon `defaut`.
     pub fn style(&self, departement: &str) -> &Style {
         let s = &self.contenu.styles;
@@ -501,6 +510,7 @@ fn encode(c: &Contenu) -> Vec<u8> {
         o.ecrire(&mut w);
     }
     mobilier::ecrire(&c.mobilier, &mut w);
+    civils::ecrire(c.civils.as_ref(), &mut w);
     w.buf
 }
 
@@ -559,6 +569,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
         marquage: Marquage::default(),
         grands_ouvrages: Vec::new(),
         mobilier: Vec::new(),
+        civils: None,
     };
     let mut tous: Vec<String> = Vec::new();
     for _ in 0..r.count()? {
@@ -640,6 +651,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
         c.grands_ouvrages.push(o);
     }
     c.mobilier = mobilier::lire(&mut r)?;
+    c.civils = civils::lire(&mut r)?;
     r.finish()?;
     // Un département dans un seul style.
     tous.sort();
@@ -671,6 +683,7 @@ mod tests {
             marquage: Marquage::default(),
             grands_ouvrages: Vec::new(),
             mobilier: Vec::new(),
+            civils: None,
         }
     }
 
@@ -753,10 +766,12 @@ mod tests {
                 place: mobilier::Place::Rue { ecart: 80_000, largeur_min: 0, deux_cotes: 0, importance: 6 },
                 lumiere: None,
             }],
+            civils: Some(civils::tests::complet()),
         };
         let a = Affichage::new(c.clone()).unwrap_or_else(|_| panic!());
         assert_eq!(a.contenu(), &c);
         assert_eq!(Affichage::decode(a.octets()), Ok(a.clone()));
+        assert_eq!(a.civils().map(|c| c.identite(3)), c.civils.as_ref().map(|c| c.identite(3)));
         assert_eq!(a.style("D029").id, "bretagne");
         assert_eq!(a.style("D075").id, DEFAUT);
         assert_ne!(a.hash(), [0; 32]);

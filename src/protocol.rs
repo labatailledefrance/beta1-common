@@ -102,6 +102,8 @@ mod couches;
 pub use couches::*;
 mod ordres;
 pub use ordres::*;
+mod passants;
+pub use passants::*;
 mod production;
 pub use production::*;
 mod haute_mer;
@@ -511,6 +513,14 @@ pub enum ServerMessage {
         /// Ce qu'il en reste.
         trouvailles: Trouvailles,
     },
+    /// A-15 : colons dehors dont le logement est dans les tiles proches de la vue, quand ils changent ; une tile sans
+    /// passant n'en a plus. Un trajet fini se retire tout seul.
+    Passants {
+        /// Tick.
+        tick: u64,
+        /// Tiles, de 1 à [`MAX_TILES_PASSANTS`].
+        tiles: Vec<PassantsTile>,
+    },
     /// État du feu des tiles proches de la vue qui ont changé depuis le dernier envoi
     /// (ou qu'il n'a jamais reçues) ; une tile absente est inchangée.
     Feux {
@@ -704,6 +714,7 @@ const S_CALES: u8 = 37;
 const S_CARTE_METEO: u8 = 38;
 const S_INSTALLATIONS: u8 = 39;
 const S_TROUVAILLES: u8 = 40;
+const S_PASSANTS: u8 = 41;
 /// Zones de projection valides (bits de [`Depart::zones`]).
 const ZONES_VALIDES: u8 = (1 << crate::geo::ZONES.len()) - 1;
 
@@ -836,6 +847,8 @@ codec_enum!(ServerMessage {
     S_CARTE_METEO => CarteMeteo { tick: U64, carte: Lui },
     S_INSTALLATIONS => Installations { tick: U64, installations: Numerotes<MAX_INSTALLATIONS> },
     S_TROUVAILLES => Trouvailles { tick: U64, trouvailles: Lui },
+    // Au moins une tile.
+    S_PASSANTS => Passants { tick: U64, tiles: Croissants<Lui, MAX_TILES_PASSANTS> } si !tiles.is_empty(),
 });
 
 /// Réponse du serveur au premier message d'un client ; `heure` : heure UTC du
