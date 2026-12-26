@@ -90,7 +90,7 @@ pub use unites::*;
 pub use vue::VueDeNuit;
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 86;
+pub const FORMAT: u8 = 87;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Identifiant d'objet ou de mod : minuscules ASCII, chiffres, tirets, commence par une lettre.
@@ -1102,8 +1102,9 @@ fn decode(b: &[u8]) -> Result<Contenu> {
         1 => Some(ReglesSante::lire(&mut r, &c)?),
         _ => return Err(Invalid),
     };
-    // Un facteur de vitesse du délai : au plus 1.
-    if c.sante.is_some_and(|s| s.stabilisation > 1.0 || s.risque_brulure > 1.0 || s.risque_effondrement > 1.0) {
+    // Un facteur de vitesse du délai, des chances : au plus 1.
+    let parts = |s: ReglesSante| [s.stabilisation, s.risque_brulure, s.risque_fumee, s.risque_effondrement];
+    if c.sante.is_some_and(|s| parts(s).iter().any(|x| *x > 1.0)) {
         return Err(Invalid);
     }
     c.feu = feu::lire_option(&mut r, ReglesFeu::lire)?;

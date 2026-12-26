@@ -47,6 +47,7 @@ pub mod epaves;
 mod fichier;
 pub mod formation;
 pub mod fragments;
+pub mod fumee;
 pub mod geo;
 pub mod geodesie;
 pub mod graph;

@@ -276,6 +276,10 @@ regles_sante! {
         distance_feu,
         /// Chance par seconde qu'une personne prise dans une case en feu y soit brûlée, dans [0, 1].
         risque_brulure,
+        /// Visibilité (m) sous laquelle une fumée d'incendie intoxique qui la respire.
+        fumee_dense,
+        /// Chance par minute d'y être intoxiqué, à pied, dans [0, 1].
+        risque_fumee,
         /// Effondrement d'un bâtiment (B-02) : distance des murs où une personne dehors peut être blessée (m).
         rayon_effondrement,
         /// Chance d'y être blessé au pied des murs, dans [0, 1] ; nulle à `rayon_effondrement`.

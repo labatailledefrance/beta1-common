@@ -310,6 +310,8 @@ pub enum GenreAlerte {
     /// Trop de colons d'une commune sont malades (A-17) : des remèdes, et de l'eau potable, à y porter ; `unite` est son
     /// code.
     ColonieMalade = 41,
+    /// Des personnes à pied respirent une fumée d'incendie trop épaisse (A-06) : elles s'y intoxiquent.
+    Fumee = 42,
 }
 
 /// Priorité d'une alerte (D-04) : la plus haute se montre d'abord, et s'envoie quand elles sont trop.
@@ -325,7 +327,7 @@ pub enum Priorite {
 
 impl GenreAlerte {
     /// Tous les genres, dans l'ordre de leur code.
-    pub const TOUS: [GenreAlerte; 42] = [
+    pub const TOUS: [GenreAlerte; 43] = [
         GenreAlerte::MunitionsBasses,
         GenreAlerte::CarburantBas,
         GenreAlerte::PisteBloquee,
@@ -368,6 +370,7 @@ impl GenreAlerte {
         GenreAlerte::EnginNeuf,
         GenreAlerte::EnginEnAttente,
         GenreAlerte::ColonieMalade,
+        GenreAlerte::Fumee,
     ];
 
     /// Elle concerne une construction : [`AlerteVue::unite`] en est le numéro.
@@ -433,7 +436,8 @@ impl GenreAlerte {
             | GenreAlerte::PontDetruit
             | GenreAlerte::HordeTropForte
             | GenreAlerte::EnginEnAttente
-            | GenreAlerte::EquipageEjecte => Priorite::Haute,
+            | GenreAlerte::EquipageEjecte
+            | GenreAlerte::Fumee => Priorite::Haute,
             GenreAlerte::BlessePsychique
             | GenreAlerte::Releve
             | GenreAlerte::Malade

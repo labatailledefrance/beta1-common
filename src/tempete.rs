@@ -24,9 +24,9 @@ pub const MAILLES: usize = 4;
 /// Côté d'une maille (cases).
 const COTE: usize = GRID / MAILLES;
 /// Côté d'une maille (m).
-const MAILLE: f32 = TILE_SIZE / MAILLES as f32;
+pub(crate) const MAILLE: f32 = TILE_SIZE / MAILLES as f32;
 /// Surface d'une case (m²).
-const CASE: f32 = (TILE_SIZE / GRID as f32) * (TILE_SIZE / GRID as f32);
+pub(crate) const CASE: f32 = (TILE_SIZE / GRID as f32) * (TILE_SIZE / GRID as f32);
 
 /// Cases en feu de chaque maille d'une tile, par lignes.
 pub type Comptes = [u32; MAILLES * MAILLES];
@@ -35,6 +35,11 @@ pub type Comptes = [u32; MAILLES * MAILLES];
 pub fn maille(k: u32) -> usize {
     let (i, j) = (k as usize % GRID, k as usize / GRID);
     (j / COTE).min(MAILLES - 1) * MAILLES + (i / COTE).min(MAILLES - 1)
+}
+
+/// Centre de la maille `m`, en position locale de sa tile (m).
+pub(crate) fn milieu(m: usize) -> [f32; 2] {
+    [m % MAILLES, m / MAILLES].map(|v| (v as f32 + 0.5) * MAILLE - TILE_SIZE / 2.0)
 }
 
 /// Compte les cases en feu d'une tile par maille.
@@ -134,8 +139,15 @@ impl Tempete {
 mod tests {
     use super::*;
 
-    const REGLES: ReglesFeu =
-        ReglesFeu { eau_batiment: 10.0, densite: 0.3, surface: 500_000.0, aspiration: 0.02, vent_max: 25.0 };
+    const REGLES: ReglesFeu = ReglesFeu {
+        eau_batiment: 10.0,
+        densite: 0.3,
+        surface: 500_000.0,
+        aspiration: 0.02,
+        vent_max: 25.0,
+        pente: 3.9,
+        fumee: 0.025,
+    };
     const PLEINE: Comptes = [(COTE * COTE) as u32; MAILLES * MAILLES];
 
     fn t(ix: i32, iy: i32) -> TileId {

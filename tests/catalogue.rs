@@ -141,8 +141,15 @@ fn arbres() -> (Vec<TypeEssence>, Vec<TypePeuplement>) {
 }
 
 /// Règles du feu (A-06) : l'eau d'un bâtiment, la tempête de feu.
-const FEU: ReglesFeu =
-    ReglesFeu { eau_batiment: 10.0, densite: 0.3, surface: 500_000.0, aspiration: 0.02, vent_max: 25.0 };
+const FEU: ReglesFeu = ReglesFeu {
+    eau_batiment: 10.0,
+    densite: 0.3,
+    surface: 500_000.0,
+    aspiration: 0.02,
+    vent_max: 25.0,
+    pente: 3.9,
+    fumee: 0.025,
+};
 
 fn zombie(id: &str) -> TypeZombie {
     TypeZombie {
