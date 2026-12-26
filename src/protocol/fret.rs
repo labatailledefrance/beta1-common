@@ -8,13 +8,13 @@ use super::*;
 /// ([`Escale`](crate::catalogue::Escale)).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Port {
-    /// Catégorie du lieu (indice dans [`crate::lieux::CATEGORIES`]).
+    /// Catégorie du lieu ([`crate::lieux::Lieu::categorie`]).
     pub categorie: u8,
     /// Son rang dans sa catégorie ([`crate::lieux::Lieux::rang`]).
     pub rang: u32,
 }
 
-codec_struct!(Port { categorie: U8, rang: Varint } si usize::from(categorie) < crate::lieux::CATEGORIES.len());
+codec_struct!(Port { categorie: U8, rang: Varint } si crate::lieux::code_valide(categorie));
 
 /// Liaison de fret d'un navire : l'ordre [`Consigne::Fret`].
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

@@ -20,7 +20,10 @@ pub const MAX_LIEUX: usize = 1 << 18;
 /// Longueur maximale d'un nom (octets).
 pub const MAX_NOM: usize = 200;
 
-/// Catégories, une par fiche de lieux ([LOCATIONS](https://github.com/labatailledefrance/documentation/blob/main/game-elements/locations/LOCATIONS.md)).
+/// Catégories au plus, celles qu'ajoutent les mods comprises.
+pub const MAX_CATEGORIES: usize = 64;
+
+/// Catégories de la chaîne de données, une par fiche de lieux ([LOCATIONS](https://github.com/labatailledefrance/documentation/blob/main/game-elements/locations/LOCATIONS.md)).
 pub const CATEGORIES: [&str; 14] = [
     "ctm",
     FOB,
@@ -45,10 +48,16 @@ pub const SURVIVANTS: &str = "survivants";
 /// Catégories que pose le scénario, pas la chaîne de données, qui ignore les mods (C-02).
 pub const DU_SCENARIO: [&str; 2] = [FOB, SURVIVANTS];
 
+/// Le code `c` peut être celui d'une catégorie : de la chaîne ([`CATEGORIES`]), ou d'un mod, à la suite
+/// ([`Catalogue::code_categorie`](crate::catalogue::Catalogue::code_categorie)).
+pub fn code_valide(c: u8) -> bool {
+    usize::from(c) < MAX_CATEGORIES
+}
+
 /// Un lieu.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Lieu {
-    /// Indice dans [`CATEGORIES`].
+    /// Indice dans [`CATEGORIES`], ou, à leur suite, dans les catégories que les mods ajoutent.
     pub categorie: u8,
     /// Position.
     pub pos: Pos,
@@ -76,7 +85,7 @@ impl Lieu {
 impl Lieux {
     /// Trie et dédoublonne (même catégorie, tile et nom) ; refuse une catégorie inconnue, un nom trop long.
     pub fn new(mut lieux: Vec<Lieu>) -> Result<Lieux> {
-        if lieux.iter().any(|l| usize::from(l.categorie) >= CATEGORIES.len() || l.nom.len() > MAX_NOM) {
+        if lieux.iter().any(|l| !code_valide(l.categorie) || l.nom.len() > MAX_NOM) {
             return Err(Invalid);
         }
         // Position au 1/64 m : celle qui sera relue.
@@ -117,7 +126,8 @@ impl Lieux {
         self.lieux.partition_point(|l| l.categorie < categorie)
     }
 
-    /// Les mêmes, avec les lieux du scénario à la place de ceux de leurs catégories ([`DU_SCENARIO`]).
+    /// Les mêmes, avec ceux du scénario : ses bases avancées et ses poches prennent la place de celles de la publication
+    /// ([`DU_SCENARIO`]), les autres s'ajoutent.
     pub fn avec_scenario(self, du_scenario: Vec<Lieu>) -> Result<Lieux> {
         let mut lieux = self.lieux;
         lieux.retain(|l| CATEGORIES.get(usize::from(l.categorie)).is_none_or(|c| !DU_SCENARIO.contains(c)));
@@ -232,6 +242,9 @@ mod tests {
             w.string(&l.nom);
         }
         assert_eq!(Lieux::decode_body(&w.buf), Err(Invalid));
-        assert_eq!(Lieux::new(vec![lieu(14, 0, "")]), Err(Invalid));
+        assert_eq!(Lieux::new(vec![lieu(64, 0, "")]), Err(Invalid));
+        // La catégorie d'un mod : jamais dans le fichier de la chaîne.
+        let d_un_mod = Lieux::new(vec![lieu(14, 0, "Louvre")]).unwrap();
+        assert_eq!(Lieux::decode_body(&d_un_mod.encode_body()), Err(Invalid));
     }
 }

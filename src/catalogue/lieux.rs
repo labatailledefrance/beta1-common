@@ -5,11 +5,11 @@
 use super::feu::{ecrire_option, lire_option};
 use super::{
     Arrivages, Atelier, Bassin, Catalogue, Contenu, Emploi, IdRecette, IdRegiment, IdRessource, IdUnite, Recette,
-    ecrire_types, fini, lire_types, ressource,
+    ecrire_types, fini, lire_types, liste, ressource,
 };
 use crate::codec::{Invalid, Reader, Result, Writer};
 use crate::communes::categorie_de_centrale;
-use crate::lieux::{CATEGORIES, Lieu, MAX_NOM};
+use crate::lieux::{CATEGORIES, Lieu, MAX_CATEGORIES, MAX_NOM};
 
 /// Redémarrage d'une centrale (G-04) : du carburant pour ses groupes de secours, brûlé tant que sa garnison la
 /// tient. Achevé, elle marche pour toujours, sans personne.
@@ -53,7 +53,7 @@ pub struct Escale {
 pub struct TypeLieu {
     /// Identifiant.
     pub id: String,
-    /// Catégorie de ses lieux (indice dans [`CATEGORIES`]).
+    /// Catégorie de ses lieux ([`Lieu::categorie`]).
     pub categorie: u8,
     /// Ses lieux ont l'un de ces morceaux dans leur nom : en minuscules, strictement croissants. Aucun :
     /// tous ceux de la catégorie qu'aucun autre type ne reconnaît.
@@ -86,6 +86,21 @@ pub struct TypeLieu {
     pub atelier: Option<Atelier>,
     /// On y fait l'[entretien](super::Entretien) des aéronefs posés dans son emprise.
     pub entretien: bool,
+}
+
+/// Lit les catégories que les mods ajoutent : aucune n'est déjà de la chaîne.
+pub(super) fn lire_categories(r: &mut Reader<'_>) -> Result<Vec<String>> {
+    let nouvelle = |_: &mut Reader<'_>, _: &[String], id: String| {
+        if CATEGORIES.contains(&id.as_str()) { Err(Invalid) } else { Ok(id) }
+    };
+    liste(r, MAX_CATEGORIES - CATEGORIES.len(), |x: &String| x, nouvelle)
+}
+
+impl Contenu {
+    /// La catégorie de lieux `code` existe.
+    pub(super) fn categorie_connue(&self, code: u8) -> bool {
+        usize::from(code) < CATEGORIES.len() + self.categories_lieux.len()
+    }
 }
 
 impl TypeLieu {
@@ -187,7 +202,7 @@ impl TypeLieu {
         }
         let a_pied = |u: &IdUnite| c.unites.get(usize::from(u.0)).is_some_and(|t| t.vehicule.is_none());
         let en_double = noms.is_empty() && avant.iter().any(|x| x.categorie == categorie && x.noms.is_empty());
-        if usize::from(categorie) >= CATEGORIES.len() || rayon <= 0.0 || !unites.iter().all(a_pied) || en_double {
+        if !c.categorie_connue(categorie) || rayon <= 0.0 || !unites.iter().all(a_pied) || en_double {
             return Err(Invalid);
         }
         Ok(TypeLieu {
@@ -212,6 +227,21 @@ impl TypeLieu {
 }
 
 impl Catalogue {
+    /// Catégories de lieux, dans l'ordre de leurs codes : celles de la chaîne, puis celles des mods.
+    pub fn categories_lieux(&self) -> impl Iterator<Item = &str> {
+        CATEGORIES.into_iter().chain(self.contenu.categories_lieux.iter().map(String::as_str))
+    }
+
+    /// Identifiant de la catégorie de lieux `code`.
+    pub fn categorie_lieux(&self, code: u8) -> Option<&str> {
+        self.categories_lieux().nth(usize::from(code))
+    }
+
+    /// Code de la catégorie de lieux `id`.
+    pub fn code_categorie(&self, id: &str) -> Option<u8> {
+        self.categories_lieux().position(|c| c == id).map(|k| k as u8)
+    }
+
     /// Types de lieux.
     pub fn lieux(&self) -> &[TypeLieu] {
         &self.contenu.lieux

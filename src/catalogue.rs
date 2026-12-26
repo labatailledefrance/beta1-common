@@ -90,7 +90,7 @@ pub use unites::*;
 pub use vue::VueDeNuit;
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 82;
+pub const FORMAT: u8 = 83;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Identifiant d'objet ou de mod : minuscules ASCII, chiffres, tirets, commence par une lettre.
@@ -340,6 +340,8 @@ pub struct Contenu {
     pub recettes: Vec<Recette>,
     /// Métiers des colons, triés par identifiant ; l'indice est un [`IdMetier`].
     pub metiers: Vec<Metier>,
+    /// Catégories de lieux que les mods ajoutent à celles de la chaîne ([`crate::lieux::CATEGORIES`]), triées.
+    pub categories_lieux: Vec<String>,
     /// Types de lieux, triés par identifiant.
     pub lieux: Vec<TypeLieu>,
     /// Règles de santé (le serveur exige qu'un mod les donne).
@@ -873,6 +875,7 @@ fn encode(c: &Contenu) -> Vec<u8> {
     ecrire_objets(&mut w, &c.formations, |x: &TypeFormation| &x.id, |w, x| x.ecrire(w, c));
     ecrire_objets(&mut w, &c.recettes, |x: &Recette| &x.id, |w, x| x.ecrire(w));
     ecrire_objets(&mut w, &c.metiers, |x: &Metier| &x.id, |w, x| x.ecrire(w));
+    ecrire_objets(&mut w, &c.categories_lieux, |x: &String| x, |_, _| ());
     ecrire_objets(&mut w, &c.lieux, |x: &TypeLieu| &x.id, |w, x| x.ecrire(w, c));
     ecrire_objets(&mut w, &c.scenarios, |x: &Scenario| &x.id, |w, x| x.ecrire(w, c));
     ecrire_objets(&mut w, &c.surcharges_marees, |x: &SurchargeMaree| &x.id, |w, x| x.ecrire(w, c));
@@ -1075,6 +1078,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
     }
     c.recettes = liste(&mut r, u16::MAX as usize, |x: &Recette| &x.id, |r, _, id| Recette::lire(r, &c, id))?;
     c.metiers = liste(&mut r, u16::MAX as usize, |x: &Metier| &x.id, Metier::lire)?;
+    c.categories_lieux = lieux::lire_categories(&mut r)?;
     c.lieux = liste(&mut r, u8::MAX as usize, |x: &TypeLieu| &x.id, |r, avant, id| TypeLieu::lire(r, &c, avant, id))?;
     c.scenarios = liste(&mut r, usize::MAX, |x: &Scenario| &x.id, |r, _, id| Scenario::lire(r, &c, id))?;
     // Surcharges de marée : une tile surchargée une seule fois, jamais source d'elle-même.

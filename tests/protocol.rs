@@ -14,6 +14,9 @@ const BREST: Pos = Pos { tile: TileId { ix: 146, iy: 6839 }, local: [12.5, -250.
 /// 30 novembre 2026, 12 h UTC.
 const HEURE: i64 = 1_795_867_200_000;
 
+/// Premier code qui ne peut être celui d'aucune catégorie de lieux.
+const SANS_CATEGORIE: u8 = beta1_common::lieux::MAX_CATEGORIES as u8;
+
 fn depart() -> Depart {
     Depart {
         publication: "6a68e7e871939982".into(),
@@ -2289,7 +2292,7 @@ fn garnisons_des_lieux() {
     // Personne, catégorie inconnue, désordre, double, trop.
     let refuse = |x: Vec<GarnisonVue>| assert!(ServerMessage::decode(&m(x).encode()).is_err());
     refuse(vec![g(4, 0, 0)]);
-    refuse(vec![g(14, 0, 1)]);
+    refuse(vec![g(SANS_CATEGORIE, 0, 1)]);
     refuse(vec![g(6, 0, 1), g(4, 0, 1)]);
     refuse(vec![g(4, 5, 1), g(4, 5, 1)]);
     refuse((0..=MAX_GARNISONS as u32).map(|k| g(4, k, 1)).collect());
@@ -2310,7 +2313,7 @@ fn energie_et_secours() {
     }
     // Catégorie inconnue, désordre, double, trop de centrales.
     let refuse = |centrales, secours| assert!(ServerMessage::decode(&m(centrales, secours).encode()).is_err());
-    refuse(vec![], vec![s(14, 0, true)]);
+    refuse(vec![], vec![s(SANS_CATEGORIE, 0, true)]);
     refuse(vec![], vec![s(13, 0, true), s(12, 0, true)]);
     refuse(vec![], vec![s(12, 5, true), s(12, 5, false)]);
     refuse(vec![0; beta1_common::communes::MAX_CENTRALES + 1], vec![]);
@@ -2348,13 +2351,13 @@ fn production_des_sites() {
     // Catégorie inconnue, désordre, double.
     let marche = EtatProduction::Marche;
     let refuse = |sites: Vec<ProductionVue>| assert!(ServerMessage::decode(&m(sites).encode()).is_err());
-    refuse(vec![p(14, 0, marche)]);
+    refuse(vec![p(SANS_CATEGORIE, 0, marche)]);
     // Plus de gens du métier que d'ouvriers.
     refuse(vec![ProductionVue { ouvriers: 30, ..p(11, 0, marche) }]);
     refuse(vec![p(11, 0, marche), p(10, 0, marche)]);
     refuse(vec![p(11, 5, marche), p(11, 5, marche)]);
     // Un ordre à un site d'une catégorie inconnue.
-    for (categorie, valide) in [(13, true), (14, false)] {
+    for (categorie, valide) in [(SANS_CATEGORIE - 1, true), (SANS_CATEGORIE, false)] {
         let consigne = Consigne::Produire { categorie, rang: 0, recette: Some(0) };
         let b = ClientMessage::Ordre { unites: vec![], consigne }.encode();
         assert_eq!(ClientMessage::decode(&b).is_ok(), valide);
@@ -2376,7 +2379,7 @@ fn cales_et_liaisons() {
         (liaison(None, None, false), false),
         (liaison(port(1), port(1), false), false),
         (liaison(port(1), None, true), false),
-        (liaison(Some(Port { categorie: 14, rang: 0 }), None, false), false),
+        (liaison(Some(Port { categorie: SANS_CATEGORIE, rang: 0 }), None, false), false),
         // Les ressources, chacune une fois, dans l'ordre.
         (Liaison { ressources: vec![2, 7], ..liaison(port(1), None, false) }, true),
         (Liaison { ressources: vec![7, 7], ..liaison(port(1), None, false) }, false),

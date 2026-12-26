@@ -624,7 +624,7 @@ pub enum Consigne {
     /// du courant et de quoi, et recommence lot après lot. Changer de recette perd le lot entamé. Comme
     /// [`Consigne::Construire`], un ordre qu'on peut donner sans unité : celles qui le reçoivent l'ignorent.
     Produire {
-        /// Catégorie du site (indice dans [`crate::lieux::CATEGORIES`]).
+        /// Catégorie du site ([`crate::lieux::Lieu::categorie`]).
         categorie: u8,
         /// Son rang dans sa catégorie ([`crate::lieux::Lieux::rang`]).
         rang: u32,
@@ -1116,7 +1116,7 @@ impl Codec for Consigne {
             CONSIGNE_INSTRUIRE => Consigne::Instruire { modele: r.u16()? },
             CONSIGNE_PRODUIRE => {
                 let categorie = r.u8()?;
-                if usize::from(categorie) >= crate::lieux::CATEGORIES.len() {
+                if !crate::lieux::code_valide(categorie) {
                     return Err(Invalid);
                 }
                 Consigne::Produire { categorie, rang: Varint::lire(r)?, recette: Peut::<U16>::lire(r)? }
