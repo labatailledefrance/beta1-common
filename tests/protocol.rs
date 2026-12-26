@@ -1615,6 +1615,7 @@ fn cargaisons_et_alertes() {
     assert!(GenreAlerte::EntretienDu.d_unite());
     assert!(!GenreAlerte::CommuneSure.d_unite() && !GenreAlerte::HordeTropForte.d_unite());
     assert!(!GenreAlerte::EnginNeuf.d_unite() && !GenreAlerte::EnginEnAttente.d_unite());
+    assert!(!GenreAlerte::ColonieMalade.d_unite());
     assert!(!GenreAlerte::EquipageEjecte.d_unite() && !GenreAlerte::EquipageEjecte.de_construction());
     // Trop d'alertes : les plus pressantes restent (D-04).
     assert!(GenreAlerte::Vote.priorite() > GenreAlerte::PontDetruit.priorite());
@@ -1952,8 +1953,18 @@ fn positions_de_toutes_les_unites() {
 
 #[test]
 fn controle_des_communes() {
-    use beta1_common::protocol::{Bilan, EtatCommune, MAX_COMMUNES_CONTROLE};
-    let c = |code, zombies, corps, mairie| EtatCommune { code, zombies, corps, mairie, incinerateur: false, colons: 0 };
+    use beta1_common::protocol::{Bilan, EtatCommune, Hygiene, MAX_COMMUNES_CONTROLE};
+    let c = |code, zombies, corps, mairie| EtatCommune {
+        code,
+        zombies,
+        corps,
+        mairie,
+        incinerateur: false,
+        colons: 0,
+        malades: 0,
+        hygiene: Hygiene::default(),
+    };
+    let serres = Hygiene { eaux_usees: true, entasses: true, ..Hygiene::default() };
     let bilan = Bilan { elimines: 1_250_000, incineres: 3_400, restants: 41_000_000 };
     let m = ServerMessage::Controle {
         tick: 72_000,
@@ -1961,7 +1972,7 @@ fn controle_des_communes() {
         communes: vec![
             c(29_022, 0, 0, true),
             EtatCommune { incinerateur: true, ..c(29_238, 812, 35, false) },
-            EtatCommune { colons: 12_400, ..c(35_288, 0, 0, true) },
+            EtatCommune { colons: 12_400, malades: 31, hygiene: serres, ..c(35_288, 0, 0, true) },
             c(97_411, 0, 0, false),
         ],
     };
@@ -1977,6 +1988,14 @@ fn controle_des_communes() {
     let mut b = ServerMessage::Controle { tick: 1, bilan, communes: vec![c(1, 0, 0, true)] }.encode();
     *b.last_mut().unwrap() = 8;
     assert!(ServerMessage::decode(&b).is_err());
+    // Plus de malades que de colons ; une hygiène inconnue.
+    let colonie = |malades| EtatCommune { colons: 2, malades, ..c(1, 0, 0, true) };
+    let un = |x| ServerMessage::Controle { tick: 1, bilan, communes: vec![x] }.encode();
+    assert!(ServerMessage::decode(&un(colonie(2))).is_ok() && ServerMessage::decode(&un(colonie(3))).is_err());
+    let mut b = un(colonie(1));
+    *b.last_mut().unwrap() = 8;
+    assert!(ServerMessage::decode(&b).is_err());
+    assert!(!serres.saine() && Hygiene::default().avec(serres) == serres);
     let trop = (0..MAX_COMMUNES_CONTROLE as u32 + 1).map(|k| c(k, 1, 0, false)).collect();
     assert!(ServerMessage::decode(&ServerMessage::Controle { tick: 1, bilan, communes: trop }.encode()).is_err());
 }

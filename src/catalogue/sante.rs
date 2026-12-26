@@ -50,6 +50,8 @@ regles_sante! {
         ration,
         /// Eau bue quand la soif passe le seuil.
         eau,
+        /// Eau non potable, bue quand l'autre manque : elle rend malade.
+        eau_douteuse,
         /// Médicaments : malades, chirurgie.
         medicaments,
         /// Matériel médical : chirurgie, blessures légères.
@@ -200,10 +202,14 @@ regles_sante! {
         risque_fond,
         /// Risque sanitaire par corps dans la case de 100 m.
         risque_corps,
+        /// Risque sanitaire par colon logé dans la case de 100 m, là où il n'y a pas d'eau courante : ses eaux usées.
+        risque_eaux_usees,
         /// Part du risque d'une case qui déborde sur chacune de ses voisines.
         flou,
         /// Chance de tomber malade par heure, à risque 1, sans froid, ni faim ni fatigue.
         maladie_par_heure,
+        /// Chance de tomber malade en étanchant sa soif d'eau non potable.
+        maladie_eau,
         /// Température ressentie (°C) sous laquelle on a froid.
         temperature_froid,
         /// Écart de température (°C) qui double la chance de tomber malade.
