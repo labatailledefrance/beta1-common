@@ -1614,6 +1614,7 @@ fn cargaisons_et_alertes() {
     assert!(!GenreAlerte::PocheABout.d_unite() && !GenreAlerte::PocheABout.de_construction());
     assert!(GenreAlerte::EntretienDu.d_unite());
     assert!(!GenreAlerte::CommuneSure.d_unite() && !GenreAlerte::HordeTropForte.d_unite());
+    assert!(!GenreAlerte::EnginNeuf.d_unite() && !GenreAlerte::EnginEnAttente.d_unite());
     assert!(!GenreAlerte::EquipageEjecte.d_unite() && !GenreAlerte::EquipageEjecte.de_construction());
     // Trop d'alertes : les plus pressantes restent (D-04).
     assert!(GenreAlerte::Vote.priorite() > GenreAlerte::PontDetruit.priorite());
@@ -2300,6 +2301,8 @@ fn production_des_sites() {
         p(10, 5, EtatProduction::SansGarnison),
         p(11, 0, EtatProduction::SansCourant),
         p(11, 900, EtatProduction::Manque(65_535)),
+        p(11, 901, EtatProduction::SansEquipage),
+        p(11, 902, EtatProduction::SansPlace),
     ];
     for x in [m(vec![]), m(etats.to_vec())] {
         let b = x.encode();

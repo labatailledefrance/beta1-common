@@ -14,12 +14,18 @@ pub enum EtatProduction {
     SansCourant,
     /// Il lui manque cette ressource (indice dans celles du catalogue).
     Manque(u16),
+    /// L'engin est fini : il lui manque son équipage, des personnes de plus que la garnison exigée.
+    SansEquipage,
+    /// L'engin fini n'a pas où être mis en service (un emplacement d'avion, de l'eau) : rien d'autre ne se monte.
+    SansPlace,
 }
 
 const MARCHE: u8 = 0;
 const SANS_GARNISON: u8 = 1;
 const SANS_COURANT: u8 = 2;
 const MANQUE: u8 = 3;
+const SANS_EQUIPAGE: u8 = 4;
+const SANS_PLACE: u8 = 5;
 
 impl Codec for EtatProduction {
     fn ecrire(&self, w: &mut Writer) {
@@ -27,6 +33,8 @@ impl Codec for EtatProduction {
             EtatProduction::Marche => w.u8(MARCHE),
             EtatProduction::SansGarnison => w.u8(SANS_GARNISON),
             EtatProduction::SansCourant => w.u8(SANS_COURANT),
+            EtatProduction::SansEquipage => w.u8(SANS_EQUIPAGE),
+            EtatProduction::SansPlace => w.u8(SANS_PLACE),
             EtatProduction::Manque(ressource) => {
                 w.u8(MANQUE);
                 w.u16(*ressource);
@@ -40,6 +48,8 @@ impl Codec for EtatProduction {
             SANS_GARNISON => EtatProduction::SansGarnison,
             SANS_COURANT => EtatProduction::SansCourant,
             MANQUE => EtatProduction::Manque(r.u16()?),
+            SANS_EQUIPAGE => EtatProduction::SansEquipage,
+            SANS_PLACE => EtatProduction::SansPlace,
             _ => return Err(Invalid),
         })
     }

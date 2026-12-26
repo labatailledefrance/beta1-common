@@ -301,6 +301,12 @@ pub enum GenreAlerte {
     /// Il ne reste dans la commune qu'on sécurise que des hordes trop nombreuses pour les groupes qui y sont (G-06) :
     /// ils attendent du renfort ; `unite` est son code, la position la horde la plus proche.
     HordeTropForte = 38,
+    /// Un véhicule, un aéronef ou un navire neuf sort d'une usine (A-09) ; `unite` est son indice dans les lieux du
+    /// serveur.
+    EnginNeuf = 39,
+    /// L'engin qu'une usine a fini attend un équipage, ou une place où être mis en service (A-09) ; `unite` est son
+    /// indice dans les lieux du serveur.
+    EnginEnAttente = 40,
 }
 
 /// Priorité d'une alerte (D-04) : la plus haute se montre d'abord, et s'envoie quand elles sont trop.
@@ -316,7 +322,7 @@ pub enum Priorite {
 
 impl GenreAlerte {
     /// Tous les genres, dans l'ordre de leur code.
-    pub const TOUS: [GenreAlerte; 39] = [
+    pub const TOUS: [GenreAlerte; 41] = [
         GenreAlerte::MunitionsBasses,
         GenreAlerte::CarburantBas,
         GenreAlerte::PisteBloquee,
@@ -356,6 +362,8 @@ impl GenreAlerte {
         GenreAlerte::EntretienDu,
         GenreAlerte::CommuneSure,
         GenreAlerte::HordeTropForte,
+        GenreAlerte::EnginNeuf,
+        GenreAlerte::EnginEnAttente,
     ];
 
     /// Elle concerne une construction : [`AlerteVue::unite`] en est le numéro.
@@ -387,6 +395,8 @@ impl GenreAlerte {
                 | GenreAlerte::EquipageEjecte
                 | GenreAlerte::CommuneSure
                 | GenreAlerte::HordeTropForte
+                | GenreAlerte::EnginNeuf
+                | GenreAlerte::EnginEnAttente
         );
         !lieu && !self.de_construction()
     }
@@ -416,6 +426,7 @@ impl GenreAlerte {
             | GenreAlerte::ConstructionDetruite
             | GenreAlerte::PontDetruit
             | GenreAlerte::HordeTropForte
+            | GenreAlerte::EnginEnAttente
             | GenreAlerte::EquipageEjecte => Priorite::Haute,
             GenreAlerte::BlessePsychique
             | GenreAlerte::Releve
@@ -428,6 +439,7 @@ impl GenreAlerte {
             | GenreAlerte::MerForte
             | GenreAlerte::EntretienDu
             | GenreAlerte::CommuneSure
+            | GenreAlerte::EnginNeuf
             | GenreAlerte::CentraleEnMarche
             | GenreAlerte::Arrivage
             | GenreAlerte::FinDeTraversee
