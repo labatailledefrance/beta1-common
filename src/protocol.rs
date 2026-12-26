@@ -62,7 +62,8 @@
 //! quand elle change ([`ServerMessage::Cargaisons`]), sa part emballée comprise
 //! ([`Consigne::Emballer`], [`Consigne::Deballer`]), et, comme tous les autres,
 //! les alertes communes ([`ServerMessage::Alertes`], D-04). Il peut demander où il reste d'une
-//! ressource dans le monde entier ([`ClientMessage::Chercher`]).
+//! ressource dans le monde entier ([`ClientMessage::Chercher`]), et quels transports attendent un ordre, ce que portent
+//! les autres ([`ClientMessage::VoirTransports`]).
 //!
 //! Le dépannage (SYSTEMES, véhicules) : un dépanneur ramène un véhicule immobilisé à l'atelier
 //! ([`Consigne::Depanner`]) ; qui remorque qui est dans l'état des véhicules ([`Attelage`]), la
@@ -117,6 +118,8 @@ mod recherche;
 pub use recherche::*;
 mod trains;
 pub use trains::*;
+mod transports;
+pub use transports::*;
 mod zombies;
 pub use zombies::*;
 
@@ -281,6 +284,12 @@ pub enum ClientMessage {
     Chercher {
         /// La ressource.
         ressource: Option<u16>,
+    },
+    /// Ce client regarde les transports du monde entier (D-03), ou plus : tant qu'il les regarde, il les reçoit
+    /// ([`ServerMessage::Transports`]).
+    VoirTransports {
+        /// Il les regarde.
+        oui: bool,
     },
 }
 
@@ -510,6 +519,15 @@ pub enum ServerMessage {
         /// Ce qu'il en reste.
         trouvailles: Trouvailles,
     },
+    /// Transports qui attendent un ordre, et ce que portent les autres, partout, pour un client qui les regarde
+    /// ([`ClientMessage::VoirTransports`]) ; à la demande, puis quand cela change, une fois toutes les deux secondes au
+    /// plus.
+    Transports {
+        /// Tick de cet état.
+        tick: u64,
+        /// Eux.
+        transports: TransportsVus,
+    },
     /// A-15 : colons dehors dont le logement est dans les tiles proches de la vue, quand ils changent ; une tile sans
     /// passant n'en a plus. Un trajet fini se retire tout seul.
     Passants {
@@ -676,6 +694,7 @@ const C_ORDRE_FORMATION: u8 = 5;
 const C_DEMANDER: u8 = 6;
 const C_VOTER: u8 = 7;
 const C_CHERCHER: u8 = 8;
+const C_VOIR_TRANSPORTS: u8 = 9;
 const S_WELCOME: u8 = 1;
 const S_REJECTED: u8 = 2;
 const S_STATE: u8 = 3;
@@ -718,6 +737,7 @@ const S_INSTALLATIONS: u8 = 39;
 const S_TROUVAILLES: u8 = 40;
 const S_PASSANTS: u8 = 41;
 const S_LIAISON: u8 = 42;
+const S_TRANSPORTS: u8 = 43;
 /// Zones de projection valides (bits de [`Depart::zones`]).
 const ZONES_VALIDES: u8 = (1 << crate::geo::ZONES.len()) - 1;
 
@@ -759,6 +779,7 @@ codec_enum!(ClientMessage {
     C_DEMANDER => Demander(demande: Lui),
     C_VOTER => Voter { vote: Varint, pour: Booleen },
     C_CHERCHER => Chercher { ressource: Peut<U16> },
+    C_VOIR_TRANSPORTS => VoirTransports { oui: Booleen },
 });
 
 impl ServerMessage {
@@ -853,6 +874,7 @@ codec_enum!(ServerMessage {
     // Au moins une tile.
     S_PASSANTS => Passants { tick: U64, tiles: Croissants<Lui, MAX_TILES_PASSANTS> } si !tiles.is_empty(),
     S_LIAISON => Liaison { niveau: Lui },
+    S_TRANSPORTS => Transports { tick: U64, transports: Lui },
 });
 
 /// Réponse du serveur au premier message d'un client ; `heure` : heure UTC du
