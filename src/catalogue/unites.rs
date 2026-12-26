@@ -298,8 +298,8 @@ pub struct Travaux {
     pub consommation: f32,
 }
 
-/// Réparation d'un véhicule en atelier, d'une barre de vie vide à pleine, ou [entretien](Entretien) d'un aéronef ; une
-/// avarie partielle en coûte sa part.
+/// Réparation d'un véhicule en atelier, d'un navire ou d'un aéronef, d'une barre de vie vide à pleine, ou
+/// [entretien](Entretien) d'un aéronef ; une avarie partielle en coûte sa part.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Reparation {
     /// Pièces et liquides pris au dépôt : (ressource, quantité), ressources strictement croissantes.
