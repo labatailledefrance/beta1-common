@@ -300,6 +300,25 @@ pub fn geo_de(p: Pos) -> Option<Geo> {
     Some(projection(p.tile.zone())?.inverse(grille(p)))
 }
 
+/// Milieu de chaque territoire, dans l'ordre de [`ZONES`](crate::geo::ZONES) : métropole, Antilles, Guyane,
+/// La Réunion, Mayotte, Saint-Pierre-et-Miquelon.
+const TERRITOIRES: [Geo; 6] = [
+    Geo { lat: 46.6, lon: 2.5 },
+    Geo { lat: 16.0, lon: -61.5 },
+    Geo { lat: 4.0, lon: -53.0 },
+    Geo { lat: -21.1, lon: 55.5 },
+    Geo { lat: -12.8, lon: 45.2 },
+    Geo { lat: 46.9, lon: -56.3 },
+];
+/// Distance au plus (m) d'un point d'un territoire à son milieu.
+const RAYON_TERRITOIRE: f64 = 800_000.0;
+
+/// Zone de projection du territoire où est `g`, ou devant ses côtes ; `None` loin de tous.
+pub fn zone_de(g: Geo) -> Option<u8> {
+    let loin = |z: &u8| distance(g, TERRITOIRES[usize::from(*z)]);
+    (0..TERRITOIRES.len() as u8).min_by(|a, b| loin(a).total_cmp(&loin(b))).filter(|z| loin(z) < RAYON_TERRITOIRE)
+}
+
 /// Position dans la zone `zone` d'un point géographique, sans vérifier
 /// l'emprise du territoire ; `None` si le point est trop loin du domaine de la
 /// projection (à plus de 18° du méridien central ou de 32° de la latitude

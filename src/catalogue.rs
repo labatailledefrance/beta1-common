@@ -48,6 +48,7 @@ mod ouvrages;
 mod recettes;
 mod sante;
 mod scenarios;
+mod surcharges;
 mod trains;
 mod transport;
 mod unites;
@@ -82,13 +83,14 @@ pub use ouvrages::TypeOuvrage;
 pub use recettes::{Arrivages, Engin, EnginNeuf, IdRecette, Recette};
 pub use sante::*;
 pub use scenarios::*;
+pub use surcharges::*;
 pub use trains::{IdTrain, LONGUEUR_VOITURE_MAX, MAX_VOITURES, TypeTrain, Voiture};
 pub use transport::{Elingue, Heliportage, RavitailleurEnVol, Saut, SouteVehicules, Treuil};
 pub use unites::*;
 pub use vue::VueDeNuit;
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 81;
+pub const FORMAT: u8 = 82;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Identifiant d'objet ou de mod : minuscules ASCII, chiffres, tirets, commence par une lettre.
@@ -326,6 +328,8 @@ pub struct Contenu {
     pub plans: Vec<Plan>,
     /// Surcharges de marée, triées par identifiant ; une tile n'est surchargée qu'une fois.
     pub surcharges_marees: Vec<SurchargeMaree>,
+    /// Surcharges des bâtiments, triées par identifiant.
+    pub surcharges_batiments: Vec<SurchargeBatiments>,
     /// Charges limites écrites à la main, par pont croissant, sans doublon.
     pub charges_ponts: Vec<ChargePont>,
     /// Régiments, triés par identifiant ; l'indice est un [`IdRegiment`].
@@ -637,6 +641,10 @@ impl Catalogue {
     pub fn surcharges_marees(&self) -> &[SurchargeMaree] {
         &self.contenu.surcharges_marees
     }
+    /// Ce que les mods, puis le scénario `scenario`, changent aux bâtiments (B-02).
+    pub fn batiments_changes<'a>(&'a self, scenario: Option<&'a Scenario>) -> impl Iterator<Item = &'a Batiments> {
+        self.contenu.surcharges_batiments.iter().map(|x| &x.batiments).chain(scenario.map(|s| &s.batiments))
+    }
     /// Charge limite (t) écrite à la main du pont `pont` de la BD TOPO (B-03), s'il en a une.
     pub fn charge_pont(&self, pont: u64) -> Option<u16> {
         let c = &self.contenu.charges_ponts;
@@ -868,6 +876,7 @@ fn encode(c: &Contenu) -> Vec<u8> {
     ecrire_objets(&mut w, &c.lieux, |x: &TypeLieu| &x.id, |w, x| x.ecrire(w, c));
     ecrire_objets(&mut w, &c.scenarios, |x: &Scenario| &x.id, |w, x| x.ecrire(w, c));
     ecrire_objets(&mut w, &c.surcharges_marees, |x: &SurchargeMaree| &x.id, |w, x| x.ecrire(w, c));
+    ecrire_objets(&mut w, &c.surcharges_batiments, |x: &SurchargeBatiments| &x.id, |w, x| x.batiments.ecrire(w));
     w.varint(c.charges_ponts.len() as u64);
     for x in &c.charges_ponts {
         w.varint(x.pont);
@@ -1076,6 +1085,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
         |x: &SurchargeMaree| &x.id,
         |r, _, id| SurchargeMaree::lire(r, id, &mut surchargees),
     )?;
+    c.surcharges_batiments = liste(&mut r, usize::MAX, |x: &SurchargeBatiments| &x.id, SurchargeBatiments::lire)?;
     for _ in 0..r.count()? {
         let x = ChargePont { pont: r.varint()?, charge_t: r.u16()? };
         if x.charge_t == 0 || c.charges_ponts.last().is_some_and(|p| p.pont >= x.pont) {
