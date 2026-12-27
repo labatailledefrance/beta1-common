@@ -84,13 +84,19 @@ pub enum Cargaison {
 }
 
 impl Cargaison {
-    /// Elles prennent une ressource comptée en `unite`.
+    /// Elles prennent en vrac une ressource comptée en `unite`.
     pub fn prend(self, unite: UniteCompte) -> bool {
         match self {
             Cargaison::Mixte => true,
             Cargaison::Liquide => unite == UniteCompte::Litre,
             Cargaison::Seche => unite != UniteCompte::Litre,
         }
+    }
+
+    /// Elles prennent caisses, palettes et conteneurs, quoi qu'ils contiennent : tous, sauf les citernes d'un
+    /// pétrolier. Un liquide en bidons se range comme du sec.
+    pub fn emballages(self) -> bool {
+        self != Cargaison::Liquide
     }
 
     fn lire(r: &mut Reader<'_>) -> Result<Cargaison> {

@@ -2,7 +2,7 @@
 //! redémarrer, le courant qu'il consomme (G-04) et ce qu'il produit (A-09) ; leur encodage dans le catalogue. Un lieu sans type
 //! s'utilise sans garnison.
 
-use super::feu::{ecrire_option, lire_option};
+use super::feu::{booleen, ecrire_option, lire_option};
 use super::{
     Arrivages, Atelier, Bassin, Catalogue, Contenu, Emploi, IdRecette, IdRegiment, IdRessource, IdUnite, Recette,
     ecrire_types, fini, lire_types, liste, ressource,
@@ -38,14 +38,43 @@ pub struct Groupes {
 pub struct Escale {
     /// Distance du lieu où un navire mouille au plus, ou d'une gare à sa voie (m), plus de 0.
     pub portee: f32,
-    /// Fret que ses dockers chargent ou déchargent par navire ou par train (kg/s), plus de 0.
+    /// Fret que ses dockers chargent ou déchargent par navire ou par train (kg/s), en vrac, plus de 0 : en caisses et
+    /// sur palettes, il va plus vite ([`TypeEmballage::rapidite`](super::TypeEmballage)).
     pub debit: f32,
+    /// Un conteneur plein levé toutes les tant de secondes par ses grues, pendant que les dockers font le reste ; 0 : il
+    /// n'en a pas, et les conteneurs restent à quai ou s'ouvrent à bord.
+    pub levage: f32,
     /// Unités, à pied ou véhicules, qui montent à bord ou en descendent par minute, plus de 0.
     pub passages: f32,
     /// C'est une gare : on y vient en train, jamais en navire.
     pub rail: bool,
     /// Ses quais ; `None` : tout navire y accoste.
     pub bassin: Option<Bassin>,
+}
+
+impl Escale {
+    fn ecrire(&self, w: &mut Writer) {
+        w.f32(self.portee);
+        w.f32(self.debit);
+        w.f32(self.levage);
+        w.f32(self.passages);
+        w.u8(u8::from(self.rail));
+        ecrire_option(w, self.bassin.as_ref(), Bassin::ecrire);
+    }
+
+    fn lire(r: &mut Reader<'_>) -> Result<Escale> {
+        let (portee, debit, levage) = (positif(r)?, positif(r)?, fini(r)?);
+        let (passages, rail) = (positif(r)?, booleen(r)?);
+        if levage < 0.0 {
+            return Err(Invalid);
+        }
+        Ok(Escale { portee, debit, levage, passages, rail, bassin: lire_option(r, Bassin::lire)? })
+    }
+}
+
+/// Un nombre fini, plus de 0.
+fn positif(r: &mut Reader<'_>) -> Result<f32> {
+    fini(r).and_then(|x| if x > 0.0 { Ok(x) } else { Err(Invalid) })
 }
 
 /// Type de lieu : la garnison sans laquelle les lieux qui en sont ne s'utilisent pas.
@@ -141,13 +170,7 @@ impl TypeLieu {
         }
         ecrire_option(w, self.emploi.as_ref(), Emploi::ecrire);
         ecrire_option(w, self.arrivages.as_ref(), Arrivages::ecrire);
-        ecrire_option(w, self.escale.as_ref(), |x, w| {
-            w.f32(x.portee);
-            w.f32(x.debit);
-            w.f32(x.passages);
-            w.u8(u8::from(x.rail));
-            ecrire_option(w, x.bassin.as_ref(), Bassin::ecrire);
-        });
+        ecrire_option(w, self.escale.as_ref(), Escale::ecrire);
         ecrire_option(w, self.atelier.as_ref(), Atelier::ecrire);
         w.u8(u8::from(self.entretien));
         w.u16(self.logement);
@@ -175,13 +198,7 @@ impl TypeLieu {
             }
             regiments.push(x);
         }
-        let booleen = |r: &mut Reader| match r.u8()? {
-            0 => Ok(false),
-            1 => Ok(true),
-            _ => Err(Invalid),
-        };
         let instruction = booleen(r)?;
-        let positif = |r: &mut Reader| fini(r).and_then(|x| if x > 0.0 { Ok(x) } else { Err(Invalid) });
         let redemarrage = lire_option(r, |r| {
             Ok(Redemarrage { ressource: ressource(r, c)?, quantite: positif(r)?, duree: positif(r)? })
         })?;
@@ -196,10 +213,7 @@ impl TypeLieu {
         }
         let emploi = lire_option(r, |r| Emploi::lire(r, c))?;
         let arrivages = lire_option(r, |r| Arrivages::lire(r, c))?;
-        let escale = lire_option(r, |r| {
-            let (portee, debit, passages, rail) = (positif(r)?, positif(r)?, positif(r)?, booleen(r)?);
-            Ok(Escale { portee, debit, passages, rail, bassin: lire_option(r, Bassin::lire)? })
-        })?;
+        let escale = lire_option(r, Escale::lire)?;
         let (atelier, entretien, logement) = (lire_option(r, Atelier::lire)?, booleen(r)?, r.u16()?);
         if redemarrage.is_some() && !categorie_de_centrale(categorie) {
             return Err(Invalid);

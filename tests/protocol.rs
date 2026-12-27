@@ -1521,14 +1521,14 @@ fn constructions_et_depots() {
         tiles: vec![t(1, vec![ConstructionVue { niveau: beta1_common::catalogue::MAX_NIVEAUX, ..c(5, 0, 0) }])],
     });
 
-    let k = |contenu: &[(u16, f32)]| ConteneurVue { contenu: contenu.to_vec() };
+    let k = |nombre, contenu: &[(u16, f32)]| ConteneurVue { nombre, contenu: contenu.to_vec() };
     let d = |numero| DepotVue {
         numero,
         pos: BREST,
         rayon: 600.0,
         stocks: vec![(3, 30_000.0), (12, 0.0)],
         emballes: vec![EmballeVue { ressource: 3, caisses: 500.0, palettes: 20_000.0 }],
-        conteneurs: vec![k(&[(3, 9000.0), (12, 40.0)]), k(&[(3, 9000.0)])],
+        conteneurs: vec![k(1, &[(3, 9000.0), (12, 40.0)]), k(300, &[(3, 9000.0)])],
         mairie: false,
         ferme: false,
         ruine: None,
@@ -1565,14 +1565,15 @@ fn constructions_et_depots() {
     for emballes in [vec![e(1, 0.0, 0.0)], vec![e(1, -1.0, 2.0)], vec![e(2, 1.0, 0.0), e(1, 1.0, 0.0)]] {
         refuse(ServerMessage::Depots { tick: 1, depots: vec![DepotVue { emballes, ..d(1) }] });
     }
-    // Conteneurs : jamais vides, ressources croissantes, en nombre borné.
+    // Conteneurs : au moins un, jamais vides, ressources croissantes, en nombre borné.
     let trop: Vec<(u16, f32)> = (0..MAX_LOTS_CONTENEUR as u16 + 1).map(|r| (r, 1.0)).collect();
     for conteneurs in [
-        vec![k(&[])],
-        vec![k(&[(2, 1.0), (1, 1.0)])],
-        vec![k(&[(1, -1.0)])],
-        vec![k(&trop)],
-        vec![k(&[(1, 1.0)]); MAX_CONTENEURS_VUS + 1],
+        vec![k(1, &[])],
+        vec![k(1, &[(2, 1.0), (1, 1.0)])],
+        vec![k(1, &[(1, -1.0)])],
+        vec![k(1, &trop)],
+        vec![k(0, &[(1, 1.0)])],
+        vec![k(1, &[(1, 1.0)]); MAX_CONTENEURS_VUS + 1],
     ] {
         refuse(ServerMessage::Depots { tick: 1, depots: vec![DepotVue { conteneurs, ..d(1) }] });
     }
@@ -1640,7 +1641,7 @@ fn cargaisons_et_alertes() {
     let refuse = |m: ServerMessage| assert!(ServerMessage::decode(&m.encode()).is_err(), "{m:?}");
     let c = |numero, lots: Vec<(u16, f32)>| CargaisonVue { numero, lots, emballes: vec![], conteneurs: vec![] };
     let emballes = vec![EmballeVue { ressource: 7, caisses: 0.0, palettes: 1500.0 }];
-    let conteneurs = vec![ConteneurVue { contenu: vec![(7, 800.0), (9, 2.0)] }];
+    let conteneurs = vec![ConteneurVue { nombre: 1, contenu: vec![(7, 800.0), (9, 2.0)] }];
     let charge = CargaisonVue { emballes, conteneurs, ..c(3, vec![(1, 40.0), (7, 2000.0)]) };
     let m = ServerMessage::Cargaisons { tick: 9, cargaisons: vec![charge, c(12, vec![])] };
     let b = m.encode();
@@ -2500,7 +2501,7 @@ fn production_des_sites() {
 
 #[test]
 fn cales_et_liaisons() {
-    use beta1_common::protocol::{CaleVue, Consigne, EtatFret, LiaisonVue};
+    use beta1_common::protocol::{CaleVue, Consigne, ConteneurVue, EmballeVue, EtatFret, LiaisonVue};
     let port = |rang| Some(Port { categorie: 6, rang });
     let liaison = |de, vers, navette| Liaison { de, vers, ressources: vec![], navette };
     // Charger, décharger, l'un puis l'autre, sans fin.
@@ -2533,6 +2534,10 @@ fn cales_et_liaisons() {
     // Le plein, des obus ; à sec, il attend de quoi traverser.
     navires.push(CaleVue { carburant: Some(255), obus: Some(80), munitions: Some(255), ..cale(20, None) });
     navires.push(CaleVue { carburant: Some(0), attend: true, ..cale(21, None) });
+    // Des palettes et des conteneurs dans ses cales.
+    let emballes = vec![EmballeVue { ressource: 3, caisses: 0.0, palettes: 1.2e6 }];
+    let conteneurs = vec![ConteneurVue { nombre: 240, contenu: vec![(3, 9000.0), (9, 4.0)] }];
+    navires.push(CaleVue { emballes, conteneurs, ..cale(22, None) });
     let complet = m(navires);
     let b = complet.encode();
     assert_eq!(ServerMessage::decode(&b), Ok(complet));

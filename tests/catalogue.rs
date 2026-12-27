@@ -1157,6 +1157,7 @@ fn contenu() -> Contenu {
                 escale: Some(Escale {
                     portee: 3000.0,
                     debit: 100.0,
+                    levage: 150.0,
                     passages: 60.0,
                     rail: false,
                     bassin: Some(BASSIN),
@@ -1312,12 +1313,13 @@ fn seule_une_centrale_se_redemarre() {
     assert!(!avec(1, &|t| t.redemarrage = Some(Redemarrage { ressource: IdRessource(99), ..r })));
     assert!(!avec(0, &|t| t.groupes = Some(Groupes { ressource: IdRessource(2), par_heure: -1.0 })));
     // Une base navale a son port, comme les ports ; on y mouille à une distance, et on y charge à un débit.
-    let e = Escale { portee: 3000.0, debit: 100.0, passages: 60.0, rail: false, bassin: None };
+    let e = Escale { portee: 3000.0, debit: 100.0, levage: 0.0, passages: 60.0, rail: false, bassin: None };
     assert!(avec(0, &|t| t.escale = Some(e)));
     assert!(avec(3, &|t| t.escale = Some(Escale { rail: true, ..e })));
     assert!(!avec(3, &|t| t.escale = Some(Escale { portee: 0.0, ..e })));
     assert!(!avec(3, &|t| t.escale = Some(Escale { debit: f32::INFINITY, ..e })));
     assert!(!avec(3, &|t| t.escale = Some(Escale { passages: 0.0, ..e })));
+    assert!(!avec(3, &|t| t.escale = Some(Escale { levage: -1.0, ..e })));
     let bassin = |b| Some(Escale { bassin: Some(b), ..e });
     assert!(avec(3, &|t| t.escale = bassin(BASSIN)));
     assert!(!avec(3, &|t| t.escale = bassin(Bassin { longueur: 0.0, ..BASSIN })));
@@ -1331,7 +1333,7 @@ const BASSIN: Bassin = Bassin { longueur: 90.0, tirant: 3.0, chalands: 0.5 };
 fn a_quai_selon_la_longueur_et_la_maree() {
     let c = Catalogue::new(contenu()).unwrap();
     let navire = |longueur, tirant_eau| TypeNavire { longueur, tirant_eau, ..c.navires()[0].clone() };
-    let e = Escale { portee: 3000.0, debit: 100.0, passages: 60.0, rail: false, bassin: Some(BASSIN) };
+    let e = Escale { portee: 3000.0, debit: 100.0, levage: 0.0, passages: 60.0, rail: false, bassin: Some(BASSIN) };
     let (court, profond, long) = (navire(60.0, 2.5), navire(90.0, 5.0), navire(199.0, 2.0));
     assert_eq!(e.acces(&court, 0.0), Acces::AQuai);
     assert_eq!((e.acces(&profond, 1.9), e.acces(&profond, 2.0)), (Acces::TropProfond, Acces::AQuai));
@@ -2517,6 +2519,9 @@ fn des_cales_prennent_ce_pour_quoi_elles_sont_faites() {
     assert_eq!(prend(Cargaison::Mixte), [true; 3]);
     assert_eq!(prend(Cargaison::Liquide), [true, false, false]);
     assert_eq!(prend(Cargaison::Seche), [false, true, true]);
+    // Emballé, un liquide va avec le sec, jamais dans une citerne.
+    let emballages = [Cargaison::Mixte, Cargaison::Liquide, Cargaison::Seche].map(Cargaison::emballages);
+    assert_eq!(emballages, [true, false, true]);
 }
 
 #[test]
