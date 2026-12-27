@@ -458,7 +458,7 @@ pub enum Tache {
     Decontaminer = 7,
     /// Mission de feu.
     MissionDeFeu = 8,
-    /// Traite les corps.
+    /// Traite les corps : va en chercher un, ou conduit le camion qui les emporte.
     TraiterCorps = 9,
     /// Approvisionne les chantiers d'une zone.
     Approvisionner = 10,
@@ -484,11 +484,13 @@ pub enum Tache {
     Rembarquer = 20,
     /// À court de munitions ou de carburant, va seule se refaire à un dépôt, puis reviendra à sa place (D-02).
     SeRavitailler = 21,
+    /// Un corps sur l'épaule, le porte au camion ou au site (A-16).
+    PorterCorps = 22,
 }
 
 impl Tache {
     /// Toutes, dans l'ordre de leur octet.
-    pub const TOUTES: [Tache; 22] = [
+    pub const TOUTES: [Tache; 23] = [
         Tache::Tenir,
         Tache::Rejoindre,
         Tache::Embarquer,
@@ -511,6 +513,7 @@ impl Tache {
         Tache::AttendrePassagers,
         Tache::Rembarquer,
         Tache::SeRavitailler,
+        Tache::PorterCorps,
     ];
 }
 
