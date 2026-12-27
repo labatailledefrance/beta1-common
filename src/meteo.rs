@@ -1,6 +1,6 @@
 //! Prévisions météo (`meteo.bin`), produites par `beta1-datachain` (`chaine
-//! meteo`, CronJob `meteo`) depuis le modèle ARPEGE de Météo-France (Licence
-//! Ouverte 2.0), lues par le serveur (A-11).
+//! meteo`, CronJob `meteo`) depuis les modèles AROME et ARPEGE de Météo-France
+//! (Licence Ouverte 2.0), lues par le serveur (A-11).
 //!
 //! Une **prévision** : l'heure du run, des échéances régulières (une par heure),
 //! et quelques **grilles** en latitude et longitude (une par territoire). Chaque
@@ -81,25 +81,37 @@ impl Grille {
         let dans = |v: f64, n: u16| (0.0..=f64::from(n - 1)).contains(&v);
         (dans(l, self.lignes) && dans(c, self.colonnes)).then_some((l, c))
     }
-    /// Les quatre points qui entourent `g` (sud-ouest, sud-est, nord-ouest, nord-est ; ligne puis colonne), et où il est
-    /// entre eux (vers le nord, vers l'est). `None` hors de la grille.
-    fn autour(&self, g: Geo) -> Option<([usize; 4], f32, f32)> {
-        let (l, c) = self.dedans(g)?;
+    /// Les quatre points qui entourent la position fractionnaire (`l`, `c`) de la grille (sud-ouest, sud-est, nord-ouest,
+    /// nord-est ; ligne puis colonne), et où elle est entre eux (vers le nord, vers l'est).
+    fn autour(&self, (l, c): (f64, f64)) -> ([usize; 4], f32, f32) {
         let (l0, c0) = (
             (l.floor() as usize).min(usize::from(self.lignes) - 2),
             (c.floor() as usize).min(usize::from(self.colonnes) - 2),
         );
         let n = usize::from(self.colonnes);
         let so = l0 * n + c0;
-        Some(([so, so + 1, so + n, so + n + 1], (l - l0 as f64) as f32, (c - c0 as f64) as f32))
+        ([so, so + 1, so + n, so + n + 1], (l - l0 as f64) as f32, (c - c0 as f64) as f32)
     }
-    /// Mesure en `g`, bilinéaire entre les quatre points qui l'entourent ; `valeur` : celle d'un point (ligne puis
-    /// colonne). `None` hors de la grille.
-    fn mesure(&self, g: Geo, valeur: impl Fn(usize) -> Mesure) -> Option<Mesure> {
-        let ([so, se, no, ne], fl, fc) = self.autour(g)?;
+    /// Mesure à la position fractionnaire `ici` de la grille, bilinéaire entre les quatre points qui l'entourent ;
+    /// `valeur` : celle d'un point (ligne puis colonne).
+    fn entre_points(&self, ici: (f64, f64), valeur: impl Fn(usize) -> Mesure) -> Mesure {
+        let ([so, se, no, ne], fl, fc) = self.autour(ici);
         let bas = Mesure::melange(&valeur(so), &valeur(se), fc);
         let haut = Mesure::melange(&valeur(no), &valeur(ne), fc);
-        Some(Mesure::melange(&bas, &haut, fl))
+        Mesure::melange(&bas, &haut, fl)
+    }
+    /// Mesure en `g` ([`entre_points`](Self::entre_points)) ; `None` hors de la grille.
+    fn mesure(&self, g: Geo, valeur: impl Fn(usize) -> Mesure) -> Option<Mesure> {
+        Some(self.entre_points(self.dedans(g)?, valeur))
+    }
+    /// La même étendue en `max` points au plus : elle-même si elle les a, sinon au plus petit pas qui y tient.
+    fn eclaircie(&self, max: usize) -> Option<Grille> {
+        let cotes = |pas: u32| {
+            [self.lignes, self.colonnes].map(|n| (u64::from(n - 1) * u64::from(self.pas) / u64::from(pas)) as u16 + 1)
+        };
+        let (pas, [lignes, colonnes]) =
+            (self.pas..).map(|pas| (pas, cotes(pas))).find(|(_, [l, c])| usize::from(*l) * usize::from(*c) <= max)?;
+        (lignes >= 2 && colonnes >= 2).then_some(Grille { pas, lignes, colonnes, ..*self })
     }
     fn ecrire(&self, w: &mut Writer) {
         w.i32(self.sud);
@@ -258,7 +270,7 @@ impl Mer {
     /// Hauteur des vagues (m) en `g`, `depuis` ms après la première échéance : entre les points de mer qui l'entourent.
     /// `None` hors de la grille, ou si aucun n'est en mer : la terre, une rade, un estuaire, où l'eau est abritée.
     fn au_point(&self, g: Geo, depuis: i64) -> Option<f32> {
-        let (points, fl, fc) = self.grille.autour(g)?;
+        let (points, fl, fc) = self.grille.autour(self.grille.dedans(g)?);
         let (e0, e1, ft) = entre(depuis, self.pas, self.echeances);
         let (mut somme, mut poids) = (0.0, 0.0);
         for (e, pe) in [(e0, 1.0 - ft), (e1, ft)] {
@@ -364,22 +376,24 @@ impl Prevision {
         Some(Mesure { vagues: self.vagues(g, heure), ..Mesure::melange(&a(e0)?, &a(e1)?, ft) }.quantifier())
     }
 
-    /// Météo de tout le territoire de `g` à l'heure `heure` (ms UTC) : la grille qui le contient ; `None` hors de
-    /// toutes les grilles, ou si elle est trop fine pour un message.
+    /// Météo de tout le territoire de `g` à l'heure `heure` (ms UTC) : la grille qui le contient, à un pas plus large si
+    /// elle est trop fine pour un message ; `None` hors de toutes les grilles.
     pub fn carte(&self, g: Geo, heure: i64) -> Option<CarteMeteo> {
         let k = self.grille(g)?;
-        let gr = self.grilles[k];
-        if gr.points() > MAX_POINTS_METEO {
-            return None;
-        }
+        let fine = self.grilles[k];
+        let large = fine.eclaircie(MAX_POINTS_METEO)?;
         let (e0, e1, ft) = entre(heure.saturating_sub(self.run), self.pas, self.echeances);
-        let v = |e: usize, p: usize| Mesure::de(&self.valeurs[self.indice(e, k, p)]);
+        // Points de la grille fine d'un point à l'autre de la large.
+        let ecart = f64::from(large.pas) / f64::from(fine.pas);
         let point = |p: usize| {
-            let ici = gr.geo(p / usize::from(gr.colonnes), p % usize::from(gr.colonnes));
-            Mesure { vagues: self.vagues(ici, heure), ..Mesure::melange(&v(e0, p), &v(e1, p), ft) }.quantifier()
+            let (l, c) = (p / usize::from(large.colonnes), p % usize::from(large.colonnes));
+            let ici = (l as f64 * ecart, c as f64 * ecart);
+            let a = |e: usize| fine.entre_points(ici, |q| Mesure::de(&self.valeurs[self.indice(e, k, q)]));
+            let vagues = self.vagues(large.geo(l, c), heure);
+            Mesure { vagues, ..Mesure::melange(&a(e0), &a(e1), ft) }.quantifier()
         };
-        let points = (0..gr.points()).map(point).collect();
-        let Grille { sud, ouest, pas, lignes, colonnes } = gr;
+        let points = (0..large.points()).map(point).collect();
+        let Grille { sud, ouest, pas, lignes, colonnes } = large;
         Some(CarteMeteo { sud, ouest, pas, lignes, colonnes, points })
     }
 
@@ -589,6 +603,31 @@ mod tests {
         assert_eq!(p.carte(fort_de_france, h).map(|c| c.points.len()), Some(18 * 15));
         assert_eq!(c.au_point(fort_de_france), None);
         assert_eq!(p.carte(Geo { lat: 60.0, lon: 2.0 }, h), None);
+    }
+
+    #[test]
+    fn carte_d_une_grille_trop_fine_pour_un_message() {
+        let fine = Grille { sud: 41_000, ouest: -5_800, pas: 100, lignes: 106, colonnes: 159 };
+        let mut p = Prevision::new(0, 3_600_000, 1, vec![fine]).unwrap();
+        for (k, v) in p.valeurs.iter_mut().enumerate() {
+            // Il fait plus chaud vers l'est, les nuages montent vers le nord.
+            (v.temperature, v.nuages) = ((k % 159 / 4) as i8, (k / 159 * 100 / 105) as u8);
+        }
+        let brest = Geo { lat: 48.39, lon: -4.49 };
+        let c = p.carte(brest, 0).unwrap();
+        let points = c.points.len();
+        assert_eq!(points, usize::from(c.lignes) * usize::from(c.colonnes));
+        assert!((MAX_POINTS_METEO * 9 / 10..=MAX_POINTS_METEO).contains(&points), "{points}");
+        // Le même territoire, à un pas près, et la même météo.
+        let bord = Geo { lat: 51.5 - f64::from(c.pas) / 1000.0, lon: 10.0 - f64::from(c.pas) / 1000.0 };
+        for g in [brest, Geo { lat: 48.86, lon: 2.35 }, Geo { lat: 41.0, lon: -5.8 }, bord] {
+            let (a, b) = (c.au_point(g).unwrap(), p.au_point(g, 0).unwrap());
+            let ecart = (a.temperature.abs_diff(b.temperature), a.nuages.abs_diff(b.nuages));
+            assert!(ecart.0 <= 1 && ecart.1 <= 2, "{g:?} : {a:?} {b:?}");
+        }
+        // Un message plus grand que la grille la garde telle quelle ; une bande trop étroite n'en a pas.
+        assert_eq!(fine.eclaircie(fine.points()), Some(fine));
+        assert_eq!(Grille { lignes: 2, colonnes: 10_000, ..fine }.eclaircie(5_000), None);
     }
 
     #[test]
