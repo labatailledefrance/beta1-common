@@ -24,13 +24,16 @@ pub struct EmballeVue {
 /// Ressources au plus dans un conteneur.
 pub const MAX_LOTS_CONTENEUR: usize = 32;
 
-/// Conteneurs au plus d'un dépôt ou d'une cargaison vus.
+/// Sortes de conteneurs ([`ConteneurVue`]) au plus d'un dépôt, d'une cargaison ou des cales d'un navire vus.
 pub const MAX_CONTENEURS_VUS: usize = 64;
 
-/// Un conteneur plein (D-05) : ses palettes. Il se charge et se pose entier.
+/// Des conteneurs pleins qui contiennent la même chose (D-05) : les palettes de chacun. Un conteneur se charge et se
+/// pose entier. Un navire en porte des centaines : pareils, ils ne sont décrits qu'une fois.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ConteneurVue {
-    /// (ressource, quantité), ressources strictement croissantes (indices dans les ressources du
+    /// Combien, au moins 1.
+    pub nombre: u32,
+    /// Dans chacun : (ressource, quantité), ressources strictement croissantes (indices dans les ressources du
     /// catalogue) ; jamais vide.
     pub contenu: Vec<(u16, f32)>,
 }
@@ -523,10 +526,11 @@ impl Cle for EmballeVue {
     }
 }
 
-codec_struct!(ConteneurVue { contenu: Lots<MAX_LOTS_CONTENEUR> } si !contenu.is_empty());
+codec_struct!(ConteneurVue { nombre: Varint, contenu: Lots<MAX_LOTS_CONTENEUR> }
+    si nombre > 0 && !contenu.is_empty());
 
-/// Conteneurs d'un dépôt ou d'une cargaison.
-type Conteneurs = Liste<Lui, MAX_CONTENEURS_VUS>;
+/// Conteneurs d'un dépôt, d'une cargaison ou des cales d'un navire.
+pub(super) type Conteneurs = Liste<Lui, MAX_CONTENEURS_VUS>;
 
 codec_struct!(FosseVue { corps: Varint, capacite: Varint } si capacite > 0);
 

@@ -108,6 +108,10 @@ pub struct CaleVue {
     /// (ressource, quantité dans son unité de compte), ressources strictement croissantes (indices dans celles
     /// du catalogue).
     pub lots: Vec<(u16, f32)>,
+    /// Part emballée de ces lots, ressources strictement croissantes.
+    pub emballes: Vec<EmballeVue>,
+    /// Conteneurs pleins, en plus de ces lots.
+    pub conteneurs: Vec<ConteneurVue>,
     /// Sa liaison, s'il en a une.
     pub liaison: Option<LiaisonVue>,
     /// Carburant, en 1/255 du réservoir ; en haute mer, celui qu'il aura en arrivant. `None` : il n'en brûle pas.
@@ -121,8 +125,8 @@ pub struct CaleVue {
 }
 
 codec_struct!(CaleVue {
-    numero: Varint, lots: Lots<MAX_LOTS>, liaison: Peut<Lui>, carburant: Peut<U8>, attend: Booleen, obus: Peut<U16>,
-    munitions: Peut<U8>
+    numero: Varint, lots: Lots<MAX_LOTS>, emballes: Croissants<Lui, MAX_LOTS>, conteneurs: Conteneurs,
+    liaison: Peut<Lui>, carburant: Peut<U8>, attend: Booleen, obus: Peut<U16>, munitions: Peut<U8>
 } si !attend || carburant.is_some());
 
 impl Cle for CaleVue {
