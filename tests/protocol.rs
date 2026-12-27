@@ -3,9 +3,9 @@
 use beta1_common::codec::{Invalid, Reader, Writer};
 use beta1_common::geo::{Pos, TileId};
 use beta1_common::protocol::{
-    BatimentVue, CADENCE_PLEINE, ClientMessage, Correction, Depart, Destination, ElementPose, Estime, FINGERPRINT,
-    Liaison, MeteoLocale, Port, Pose, RAYON_MAX, RAYON_POSE_MAX, RAYON_ZONE, RejectReason, ServerMessage, VITESSE_MAX,
-    ZonePose, cap_octet, handshake, vitesse_etat,
+    BatimentVue, CADENCE_PLEINE, ClientMessage, Correction, Depart, Destination, Ecarts, ElementPose, Estime,
+    FINGERPRINT, Liaison, MeteoLocale, Port, Pose, RAYON_MAX, RAYON_POSE_MAX, RAYON_ZONE, RejectReason, ServerMessage,
+    VITESSE_MAX, ZonePose, cap_octet, handshake, vitesse_etat,
 };
 
 /// Brest, position exacte au 1/64 m.
@@ -764,7 +764,7 @@ fn unites_et_tirs() {
     assert!(TirVue::new(BREST, 0.0, BREST.offset([3300.0, 0.0]), false, 0, 0).is_none());
     let m = ServerMessage::Unites {
         tick: 77,
-        unites: vec![
+        unites: Ecarts::entiers(&[
             u(0, None),
             u(5, Some(BREST.offset([10.0, 10.0]))),
             UniteVue { drapeaux: U_MORDUE, ..u(6, None) },
@@ -805,10 +805,10 @@ fn unites_et_tirs() {
             },
             // Le tireur d'une arme servie à deux, son second à côté de lui.
             UniteVue { munitions: [Some(255), Some(3), None, None], secondee: true, ..u(15, None) },
-        ],
-        aeronefs: vec![],
-        navires: vec![],
-        trains: vec![],
+        ]),
+        aeronefs: Ecarts::default(),
+        navires: Ecarts::default(),
+        trains: Ecarts::default(),
         tirs: vec![tir, TirVue { abat: false, arme: 65_535, ..tir }],
         explosions: vec![
             ExplosionVue { pos: BREST, rayon: 80, incendiaire: false },
@@ -816,10 +816,10 @@ fn unites_et_tirs() {
         ],
         munitions: vec![],
         plateformes: vec![],
-        batiments: vec![
+        batiments: Some(vec![
             BatimentVue { tile: BREST.tile, batiment: 7, occupants: vec![3, 13], zombies: 4 },
             BatimentVue { tile: BREST.tile, batiment: 1_000_000_000_007, occupants: vec![], zombies: 0 },
-        ],
+        ]),
     };
     assert_eq!(ServerMessage::decode(&m.encode()), Ok(m.clone()));
     let b = m.encode();
@@ -829,18 +829,19 @@ fn unites_et_tirs() {
     // Drapeau inconnu, numéros non croissants (écart au-delà de u32), trop d'unités : refusés.
     let mut x = ServerMessage::Unites {
         tick: 1,
-        unites: vec![u(3, None)],
-        aeronefs: vec![],
-        navires: vec![],
-        trains: vec![],
+        unites: Ecarts::entiers(&[u(3, None)]),
+        aeronefs: Ecarts::default(),
+        navires: Ecarts::default(),
+        trains: Ecarts::default(),
         tirs: vec![],
         explosions: vec![],
         munitions: vec![],
         plateformes: vec![],
-        batiments: vec![],
+        batiments: None,
     }
     .encode();
-    let k = 1 + 8 + 1 + 1 + 2 + 12 + 1;
+    // Aucun départ, une unité, son numéro, entière : son type, sa position, son cap, puis ses drapeaux.
+    let k = 1 + 8 + 1 + 1 + 1 + 1 + 2 + 12 + 1;
     let mut z = x.clone();
     x[k] |= 0x08;
     assert!(ServerMessage::decode(&x).is_err());
@@ -851,15 +852,15 @@ fn unites_et_tirs() {
     for n in [0u8, 5] {
         let mut y = ServerMessage::Unites {
             tick: 1,
-            unites: vec![UniteVue { munitions: [Some(1), None, None, None], ..u(3, None) }],
-            aeronefs: vec![],
-            navires: vec![],
-            trains: vec![],
+            unites: Ecarts::entiers(&[UniteVue { munitions: [Some(1), None, None, None], ..u(3, None) }]),
+            aeronefs: Ecarts::default(),
+            navires: Ecarts::default(),
+            trains: Ecarts::default(),
             tirs: vec![],
             explosions: vec![],
             munitions: vec![],
             plateformes: vec![],
-            batiments: vec![],
+            batiments: None,
         }
         .encode();
         y[k + 2] = n;
@@ -867,15 +868,15 @@ fn unites_et_tirs() {
     }
     let trop = ServerMessage::Unites {
         tick: 1,
-        unites: (0..MAX_UNITES_VUES as u32 + 1).map(|n| u(n, None)).collect(),
-        aeronefs: vec![],
-        navires: vec![],
-        trains: vec![],
+        unites: Ecarts::entiers(&(0..MAX_UNITES_VUES as u32 + 1).map(|n| u(n, None)).collect::<Vec<_>>()),
+        aeronefs: Ecarts::default(),
+        navires: Ecarts::default(),
+        trains: Ecarts::default(),
         tirs: vec![],
         explosions: vec![],
         munitions: vec![],
         plateformes: vec![],
-        batiments: vec![],
+        batiments: None,
     };
     assert!(ServerMessage::decode(&trop.encode()).is_err());
 }
@@ -900,17 +901,17 @@ fn navires_vus() {
         convoi: None,
         perte: 0,
     };
-    let vide = |navires| ServerMessage::Unites {
+    let vide = |navires: Vec<NavireVue>| ServerMessage::Unites {
         tick: 5,
-        unites: vec![],
-        aeronefs: vec![],
-        navires,
-        trains: vec![],
+        unites: Ecarts::default(),
+        aeronefs: Ecarts::default(),
+        navires: Ecarts::entiers(&navires),
+        trains: Ecarts::default(),
         tirs: vec![],
         explosions: vec![],
         munitions: vec![],
         plateformes: vec![],
-        batiments: vec![],
+        batiments: None,
     };
     let m = vide(vec![
         n(4),
@@ -935,8 +936,8 @@ fn navires_vus() {
     }
     // Drapeau inconnu, trop de navires : refusés.
     let mut x = vide(vec![n(3)]).encode();
-    // Après les drapeaux : unités, embarcations, tonnes et rang, puis les six listes vides.
-    let k = x.len() - 11;
+    // Après les drapeaux : unités, embarcations, tonnes et rang, puis les trains (deux listes) et cinq listes vides.
+    let k = x.len() - 12;
     assert_eq!(x[k], 0);
     x[k] |= 0x02;
     assert!(ServerMessage::decode(&x).is_err());
@@ -967,24 +968,25 @@ fn trains_vus() {
             perte: 12,
         }
     };
-    let avec = |trains| ServerMessage::Unites {
+    let avec = |trains: &[TrainVue]| ServerMessage::Unites {
         tick: 5,
-        unites: vec![],
-        aeronefs: vec![],
-        navires: vec![],
-        trains,
+        unites: Ecarts::default(),
+        aeronefs: Ecarts::default(),
+        navires: Ecarts::default(),
+        trains: Ecarts::entiers(trains),
         tirs: vec![],
         explosions: vec![],
         munitions: vec![],
         plateformes: vec![],
-        batiments: vec![],
+        batiments: None,
     };
     let en_route = train(9, 2);
     let a_quai =
         TrainVue { etat: EtatTrain::Arrete, a_quai: en_route.vers, vers: None, unites: 0, perte: 0, ..en_route };
     let trains = vec![train(4, 11), a_quai, train(70_000, MAX_VOITURES + 1)];
-    let b = avec(trains.clone()).encode();
+    let b = avec(&trains).encode();
     let Ok(ServerMessage::Unites { trains: lus, .. }) = ServerMessage::decode(&b) else { panic!("illisible") };
+    let lus = lus.changes;
     // Aucun attelage à plus d'un arrondi du sien, même en queue ; relu, il se réécrit à l'identique.
     for (t, l) in trains.iter().zip(&lus) {
         assert_eq!((t.numero, t.etat, t.attaches.len()), (l.numero, l.etat, l.attaches.len()));
@@ -993,7 +995,7 @@ fn trains_vus() {
         assert!(ecart < 0.02, "{ecart}");
         assert!(t.attaches.iter().zip(&l.attaches).all(|(a, b)| a.assise == b.assise));
     }
-    assert_eq!(avec(lus).encode(), b);
+    assert_eq!(avec(&lus).encode(), b);
     for n in 0..b.len() {
         assert!(ServerMessage::decode(&b[..n]).is_err());
     }
@@ -1001,7 +1003,7 @@ fn trains_vus() {
     assert_eq!(train(1, 3).pos(), train(1, 3).attaches[1].pos);
     assert!((train(1, 2).pos().distance(BREST) - 10.0).abs() < 0.1);
     // Sans voiture, trop long, une voiture démesurée, trop de trains : refusés.
-    let refuse = |t: Vec<TrainVue>| assert!(ServerMessage::decode(&avec(t).encode()).is_err());
+    let refuse = |t: Vec<TrainVue>| assert!(ServerMessage::decode(&avec(&t).encode()).is_err());
     refuse(vec![train(1, 1)]);
     refuse(vec![train(1, MAX_VOITURES + 2)]);
     let mut longue = train(1, 2);
@@ -1038,8 +1040,8 @@ fn aeronefs_vus() {
     let fret = |etape, tournee| Some(FretVue { etape, tournee });
     let m = ServerMessage::Unites {
         tick: 9,
-        unites: vec![],
-        aeronefs: vec![
+        unites: Ecarts::default(),
+        aeronefs: Ecarts::entiers(&[
             a(8, PhaseVol::Pose, None),
             a(9, PhaseVol::Croisiere, Some(BREST.offset([400.0, 0.0]))),
             a(40, PhaseVol::Panne, None),
@@ -1064,14 +1066,14 @@ fn aeronefs_vus() {
                 ..a(52, PhaseVol::Pose, None)
             },
             AeronefVue { fret: fret(EtapeFret::Chargement, Tournee::Rembarquement), ..a(53, PhaseVol::Treuil, None) },
-        ],
-        navires: vec![],
-        trains: vec![],
+        ]),
+        navires: Ecarts::default(),
+        trains: Ecarts::default(),
         tirs: vec![],
         explosions: vec![],
         munitions: vec![],
         plateformes: vec![],
-        batiments: vec![],
+        batiments: None,
     };
     let b = m.encode();
     assert_eq!(ServerMessage::decode(&b), Ok(m));
@@ -1081,18 +1083,18 @@ fn aeronefs_vus() {
     // Phase inconnue, trop d'aéronefs : refusés.
     let mut x = ServerMessage::Unites {
         tick: 1,
-        unites: vec![],
-        aeronefs: vec![a(3, PhaseVol::Pose, None)],
-        navires: vec![],
-        trains: vec![],
+        unites: Ecarts::default(),
+        aeronefs: Ecarts::entiers(&[a(3, PhaseVol::Pose, None)]),
+        navires: Ecarts::default(),
+        trains: Ecarts::default(),
         tirs: vec![],
         explosions: vec![],
         munitions: vec![],
         plateformes: vec![],
-        batiments: vec![],
+        batiments: None,
     }
     .encode();
-    let k = 1 + 8 + 1 + 1 + 1 + 2 + 12 + 2 + 1;
+    let k = 1 + 8 + 2 + 1 + 1 + 1 + 2 + 12 + 2 + 1;
     assert_eq!(x[k], 0);
     x[k] = 8;
     assert!(ServerMessage::decode(&x).is_err());
@@ -1107,15 +1109,17 @@ fn aeronefs_vus() {
     }
     let trop = ServerMessage::Unites {
         tick: 1,
-        unites: vec![],
-        aeronefs: (0..MAX_AERONEFS_VUS as u32 + 1).map(|n| a(n, PhaseVol::Pose, None)).collect(),
-        navires: vec![],
-        trains: vec![],
+        unites: Ecarts::default(),
+        aeronefs: Ecarts::entiers(
+            &(0..MAX_AERONEFS_VUS as u32 + 1).map(|n| a(n, PhaseVol::Pose, None)).collect::<Vec<_>>(),
+        ),
+        navires: Ecarts::default(),
+        trains: Ecarts::default(),
         tirs: vec![],
         explosions: vec![],
         munitions: vec![],
         plateformes: vec![],
-        batiments: vec![],
+        batiments: None,
     };
     assert!(ServerMessage::decode(&trop.encode()).is_err());
 }
@@ -1739,10 +1743,10 @@ fn munitions_en_vol() {
     };
     let x = ServerMessage::Unites {
         tick: 40,
-        unites: vec![],
-        aeronefs: vec![],
-        navires: vec![],
-        trains: vec![],
+        unites: Ecarts::default(),
+        aeronefs: Ecarts::default(),
+        navires: Ecarts::default(),
+        trains: Ecarts::default(),
         tirs: vec![],
         explosions: vec![],
         munitions: vec![m(20), m(21), MunitionVue { tireur: u32::MAX, reste: 0, hauteur: 0, ..m(4000) }],
@@ -1757,7 +1761,7 @@ fn munitions_en_vol() {
             },
             PlateformeVue { numero: 4002, pos: BREST, hauteur: 900, charge: SousVoile::Ejecte(12), cap: 0 },
         ],
-        batiments: vec![],
+        batiments: None,
     };
     let b = x.encode();
     assert_eq!(ServerMessage::decode(&b), Ok(x));
@@ -1767,30 +1771,30 @@ fn munitions_en_vol() {
     // Trop de munitions : refusé.
     let trop = ServerMessage::Unites {
         tick: 1,
-        unites: vec![],
-        aeronefs: vec![],
-        navires: vec![],
-        trains: vec![],
+        unites: Ecarts::default(),
+        aeronefs: Ecarts::default(),
+        navires: Ecarts::default(),
+        trains: Ecarts::default(),
         tirs: vec![],
         explosions: vec![],
         munitions: (0..MAX_MUNITIONS_VUES as u32 + 1).map(m).collect(),
         plateformes: vec![],
-        batiments: vec![],
+        batiments: None,
     };
     assert!(ServerMessage::decode(&trop.encode()).is_err());
     // Trop de plateformes : refusé.
     let p = |numero| PlateformeVue { numero, pos: BREST, hauteur: 10, charge: SousVoile::Fret(0), cap: 0 };
     let trop = ServerMessage::Unites {
         tick: 1,
-        unites: vec![],
-        aeronefs: vec![],
-        navires: vec![],
-        trains: vec![],
+        unites: Ecarts::default(),
+        aeronefs: Ecarts::default(),
+        navires: Ecarts::default(),
+        trains: Ecarts::default(),
         tirs: vec![],
         explosions: vec![],
         munitions: vec![],
         plateformes: (0..MAX_PLATEFORMES_VUES as u32 + 1).map(p).collect(),
-        batiments: vec![],
+        batiments: None,
     };
     assert!(ServerMessage::decode(&trop.encode()).is_err());
 }
