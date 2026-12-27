@@ -538,7 +538,14 @@ fn contenu() -> Contenu {
                 inventaire: Some(Inventaire {
                     porte: Contenance { masse: 10.0, volume: 12.0 },
                     sac: Some(Contenance { masse: 30.0, volume: 60.0 }),
-                    provisions: Provisions { rations: 2.0, eau: 4.0, medicaments: 0.0, materiel: 0.2, piles: 0.0 },
+                    provisions: Provisions {
+                        rations: 2.0,
+                        eau: 4.0,
+                        medicaments: 0.0,
+                        materiel: 0.2,
+                        piles: 0.0,
+                        sacs: 0.0,
+                    },
                 }),
                 vue_de_nuit: None,
                 optique: false,
@@ -565,7 +572,7 @@ fn contenu() -> Contenu {
                 inventaire: Some(Inventaire {
                     porte: Contenance { masse: 10.0, volume: 12.0 },
                     sac: None,
-                    provisions: Provisions { rations: 1.0, piles: 1.0, ..Provisions::default() },
+                    provisions: Provisions { rations: 1.0, piles: 1.0, sacs: 1.0, ..Provisions::default() },
                 }),
                 vue_de_nuit: Some(YEUX),
                 optique: true,
@@ -2115,6 +2122,7 @@ fn refus() {
         |c| (c.scenarios[0].navires[0].groupe, c.scenarios[0].aeronefs[0].groupe) = (Some(1), Some(0)),
         |c| c.formations[1].echelon = Echelon::Patrouille,
         |c| c.sante.as_mut().unwrap().stabilisation = 1.5,
+        |c| c.sante.as_mut().unwrap().moral_en_sac = 1.5,
         |c| c.sante.as_mut().unwrap().risque_brulure = 1.5,
         |c| c.sante.as_mut().unwrap().risque_effondrement = 1.5,
         // Inventaire : celui d'un véhicule, sans place, négatif, non fini, trop petit pour le plein
@@ -2123,6 +2131,7 @@ fn refus() {
         |c| c.unites[0].inventaire.as_mut().unwrap().porte.volume = 0.0,
         |c| c.unites[0].inventaire.as_mut().unwrap().provisions.materiel = -1.0,
         |c| c.unites[0].inventaire.as_mut().unwrap().provisions.piles = -1.0,
+        |c| c.unites[0].inventaire.as_mut().unwrap().provisions.sacs = -1.0,
         |c| c.unites[0].inventaire.as_mut().unwrap().sac.as_mut().unwrap().masse = f32::NAN,
         |c| c.unites[0].inventaire.as_mut().unwrap().sac = None,
         |c| c.unites[0].inventaire.as_mut().unwrap().provisions.eau = 80.0,

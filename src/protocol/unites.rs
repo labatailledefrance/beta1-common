@@ -596,14 +596,14 @@ pub struct SanteVue {
     pub experience: u8,
     /// États `S_*`.
     pub etat: u8,
-    /// Rations, eau, médicaments, matériel médical et piles qui restent dans son inventaire, en 1/255
+    /// Rations, eau, médicaments, matériel médical, piles et sacs mortuaires qui restent dans son inventaire, en 1/255
     /// de ce qu'il emporte au plein ([`crate::catalogue::Provisions`]) ; 255 : au complet, ou
     /// il n'en emporte pas.
     pub provisions: [u8; PROVISIONS_VUES],
 }
 
 /// Provisions d'une [`SanteVue`].
-pub const PROVISIONS_VUES: usize = 5;
+pub const PROVISIONS_VUES: usize = 6;
 
 /// Provisions d'une [`SanteVue`] au complet : elles ne coûtent alors qu'un octet.
 pub const PROVISIONS_PLEINES: [u8; PROVISIONS_VUES] = [u8::MAX; PROVISIONS_VUES];
