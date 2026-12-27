@@ -800,7 +800,7 @@ fn unites_et_tirs() {
             },
             // Une autre, qui a bu toute son eau, entamé son matériel médical et presque vidé ses piles.
             UniteVue {
-                sante: Some(SanteVue { provisions: [255, 0, 255, 254, 12], ..SanteVue::default() }),
+                sante: Some(SanteVue { provisions: [255, 0, 255, 254, 12, 7], ..SanteVue::default() }),
                 ..u(14, None)
             },
             // Le tireur d'une arme servie à deux, son second à côté de lui.

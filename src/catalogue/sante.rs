@@ -68,6 +68,8 @@ regles_sante! {
         sang,
         /// Batteries et piles : optiques de nuit (A-11), drones d'un télépilote.
         piles,
+        /// Sacs mortuaires : un par corps ramassé (A-16).
+        sacs,
     }
     reels {
         /// Faim gagnée par heure.
@@ -116,6 +118,8 @@ regles_sante! {
         moral_perte_civil,
         /// Moral perdu par heure de manipulation des corps (personne ne s'y habitue).
         moral_corps_par_heure,
+        /// Part de cette perte, et de l'usure, qui reste à qui met les corps en sac (A-16), dans [0, 1].
+        moral_en_sac,
         /// Portée où la mort d'un ami se ressent (m).
         rayon_pertes,
         /// Sous ce moral, la personne se débande.
@@ -244,7 +248,7 @@ regles_sante! {
         duree_guerison,
         /// Chance de mourir par heure d'un malade sans médicaments.
         mortalite_par_heure,
-        /// Risque sanitaire en plus en manipulant les corps (hors équipes sanitaires).
+        /// Risque sanitaire en plus en manipulant les corps sans sac (hors équipes sanitaires).
         risque_decontamination,
         /// Corps ramassés par minute et par personne qui décontamine.
         debit_decontamination,

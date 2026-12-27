@@ -98,7 +98,7 @@ pub use vue::VueDeNuit;
 pub use crate::identifiant::identifiant_valide;
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 96;
+pub const FORMAT: u8 = 97;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Indice d'une ressource dans le catalogue.
@@ -1140,7 +1140,8 @@ fn decode(b: &[u8]) -> Result<Contenu> {
         _ => return Err(Invalid),
     };
     // Un facteur de vitesse du délai, des chances : au plus 1.
-    let parts = |s: ReglesSante| [s.stabilisation, s.risque_brulure, s.risque_fumee, s.risque_effondrement];
+    let parts =
+        |s: ReglesSante| [s.moral_en_sac, s.stabilisation, s.risque_brulure, s.risque_fumee, s.risque_effondrement];
     if c.sante.is_some_and(|s| parts(s).iter().any(|x| *x > 1.0)) {
         return Err(Invalid);
     }
