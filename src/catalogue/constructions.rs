@@ -55,6 +55,8 @@ pub struct TypeConstruction {
     /// Bâtisseurs présents au moins pour que le travail avance ; au-delà, chacun l'accélère, en
     /// proportion, jusqu'au double de ce minimum (CONSTRUCTIONS.md, 2026-12-13).
     pub batisseurs_min: u16,
+    /// Ses éléments ne se portent pas : il faut un engin parmi ses bâtisseurs, une grue, pour la bâtir et la démonter.
+    pub levage: bool,
     /// Durée du travail (s) avec `batisseurs_min` bâtisseurs ; la moitié avec le double.
     pub duree: f32,
     /// Travail (s, d'un bâtisseur seul) de chaque m³ de terre à mettre sous elle, sur une pente
@@ -501,7 +503,8 @@ impl TypeConstruction {
                 | if self.poste.is_some() { 1024 } else { 0 }
                 | if self.electrique.is_some() { 2048 } else { 0 }
                 | if self.obstacle.porte { 4096 } else { 0 }
-                | if self.piste.is_some() { 8192 } else { 0 },
+                | if self.piste.is_some() { 8192 } else { 0 }
+                | if self.levage { 16384 } else { 0 },
         );
         if let Some(p) = self.piste {
             w.f32(p.denivele);
@@ -567,7 +570,13 @@ impl TypeConstruction {
         let (duree, remblai) = (fini(r)?, fini(r)?);
         let portee_materiaux = fini(r)?;
         let drapeaux = r.u16()?;
-        if drapeaux & !16383 != 0 {
+        if drapeaux & !32767 != 0 {
+            return Err(Invalid);
+        }
+        // Un de ses bâtisseurs au moins est un engin.
+        let levage = drapeaux & 16384 != 0;
+        let engin = |b: &IdUnite| c.unites.get(usize::from(b.0)).is_some_and(|u| u.vehicule.is_some());
+        if levage && !batisseurs.iter().any(engin) {
             return Err(Invalid);
         }
         let piste = if drapeaux & 8192 != 0 { Some(TronconDePiste { denivele: fini(r)? }) } else { None };
@@ -668,6 +677,7 @@ impl TypeConstruction {
             batisseurs,
             regiments,
             batisseurs_min,
+            levage,
             duree,
             remblai,
             portee_materiaux,

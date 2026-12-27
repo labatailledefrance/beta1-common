@@ -918,6 +918,7 @@ fn contenu() -> Contenu {
                 batisseurs: vec![IdUnite(0), IdUnite(1)],
                 regiments: vec![],
                 batisseurs_min: 2,
+                levage: false,
                 duree: 600.0,
                 remblai: 240.0,
                 portee_materiaux: 300.0,
@@ -948,6 +949,7 @@ fn contenu() -> Contenu {
                 batisseurs: vec![IdUnite(1)],
                 regiments: vec![],
                 batisseurs_min: 2,
+                levage: false,
                 duree: 1800.0,
                 remblai: 240.0,
                 portee_materiaux: 0.0,
@@ -975,9 +977,10 @@ fn contenu() -> Contenu {
                 hauteur: 1.37,
                 niveaux: 2,
                 cout: vec![],
-                batisseurs: vec![IdUnite(1)],
+                batisseurs: vec![IdUnite(1), IdUnite(2)],
                 regiments: vec![],
                 batisseurs_min: 1,
+                levage: true,
                 duree: 900.0,
                 remblai: 240.0,
                 portee_materiaux: 50.0,
@@ -1415,6 +1418,10 @@ fn trains_et_voies() {
     let reserve = TypeConstruction { regiments: vec![IdRegiment(0)], ..mur.clone() };
     assert!(mur.batie_par(IdUnite(1), None) && !mur.batie_par(IdUnite(2), None));
     assert!(reserve.batie_par(IdUnite(1), Some(IdRegiment(0))) && !reserve.batie_par(IdUnite(1), None));
+    // Ce qui se lève demande un engin parmi ses bâtisseurs.
+    assert_eq!([0, 1, 2].map(|k| c.constructions()[k].levage), [false, false, true]);
+    assert!(!avec(&|c| c.constructions[2].batisseurs = vec![IdUnite(1)]));
+    assert!(avec(&|c| c.constructions[2].batisseurs = vec![IdUnite(2)]));
 }
 
 #[test]
