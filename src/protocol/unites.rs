@@ -486,11 +486,13 @@ pub enum Tache {
     SeRavitailler = 21,
     /// Un corps sur l'épaule, le porte au camion ou au site (A-16).
     PorterCorps = 22,
+    /// Mécanicien, répare ou entretient un véhicule ou un aéronef tout près, sans ordre.
+    Reparer = 23,
 }
 
 impl Tache {
     /// Toutes, dans l'ordre de leur octet.
-    pub const TOUTES: [Tache; 23] = [
+    pub const TOUTES: [Tache; 24] = [
         Tache::Tenir,
         Tache::Rejoindre,
         Tache::Embarquer,
@@ -514,6 +516,7 @@ impl Tache {
         Tache::Rembarquer,
         Tache::SeRavitailler,
         Tache::PorterCorps,
+        Tache::Reparer,
     ];
 }
 

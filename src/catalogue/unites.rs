@@ -43,6 +43,38 @@ impl Abri {
     }
 }
 
+/// Le métier d'un mécanicien, un fantassin (SYSTEMES, véhicules) : à l'arrêt près d'un véhicule ou d'un aéronef qu'on répare
+/// ou qu'on entretient, il fait avancer le travail plus vite.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Mecanicien {
+    /// Distance où il travaille (m), au plus [`Mecanicien::PORTEE_MAX`].
+    pub portee: f32,
+    /// Ce qu'il ajoute à la vitesse du travail : 1 sans aucun mécanicien.
+    pub gain: f32,
+    /// Combien ils sont au plus sur un même engin.
+    pub equipe: u8,
+}
+
+impl Mecanicien {
+    /// Distance où il travaille, au plus (m) : moins d'une demi-tile, pour ne chercher que dans les voisines.
+    pub const PORTEE_MAX: f32 = 200.0;
+    /// Ce qu'une équipe entière ajoute au plus à la vitesse du travail.
+    pub const GAIN_MAX: f32 = 4.0;
+
+    fn ecrire(&self, w: &mut Writer) {
+        w.f32(self.portee);
+        w.f32(self.gain);
+        w.u8(self.equipe);
+    }
+
+    fn lire(r: &mut Reader<'_>) -> Result<Mecanicien> {
+        let m = Mecanicien { portee: fini(r)?, gain: fini(r)?, equipe: r.u8()? };
+        let entiere = m.gain * f32::from(m.equipe);
+        let valide = m.portee > 0.0 && m.portee <= Self::PORTEE_MAX && m.gain > 0.0;
+        if valide && entiere > 0.0 && entiere <= Self::GAIN_MAX { Ok(m) } else { Err(Invalid) }
+    }
+}
+
 /// Type d'unité compilé (UNITS.md) : un soldat, ou un véhicule terrestre (avec sa [`Motorisation`]).
 #[derive(Debug, Clone, PartialEq)]
 pub struct TypeUnite {
@@ -75,6 +107,8 @@ pub struct TypeUnite {
     /// sa trousse (le matériel médical de son inventaire) et stabilise les blessés graves
     /// ([`ReglesSante`]).
     pub infirmier: bool,
+    /// Mécanicien, un fantassin : il hâte les réparations et les entretiens près de lui.
+    pub mecanicien: Option<Mecanicien>,
     /// JTAC : distance (m) sous laquelle il guide une frappe (bombe, obus, roquette) sur son
     /// point visé, qui a alors la précision de sa bombe ; 0 : il ne guide pas.
     pub guidage: f32,
@@ -479,10 +513,14 @@ impl TypeUnite {
             | u8::from(self.infirmier) << 2
             | u8::from(self.civil) << 3
             | u8::from(self.optique) << 4
-            | u8::from(self.respirateur) << 5;
+            | u8::from(self.respirateur) << 5
+            | u8::from(self.mecanicien.is_some()) << 6;
         w.u8(drapeaux);
         if let Some(x) = self.reaffectation {
             w.u16(x.0);
+        }
+        if let Some(m) = self.mecanicien {
+            m.ecrire(w);
         }
         for v in [self.guidage, self.reconnaissance, self.experience, self.commandement, self.ravitaillement] {
             w.f32(v);
@@ -585,24 +623,26 @@ impl TypeUnite {
             return Err(Invalid);
         }
         let drapeaux = r.u8()?;
-        if drapeaux & !63 != 0 {
+        if drapeaux & !127 != 0 {
             return Err(Invalid);
         }
         // Vérifiée une fois tous les types lus : elle peut viser un type d'après.
         let reaffectation = if drapeaux & 2 != 0 { Some(IdUnite(r.u16()?)) } else { None };
+        let mecanicien = if drapeaux & 64 != 0 { Some(Mecanicien::lire(r)?) } else { None };
         let (infirmier, civil, optique) = (drapeaux & 4 != 0, drapeaux & 8 != 0, drapeaux & 16 != 0);
         let respirateur = drapeaux & 32 != 0;
         let (guidage, reconnaissance, experience) = (fini(r)?, fini(r)?, fini(r)?);
         let (commandement, ravitaillement) = (fini(r)?, fini(r)?);
         let inventaire = inventaire::lire(r)?;
         let vue_de_nuit = vue::lire(r)?;
-        // Un infirmier, un civil, un officier est un fantassin, un inventaire, un respirateur est celui d'un fantassin ;
+        // Un infirmier, un mécanicien, un civil, un officier est un fantassin, un inventaire, un respirateur est celui d'un
+        // fantassin ;
         // drones, guidage et commandement à portée bornée. Des piles vont avec une optique ou des drones, et une optique avec la vue qui reste sans elles.
         let piles = inventaire.as_ref().is_some_and(|i| i.provisions.piles > 0.0);
+        let metier = infirmier || mecanicien.is_some() || civil || commandement > 0.0;
         let valide = piles == (optique || reconnaissance > 0.0 && vehicule.is_none())
             && (!optique || vue_de_nuit.is_some())
-            && !((infirmier || civil || respirateur || inventaire.is_some() || commandement > 0.0)
-                && vehicule.is_some())
+            && !((metier || respirateur || inventaire.is_some()) && vehicule.is_some())
             && (0.0..=GUIDAGE_MAX).contains(&guidage)
             && (0.0..=RECONNAISSANCE_MAX).contains(&reconnaissance)
             && (0.0..=COMMANDEMENT_MAX).contains(&commandement)
@@ -624,6 +664,7 @@ impl TypeUnite {
             civil,
             reaffectation,
             infirmier,
+            mecanicien,
             guidage,
             reconnaissance,
             experience,

@@ -11,15 +11,15 @@ use beta1_common::catalogue::{
     IdAeronef, IdArme, IdBombe, IdCombustible, IdConstruction, IdFormation, IdItineraire, IdMetier, IdNavire,
     IdRecette, IdRegiment, IdRessource, IdTrain, IdUnite, IdZombie, Instruction, Inventaire, Journee,
     LONGUEUR_VOITURE_MAX, LargageEau, LargageFret, LienMer, LieuInitial, Logement, MAX_EFFECTIF_FORMATION,
-    MAX_EQUIPAGE, MAX_POCHES, Metier, ModeleEpave, Motorisation, MunitionArme, NavireInitial, Obstacle, Oceans, Ouvert,
-    PartEssence, Passage, Plan, Plateau, PocheInitiale, PontDuGenie, PontEnvol, Porte, Poste, Propulsion, Provisions,
-    Ravitailleur, RavitailleurEnVol, Recette, Redemarrage, Regiment, ReglesBatiments, ReglesColons, ReglesCrateres,
-    ReglesEaux, ReglesEpaves, ReglesFeu, ReglesGravats, ReglesMarche, ReglesSante, Remise, RemiseEnRoute, Reparation,
-    Repas, RoleConstruction, Saut, Scenario, SiteInitial, SnleInitial, Solidite, SousEtage, SouteVehicules,
-    StocksLieux, SurchargeBatiments, SurchargeMaree, Terrassement, Textes, TirIndirect, Traitement, TraitementEau,
-    Travaux, Treuil, TronconDePiste, TypeAeronef, TypeArme, TypeBombe, TypeCombustible, TypeConstruction,
-    TypeConteneur, TypeEmballage, TypeEssence, TypeFormation, TypeLieu, TypeNavire, TypeOuvrage, TypePeuplement,
-    TypeRessource, TypeTrain, TypeUnite, TypeZombie, UniteCompte, VoilureFixe, Voiture, VueDeNuit,
+    MAX_EQUIPAGE, MAX_POCHES, Mecanicien, Metier, ModeleEpave, Motorisation, MunitionArme, NavireInitial, Obstacle,
+    Oceans, Ouvert, PartEssence, Passage, Plan, Plateau, PocheInitiale, PontDuGenie, PontEnvol, Porte, Poste,
+    Propulsion, Provisions, Ravitailleur, RavitailleurEnVol, Recette, Redemarrage, Regiment, ReglesBatiments,
+    ReglesColons, ReglesCrateres, ReglesEaux, ReglesEpaves, ReglesFeu, ReglesGravats, ReglesMarche, ReglesSante,
+    Remise, RemiseEnRoute, Reparation, Repas, RoleConstruction, Saut, Scenario, SiteInitial, SnleInitial, Solidite,
+    SousEtage, SouteVehicules, StocksLieux, SurchargeBatiments, SurchargeMaree, Terrassement, Textes, TirIndirect,
+    Traitement, TraitementEau, Travaux, Treuil, TronconDePiste, TypeAeronef, TypeArme, TypeBombe, TypeCombustible,
+    TypeConstruction, TypeConteneur, TypeEmballage, TypeEssence, TypeFormation, TypeLieu, TypeNavire, TypeOuvrage,
+    TypePeuplement, TypeRessource, TypeTrain, TypeUnite, TypeZombie, UniteCompte, VoilureFixe, Voiture, VueDeNuit,
 };
 use beta1_common::emprise::{Emprise, genent};
 use beta1_common::geo::{Pos, TileId};
@@ -532,6 +532,7 @@ fn contenu() -> Contenu {
                 civil: false,
                 reaffectation: Some(IdUnite(1)),
                 infirmier: false,
+                mecanicien: None,
                 guidage: 3000.0,
                 reconnaissance: 0.0,
                 experience: 0.3,
@@ -566,6 +567,7 @@ fn contenu() -> Contenu {
                 civil: false,
                 reaffectation: None,
                 infirmier: true,
+                mecanicien: Some(Mecanicien { portee: 40.0, gain: 0.25, equipe: 4 }),
                 guidage: 0.0,
                 reconnaissance: 2000.0,
                 experience: 0.0,
@@ -629,6 +631,7 @@ fn contenu() -> Contenu {
                 civil: false,
                 reaffectation: None,
                 infirmier: false,
+                mecanicien: None,
                 guidage: 0.0,
                 reconnaissance: 0.0,
                 experience: 0.0,
@@ -813,8 +816,8 @@ fn contenu() -> Contenu {
                     sommaire: true,
                 }),
                 chargements: vec![
-                    Chargement { id: "aasm".into(), bombe: IdBombe(0), nombre: 6 },
-                    Chargement { id: "asmp-a".into(), bombe: IdBombe(1), nombre: 1 },
+                    Chargement { id: "aasm".into(), bombe: Some(IdBombe(0)), nombre: 6 },
+                    Chargement { id: "asmp-a".into(), bombe: Some(IdBombe(1)), nombre: 1 },
                 ],
                 fret: None,
                 largage: None,
@@ -1920,11 +1923,13 @@ fn refus() {
         |c| c.combustibles[0].duree = 0.0,
         |c| c.combustibles[0].humidite_extinction = 101.0,
         |c| c.combustibles.swap(0, 1),
-        |c| c.aeronefs[1].chargements[0].bombe = IdBombe(3),
+        |c| c.aeronefs[1].chargements[0].bombe = Some(IdBombe(3)),
         // Un missile balistique ne part pas d'un avion ; deux chargements du même nom.
-        |c| c.aeronefs[1].chargements[0].bombe = IdBombe(2),
+        |c| c.aeronefs[1].chargements[0].bombe = Some(IdBombe(2)),
         |c| c.aeronefs[1].chargements[1].id = "aasm".into(),
         |c| c.aeronefs[1].chargements[0].nombre = 0,
+        // Un chargement vide pour qui n'a ni place ni fret.
+        |c| c.aeronefs[1].chargements[0].bombe = None,
         // Plusieurs têtes sans être balistique ; une charge hors bornes ; un vol instantané.
         |c| c.bombes[1].nucleaire.as_mut().unwrap().tetes = 2,
         |c| c.bombes[0].nucleaire = Some(ArmeNucleaire { tetes: 1, balistique: None }),
@@ -2113,6 +2118,12 @@ fn refus() {
         |c| c.aeronefs[0].armes[0].dotation.a_passer = true,
         |c| c.bombes[0].ecart_sans_guidage = 5.0,
         |c| c.unites[2].infirmier = true,
+        // Mécanicien en véhicule, trop loin de son travail, qui ne sert à rien, ou d'une équipe sans fin.
+        |c| c.unites[2].mecanicien = c.unites[1].mecanicien,
+        |c| c.unites[1].mecanicien.as_mut().unwrap().portee = 201.0,
+        |c| c.unites[1].mecanicien.as_mut().unwrap().gain = 0.0,
+        |c| c.unites[1].mecanicien.as_mut().unwrap().equipe = 0,
+        |c| c.unites[1].mecanicien.as_mut().unwrap().equipe = 17,
         // Civil en véhicule, ou sans les règles des colons.
         |c| c.unites[2].civil = true,
         |c| (c.unites[1].civil, c.colons) = (true, None),
@@ -2307,7 +2318,10 @@ fn eau_et_feu() {
         let charge =
             Charge { rendement: 0.0, bruit: 0.0, eclats: None, incendiaire: None, cratere: None, ..c.bombes[0].charge };
         c.bombes.push(TypeBombe { id: "z-eau".into(), charge, eau: Some(largage), ..c.bombes[0].clone() });
-        c.aeronefs[1].chargements.push(Chargement { id: "eau".into(), bombe: IdBombe(3), nombre: 12 });
+        c.aeronefs[1].chargements.push(Chargement { id: "eau".into(), bombe: Some(IdBombe(3)), nombre: 12 });
+        // Sa soute vide, il prend des passagers.
+        c.aeronefs[1].chargements.push(Chargement { id: "transport".into(), bombe: None, nombre: 0 });
+        c.aeronefs[1].places = 64;
         c.aeronefs[1].ecopage = Some(Ecopage { longueur: 1200.0, rayon: 30_000.0 });
         c.armes[0].munitions[0].extinction = Some(eau);
         c.armes[0].tuyaux = 80.0;
@@ -2317,6 +2331,11 @@ fn eau_et_feu() {
     let c = Catalogue::new(pompiers()).unwrap();
     assert_eq!(Catalogue::decode(c.octets()).unwrap(), c);
     assert_eq!(c.bombe(IdBombe(3)).map(TypeBombe::quantite), Some(500.0));
+    let a = c.aeronef(IdAeronef(1)).unwrap();
+    assert_eq!((a.emport(2), a.emport(3)), (Some((IdBombe(3), 12)), None));
+    assert_eq!([2, 3, 4].map(|k| a.transporte(k)), [false, true, false]);
+    // Sans chargement vide, on y monte toujours.
+    assert!(c.aeronef(IdAeronef(0)).is_some_and(|a| a.transporte(0)));
     assert_eq!(c.bombe(IdBombe(0)).map(TypeBombe::quantite), Some(1.0));
     assert!(c.armes()[0].lance() && !c.armes()[1].lance());
     assert_eq!(c.feu(), Some(&FEU));
@@ -2329,6 +2348,9 @@ fn eau_et_feu() {
         |c| c.bombes[3].eau.as_mut().unwrap().litres = 0.0,
         |c| c.bombes[3].eau.as_mut().unwrap().hauteur = 0.0,
         |c| c.bombes[3].eau.as_mut().unwrap().extinction.rayon = 51.0,
+        // Deux chargements vides ; un seul, sans place à donner.
+        |c| c.aeronefs[1].chargements[0].bombe = None,
+        |c| c.aeronefs[1].places = 0,
         // Écopage d'un avion sans eau, qui n'a que du retardant, d'un hélicoptère, sans longueur.
         |c| c.aeronefs[1].chargements.truncate(2),
         |c| c.bombes[3].eau.as_mut().unwrap().extinction.retardant = true,

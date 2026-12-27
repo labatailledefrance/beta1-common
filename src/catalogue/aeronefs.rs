@@ -145,15 +145,43 @@ pub const TAILLE_AERONEF_MAX: f32 = 100.0;
 /// Chargements au plus d'un aéronef.
 pub const MAX_CHARGEMENTS: usize = 8;
 
-/// Un chargement d'armement d'un aéronef (preset) : `nombre` bombes de `bombe`.
+/// Un chargement d'un aéronef (preset) : `nombre` bombes de `bombe`, ou la place laissée aux passagers et au fret.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Chargement {
     /// Identifiant, unique dans l'aéronef (clé de traduction `chargement-<id>`).
     pub id: String,
-    /// Bombe ou missile.
-    pub bombe: IdBombe,
-    /// Nombre, plein fait.
+    /// Bombe ou missile ; `None` : rien, l'aéronef transporte ([`TypeAeronef::transporte`]).
+    pub bombe: Option<IdBombe>,
+    /// Nombre, plein fait ; 0 sans bombe.
     pub nombre: u16,
+}
+
+impl Chargement {
+    /// Lit les chargements d'un aéronef, [`MAX_CHARGEMENTS`] au plus.
+    fn lire_liste(r: &mut Reader<'_>, c: &Contenu) -> Result<Vec<Chargement>> {
+        let k = usize::from(r.u8()?);
+        if k > MAX_CHARGEMENTS {
+            return Err(Invalid);
+        }
+        let mut chargements: Vec<Chargement> = Vec::with_capacity(k);
+        for _ in 0..k {
+            let id = r.string()?;
+            let bombe = feu::lire_option(r, |r| Ok((IdBombe(r.u16()?), r.u16()?)))?;
+            // Un missile balistique ne part pas d'un avion ; un seul chargement vide.
+            let part = |(b, nombre): (IdBombe, u16)| {
+                let avion = |b: &TypeBombe| b.nucleaire.as_ref().is_none_or(|n| n.balistique.is_none());
+                nombre > 0 && c.bombes.get(usize::from(b.0)).is_some_and(avion)
+            };
+            let valide = identifiant_valide(&id)
+                && !chargements.iter().any(|x| x.id == id || x.bombe.is_none() && bombe.is_none())
+                && bombe.is_none_or(part);
+            if !valide {
+                return Err(Invalid);
+            }
+            chargements.push(Chargement { id, bombe: bombe.map(|x| x.0), nombre: bombe.map_or(0, |x| x.1) });
+        }
+        Ok(chargements)
+    }
 }
 
 /// Équipage au plus d'un aéronef à sièges éjectables.
@@ -222,9 +250,16 @@ impl Entretien {
 }
 
 impl TypeAeronef {
-    /// Bombe et nombre du chargement `k`, s'il existe.
+    /// Bombe et nombre du chargement `k`, s'il existe et qu'il en porte.
     pub fn emport(&self, k: u8) -> Option<(IdBombe, u16)> {
-        self.chargements.get(usize::from(k)).map(|c| (c.bombe, c.nombre))
+        self.chargements.get(usize::from(k)).and_then(|c| Some((c.bombe?, c.nombre)))
+    }
+
+    /// Avec le chargement `k`, il prend des passagers et du fret. Celui qui a un chargement vide (un bombardier d'eau) ne
+    /// transporte qu'avec lui ; les autres, toujours.
+    pub fn transporte(&self, k: u8) -> bool {
+        let vide = |c: &Chargement| c.bombe.is_none();
+        !self.chargements.iter().any(vide) || self.chargements.get(usize::from(k)).is_some_and(vide)
     }
 }
 
@@ -328,8 +363,10 @@ impl TypeAeronef {
         w.u8(self.chargements.len() as u8);
         for x in &self.chargements {
             w.string(&x.id);
-            w.u16(x.bombe.0);
-            w.u16(x.nombre);
+            feu::ecrire_option(w, x.bombe.as_ref(), |b, w| {
+                w.u16(b.0);
+                w.u16(x.nombre);
+            });
         }
         ecrire_fret(w, &self.fret);
         match self.largage {
@@ -385,27 +422,12 @@ impl TypeAeronef {
         if voilure_fixe.as_ref().is_some_and(|f| f.vitesse_min > vitesse) {
             return Err(Invalid);
         }
-        let k = usize::from(r.u8()?);
-        if k > MAX_CHARGEMENTS {
+        let chargements = Chargement::lire_liste(r, c)?;
+        let fret = lire_fret(r)?;
+        // Un chargement vide laisse la place à quelque chose.
+        if places == 0 && fret.is_none() && chargements.iter().any(|x| x.bombe.is_none()) {
             return Err(Invalid);
         }
-        let mut chargements: Vec<Chargement> = Vec::with_capacity(k);
-        for _ in 0..k {
-            let id = r.string()?;
-            let (bombe, nombre) = (IdBombe(r.u16()?), r.u16()?);
-            // Un missile balistique ne part pas d'un avion.
-            let valide = identifiant_valide(&id)
-                && !chargements.iter().any(|x| x.id == id)
-                && nombre > 0
-                && c.bombes
-                    .get(bombe.0 as usize)
-                    .is_some_and(|b| b.nucleaire.as_ref().is_none_or(|n| n.balistique.is_none()));
-            if !valide {
-                return Err(Invalid);
-            }
-            chargements.push(Chargement { id, bombe, nombre });
-        }
-        let fret = lire_fret(r)?;
         let largage = match r.u8()? {
             0 => None,
             1 => {
@@ -422,7 +444,7 @@ impl TypeAeronef {
         };
         let ecopage = feu::lire_option(r, Ecopage::lire)?;
         // Un avion, qui largue de l'eau (jamais de retardant : il vient d'un dépôt).
-        let eau = |x: &Chargement| c.bombes.get(usize::from(x.bombe.0)).and_then(|b| b.eau);
+        let eau = |x: &Chargement| x.bombe.and_then(|b| c.bombes.get(usize::from(b.0))).and_then(|b| b.eau);
         let ecope = voilure_fixe.is_some() && chargements.iter().filter_map(eau).any(|e| !e.extinction.retardant);
         if ecopage.is_some() && !ecope {
             return Err(Invalid);
