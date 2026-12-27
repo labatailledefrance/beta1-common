@@ -84,7 +84,7 @@ fn d_un_tenant(suite: &[Troncon]) -> Option<Sommaire> {
     troncons.sort_unstable();
     (longueur > LONGUEUR_MIN).then_some(Sommaire {
         reference: RefPiste { tile, rang: Rang::Sommaire(premier.numero) },
-        piste: Piste { centre, axe: e.axe, longueur },
+        piste: Piste { centre, axe: e.axe, longueur, largeur: 2.0 * e.demi[1] },
         troncons,
     })
 }

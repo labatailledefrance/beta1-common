@@ -807,6 +807,7 @@ fn contenu() -> Contenu {
                     roulage: 600.0,
                     virage: 0.2,
                     vitesse_roulage: 8.0,
+                    portee_bruit: 15_000.0,
                     gabarit: Gabarit::Chasseur,
                     embarque: true,
                     sommaire: true,

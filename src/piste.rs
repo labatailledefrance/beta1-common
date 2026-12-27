@@ -1,5 +1,5 @@
 //! Pistes d'aviation (bases aériennes, B-07) : les pistes en dur des lieux d'une tile et les pistes sommaires que
-//! bâtit le génie, réduites à un segment (centre, axe, longueur), et le rattachement d'un emplacement d'avion à la
+//! bâtit le génie, réduites à un segment (centre, axe, longueur) et une largeur, et le rattachement d'un emplacement d'avion à la
 //! piste la plus proche.
 //!
 //! Le serveur s'en sert pour faire décoller, atterrir et rouler les avions ; le client,
@@ -15,6 +15,7 @@
 //! pour ([`VoilureFixe::sommaire`]).
 
 use crate::catalogue::{Emplacement, Gabarit, VoilureFixe};
+use crate::emprise::Emprise;
 use crate::geo::{Pos, TileId};
 use crate::tile::codes::PLACE_KINDS;
 use crate::tile::sections::{Geometry, Place, Ring};
@@ -32,7 +33,7 @@ const MANQUE: f32 = 5.0;
 /// cela de lui (m), parmi celles des tiles autour de lui ([`designee`]).
 pub const RAYON_DESIGNATION: f32 = 9_000.0;
 
-/// Une piste : un segment, son axe dans l'un de ses deux sens.
+/// Une piste : un segment, son axe dans l'un de ses deux sens, et sa largeur.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Piste {
     /// Milieu, dans le repère de sa tile (m).
@@ -41,6 +42,8 @@ pub struct Piste {
     pub axe: [f32; 2],
     /// Longueur (m).
     pub longueur: f32,
+    /// Largeur (m).
+    pub largeur: f32,
 }
 
 /// Une piste désignée.
@@ -90,6 +93,11 @@ impl Piste {
         Pos { tile, local: self.centre }.normalized()
     }
 
+    /// Ce qu'elle couvre au sol, rangée dans `tile` : ni emplacement d'avion ni hélicoptère ne s'y posent.
+    pub fn emprise(&self, tile: TileId) -> Emprise {
+        Emprise { centre: self.milieu(tile), axe: self.axe, demi: [self.longueur / 2.0, self.largeur / 2.0] }
+    }
+
     /// Ce qu'il en reste d'utilisable sous des cratères (B-05) : son plus long tronçon qu'aucun
     /// n'entame à moins de `bande` m de l'axe ; `None` sous [`LONGUEUR_MIN`]. `crateres` : centre et
     /// rayon (m) de chacun, dans un ordre quelconque.
@@ -121,7 +129,7 @@ impl Piste {
         let [a, b] = meilleur;
         let s = (a + b) / 2.0;
         let centre = [self.centre[0] + self.axe[0] * s, self.centre[1] + self.axe[1] * s];
-        (b - a > LONGUEUR_MIN).then_some(Piste { centre, axe: self.axe, longueur: b - a })
+        (b - a > LONGUEUR_MIN).then_some(Piste { centre, longueur: b - a, ..*self })
     }
 
     /// Abscisse de `p` le long de l'axe, depuis le milieu, bornée aux bouts de la piste (m).
@@ -186,6 +194,11 @@ pub fn rattacher<'a>(
         let accueille = e.gabarit == Gabarit::GrosPorteur;
         accueille.then(|| la_plus_proche(sommaires, p, e.portee)).flatten()
     })
+}
+
+/// L'emprise `e` déborde sur l'une de ces `pistes` : un emplacement d'avion se pose à côté, jamais dessus.
+pub fn dessus<'a>(pistes: impl IntoIterator<Item = (RefPiste, &'a Piste)>, e: &Emprise) -> bool {
+    pistes.into_iter().any(|(r, p)| p.emprise(r.tile).recouvre(e))
 }
 
 /// La plus proche de `p` (distance à son axe), à moins de `portee` ; à égalité, la plus petite [`RefPiste`].
@@ -269,7 +282,7 @@ mod tests {
     #[test]
     fn axe_au_milieu_des_grands_cotes() {
         let p = piste();
-        assert!((p.longueur - 1000.0).abs() < 0.01);
+        assert!((p.longueur - 1000.0).abs() < 0.01 && (p.largeur - 30.0).abs() < 0.01);
         assert!(p.axe[0].abs() > 0.9999, "axe est-ouest : {:?}", p.axe);
         assert!(p.centre[0].abs() < 0.01 && p.centre[1].abs() < 0.01);
         let courte = vec![[0.0, 0.0], [90.0, 0.0], [90.0, 20.0], [0.0, 20.0]];
@@ -297,7 +310,7 @@ mod tests {
     #[test]
     fn des_crateres_ne_laissent_que_le_plus_long_troncon() {
         let t = tile();
-        let p = Piste { centre: [0.0, 0.0], axe: [1.0, 0.0], longueur: 1000.0 };
+        let p = Piste { centre: [0.0, 0.0], axe: [1.0, 0.0], longueur: 1000.0, largeur: 30.0 };
         let a = |x: f32, y: f32| (Pos { tile: t, local: [x, y] }.normalized(), 4.0);
         let reste = |crateres: &[(Pos, f32)]| p.utilisable(t, crateres.iter().copied(), 15.0);
         assert_eq!(reste(&[]), Some(p));
@@ -322,7 +335,7 @@ mod tests {
     fn rattachement_a_la_plus_proche() {
         let t = tile();
         let a = piste();
-        let b = Piste { centre: [0.0, 400.0], axe: [1.0, 0.0], longueur: 800.0 };
+        let b = Piste { centre: [0.0, 400.0], axe: [1.0, 0.0], longueur: 800.0, largeur: 30.0 };
         let refs = [(RefPiste::dur(t, 0), &a), (RefPiste::dur(t, 1), &b)];
         let pres_de_b = Pos { tile: t, local: [100.0, 330.0] };
         let de = |portee| Emplacement { portee, gabarit: Gabarit::Chasseur };
@@ -333,12 +346,28 @@ mod tests {
         assert_eq!(designee(refs, pres_de_b, &voilure(1800.0, false)), None);
     }
 
+    #[test]
+    fn un_emplacement_se_pose_a_cote_de_la_piste() {
+        let (t, p) = (tile(), piste());
+        // Un emplacement de 20 m sur 20, à `y` m de l'axe d'une piste de 30 m de large.
+        let sur = |x: f32, y: f32, cap: u8| {
+            dessus(
+                [(RefPiste::dur(t, 0), &p)],
+                &Emprise::new(Pos { tile: t, local: [x, y] }.normalized(), cap, 20.0, 20.0),
+            )
+        };
+        assert_eq!([sur(0.0, 0.0, 0), sur(100.0, 24.0, 0), sur(100.0, -24.0, 0)], [true; 3]);
+        assert_eq!([sur(100.0, 25.0, 0), sur(100.0, 26.0, 0), sur(511.0, 0.0, 0)], [false; 3], "au bord, au bout");
+        assert!(sur(100.0, 28.0, 32), "de biais, un coin dépasse");
+    }
+
     fn voilure(roulage: f32, sommaire: bool) -> VoilureFixe {
         VoilureFixe {
             vitesse_min: 60.0,
             roulage,
             virage: 0.1,
             vitesse_roulage: 8.0,
+            portee_bruit: 12_000.0,
             gabarit: Gabarit::GrosPorteur,
             embarque: false,
             sommaire,
@@ -348,7 +377,7 @@ mod tests {
     #[test]
     fn une_piste_sommaire_ne_sert_qu_a_qui_sait_s_y_poser() {
         let t = tile();
-        let (dure, terre) = (piste(), Piste { centre: [0.0, 400.0], axe: [1.0, 0.0], longueur: 900.0 });
+        let (dure, terre) = (piste(), Piste { centre: [0.0, 400.0], axe: [1.0, 0.0], longueur: 900.0, largeur: 30.0 });
         let sommaire = RefPiste { tile: t, rang: Rang::Sommaire(7) };
         let refs = [(sommaire, &terre), (RefPiste::dur(t, 0), &dure)];
         let pres_de_la_terre = Pos { tile: t, local: [0.0, 330.0] };
