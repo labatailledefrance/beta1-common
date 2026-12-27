@@ -389,24 +389,28 @@ impl Explosion {
     /// grande, l'onde pouvant croître un peu loin du point zéro d'une explosion aérienne
     /// (réflexion de Mach) ; 0 si elle ne l'atteint nulle part.
     pub fn portee_surpression(&self, pa: f32) -> f32 {
-        // Pas géométriques de 2 % de 1 cm à 30 fois la distance réduite de 30 km à 300 kt.
-        let fin = 30.0 * 30_000.0 * libm::cbrtf(self.kt / 300.0);
-        let mut d = 0.01f32;
-        let mut dernier = None;
-        while d < fin {
-            if self.surpression(d) >= pa {
-                dernier = Some(d);
-            }
-            d *= 1.02;
-        }
-        let Some(mut a) = dernier else { return 0.0 };
+        // Du plus loin au plus près, par pas géométriques de 2 % : la première distance où l'onde atteint `pa` est la
+        // bonne. Au-delà de `loin`, elle décroît en 1/r : l'ajustement de Brode, coûteux, ne s'y évalue qu'une fois.
+        let echelle = libm::cbrtf(self.kt / 300.0);
+        let (loin, fin) = (30_000.0 * echelle, 30.0 * 30_000.0 * echelle);
+        let au_dela = self.surpression(loin) * self.oblique(loin);
+        let atteint = |d: f32| {
+            let crete = if d > loin { au_dela / self.oblique(d) } else { self.surpression(d) };
+            crete >= pa
+        };
+        let pas = core::iter::successors(Some(0.01f32), |d| Some(d * 1.02));
+        let pas: Vec<f32> = pas.take_while(|d| *d < fin).collect();
+        let Some(mut a) = pas.into_iter().rfind(|d| atteint(*d)) else { return 0.0 };
         let mut b = a * 1.02;
         for _ in 0..30 {
-            let m = 0.5 * (a + b);
-            if self.surpression(m) >= pa {
+            let (m, avant) = (0.5 * (a + b), (a, b));
+            if atteint(m) {
                 a = m;
             } else {
                 b = m;
+            }
+            if (a, b) == avant {
+                break;
             }
         }
         a
@@ -651,6 +655,27 @@ mod tests {
         let r = tna.portee_surpression(15.0 * PSI);
         assert!((1500.0..2500.0).contains(&r) && tna.surpression(r * 1.01) < 15.0 * PSI, "{r}");
         assert_eq!(tna.portee_surpression(50.0 * PSI), 0.0);
+    }
+
+    /// La portée est celle qu'on trouve en essayant toutes les distances, de la plus courte à la plus longue.
+    #[test]
+    fn portee_la_plus_grande() {
+        for (kt, hauteur) in [(1e-6, 0.0), (1e-5, 0.0), (1e-4, 2.0), (0.02, 0.0), (15.0, 600.0), (300.0, 1500.0)] {
+            let x = Explosion { kt, hauteur, thermique: false };
+            for pa in [0.05, 0.2, 0.7, 1.5, 4.0, 15.0, 40.0, 1000.0].map(|psi| psi * PSI) {
+                let fin = 30.0 * 30_000.0 * libm::cbrtf(kt / 300.0);
+                let pas = core::iter::successors(Some(0.01f32), |d| Some(d * 1.02)).take_while(|d| *d < fin);
+                let attendue = pas.filter(|d| x.surpression(*d) >= pa).last().map_or(0.0, |mut a| {
+                    let mut b = a * 1.02;
+                    for _ in 0..30 {
+                        let m = 0.5 * (a + b);
+                        *(if x.surpression(m) >= pa { &mut a } else { &mut b }) = m;
+                    }
+                    a
+                });
+                assert_eq!(x.portee_surpression(pa), attendue, "{kt} kt à {hauteur} m, {} psi", pa / PSI);
+            }
+        }
     }
 
     #[test]
