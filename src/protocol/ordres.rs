@@ -292,11 +292,13 @@ pub enum RefusChantier {
     Appui = 8,
     /// Un tronçon de piste sommaire sur un relief trop en pente ([`crate::piste::sommaire::denivele`]).
     Pente = 9,
+    /// Emplacement d'avion sur une piste ([`crate::piste::dessus`]).
+    SurPiste = 10,
 }
 
 impl RefusChantier {
     /// Tous les refus, dans l'ordre de leur code.
-    pub const TOUS: [RefusChantier; 10] = [
+    pub const TOUS: [RefusChantier; 11] = [
         RefusChantier::Inconnu,
         RefusChantier::Terrain,
         RefusChantier::Occupee,
@@ -307,6 +309,7 @@ impl RefusChantier {
         RefusChantier::Cratere,
         RefusChantier::Appui,
         RefusChantier::Pente,
+        RefusChantier::SurPiste,
     ];
 }
 

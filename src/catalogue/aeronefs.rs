@@ -239,6 +239,9 @@ pub struct VoilureFixe {
     pub virage: f32,
     /// Vitesse de roulage au sol, entre son emplacement et la piste (m/s), au plus `vitesse_min`.
     pub vitesse_roulage: f32,
+    /// Distance à laquelle les zombies l'entendent quand il décolle ou se pose (m), de la mise des gaz à sa hauteur de
+    /// croisière et de la finale à l'arrêt ; ailleurs, [`TypeAeronef::portee_bruit`].
+    pub portee_bruit: f32,
     /// Gabarit : les emplacements où il peut stationner ([`Gabarit::accueille`]).
     pub gabarit: Gabarit,
     /// Embarqué : il se pose aussi sur le pont d'un porte-avions ([`PontEnvol::avions`]),
@@ -250,7 +253,7 @@ pub struct VoilureFixe {
 
 impl VoilureFixe {
     fn ecrire(&self, w: &mut Writer) {
-        for v in [self.vitesse_min, self.roulage, self.virage, self.vitesse_roulage] {
+        for v in [self.vitesse_min, self.roulage, self.virage, self.vitesse_roulage, self.portee_bruit] {
             w.f32(v);
         }
         w.u8(self.gabarit as u8);
@@ -260,12 +263,13 @@ impl VoilureFixe {
     fn lire(r: &mut Reader<'_>) -> Result<VoilureFixe> {
         let (vitesse_min, roulage, virage, vitesse_roulage) = (fini(r)?, fini(r)?, fini(r)?, fini(r)?);
         let valide = vitesse_min.min(roulage).min(virage).min(vitesse_roulage) > 0.0 && vitesse_roulage <= vitesse_min;
+        let portee_bruit = fini(r)?;
         let (gabarit, ou) = (Gabarit::lire(r)?, r.u8()?);
-        if !valide || ou > 3 {
+        if !valide || portee_bruit < 0.0 || ou > 3 {
             return Err(Invalid);
         }
         let (embarque, sommaire) = (ou & 1 != 0, ou & 2 != 0);
-        Ok(VoilureFixe { vitesse_min, roulage, virage, vitesse_roulage, gabarit, embarque, sommaire })
+        Ok(VoilureFixe { vitesse_min, roulage, virage, vitesse_roulage, portee_bruit, gabarit, embarque, sommaire })
     }
 }
 

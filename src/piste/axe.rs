@@ -132,7 +132,7 @@ pub(super) fn piste(anneaux: &[Ring]) -> Option<Piste> {
             let [de, a] = [c.etendue[0].min(x - d.etendue[1]), c.etendue[1].max(x - d.etendue[0])];
             let (s, y) = ((de + a) / 2.0, largeur / 2.0);
             let centre = [c.origine[0] + c.dir[0] * s - c.dir[1] * y, c.origine[1] + c.dir[1] * s + c.dir[0] * y];
-            let p = Piste { centre, axe: c.dir, longueur: a - de };
+            let p = Piste { centre, axe: c.dir, longueur: a - de, largeur };
             if revetue(anneaux, &p) {
                 meilleure = Some((note, p));
             }
