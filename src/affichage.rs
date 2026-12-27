@@ -18,8 +18,8 @@
 //! ouvrages** célèbres ([`grands_ouvrages`]), le **mobilier** des rues ([`mobilier`]) et l'identité des
 //! **civils** ([`civils`]), les **catégories de lieux** de la carte ([`lieux`]), les
 //! **places visibles** des véhicules ouverts ([`sieges`]), les **bruits** des armes, des munitions et des moteurs
-//! ([`bruits`]), les **saisons** des arbres ([`saisons`]), les **signes** de la carte ([`signes`]). Format
-//! propre ([`FORMAT`]), dans le fingerprint du protocole (`build.rs`). Décodage strict, une seule
+//! ([`bruits`]), les **saisons** des arbres ([`saisons`]), les **signes** de la carte ([`signes`]), les **monuments**
+//! ([`monuments`]). Format propre ([`FORMAT`]), dans le fingerprint du protocole (`build.rs`). Décodage strict, une seule
 //! écriture possible, fuzzé.
 
 pub mod bruits;
@@ -27,6 +27,7 @@ pub mod civils;
 pub mod grands_ouvrages;
 pub mod lieux;
 pub mod mobilier;
+pub mod monuments;
 pub mod saisons;
 pub mod sieges;
 pub mod signes;
@@ -40,6 +41,7 @@ use bruits::{Bruit, Occasion};
 use civils::Civils;
 use grands_ouvrages::GrandOuvrage;
 use lieux::CategorieLieux;
+use monuments::Monument;
 use saisons::Saison;
 use sieges::{Siege, Sieges};
 use signes::{Signe, SigneDeType};
@@ -47,8 +49,8 @@ use signes::{Signe, SigneDeType};
 /// Version de l'encodage binaire de l'affichage (5 : marquage des routes ; 6 : ouvrages ;
 /// 7 : familles d'habitat des styles ; 8 : modèles des ressources, grands ouvrages ;
 /// 9 : modèles des armes ; 10 : mobilier des rues ; 12 : civils ; 13 : catégories de lieux ;
-/// 14 : places visibles ; 15 : bruits, saisons, signes).
-pub const FORMAT: u8 = 15;
+/// 14 : places visibles ; 15 : bruits, saisons, signes ; 16 : monuments).
+pub const FORMAT: u8 = 16;
 const MAGIC: &[u8; 4] = b"AFFI";
 
 /// Matériaux des murs, dans l'ordre des codes (premier chiffre du code des
@@ -414,6 +416,8 @@ pub struct Contenu {
     pub saisons: Vec<Saison>,
     /// Signes particuliers de la carte, triés par (genre, identifiant), sans doublon.
     pub signes: Vec<SigneDeType>,
+    /// Monuments, triés par identifiant ; un bâtiment de la BD TOPO dans un seul.
+    pub monuments: Vec<Monument>,
 }
 
 /// Affichage compilé, en lecture seule ; son hash est celui de son encodage.
@@ -498,6 +502,10 @@ impl Affichage {
     pub fn signe(&self, genre: GenreModele, id: &str) -> Option<Signe> {
         signes::chercher(&self.contenu.signes, genre, id)
     }
+    /// Monuments : les bâtiments qu'ils habillent ont leur modèle.
+    pub fn monuments(&self) -> &[Monument] {
+        &self.contenu.monuments
+    }
     /// Style d'un département : celui qui le cite, sinon `defaut`.
     pub fn style(&self, departement: &str) -> &Style {
         let s = &self.contenu.styles;
@@ -560,6 +568,7 @@ fn encode(c: &Contenu) -> Vec<u8> {
     bruits::ecrire(&c.bruits, &mut w);
     saisons::ecrire(&c.saisons, &mut w);
     signes::ecrire(&c.signes, &mut w);
+    monuments::ecrire(&c.monuments, &mut w);
     w.buf
 }
 
@@ -624,6 +633,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
         bruits: Vec::new(),
         saisons: Vec::new(),
         signes: Vec::new(),
+        monuments: Vec::new(),
     };
     let mut tous: Vec<String> = Vec::new();
     for _ in 0..r.count()? {
@@ -711,6 +721,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
     c.bruits = bruits::lire(&mut r)?;
     c.saisons = saisons::lire(&mut r)?;
     c.signes = signes::lire(&mut r)?;
+    c.monuments = monuments::lire(&mut r)?;
     r.finish()?;
     // Un département dans un seul style.
     tous.sort();
@@ -748,6 +759,7 @@ mod tests {
             bruits: Vec::new(),
             saisons: Vec::new(),
             signes: Vec::new(),
+            monuments: Vec::new(),
         }
     }
 
@@ -836,6 +848,7 @@ mod tests {
             bruits: vec![bruits::tests::bruit(Occasion::Tir, "minimi", "tir-minimi")],
             saisons: vec![saisons::tests::saison("chene")],
             signes: vec![signes::tests::signe(GenreModele::Aeronef, "spyranger", Signe::Drone)],
+            monuments: vec![monuments::tests::monument("eiffel", &[2, 5])],
         };
         let a = Affichage::new(c.clone()).unwrap_or_else(|_| panic!());
         assert_eq!(a.contenu(), &c);
