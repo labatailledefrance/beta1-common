@@ -615,7 +615,7 @@ pub const PROVISIONS_VUES: usize = 6;
 pub const PROVISIONS_PLEINES: [u8; PROVISIONS_VUES] = [u8::MAX; PROVISIONS_VUES];
 
 impl SanteVue {
-    fn ecrire(&self, w: &mut Writer) {
+    pub(super) fn ecrire(&self, w: &mut Writer) {
         w.bytes(&[self.fatigue, self.moral, self.faim, self.soif, self.usure, self.experience, self.etat]);
         // Un bit par provision entamée, puis ce qui en reste.
         let entamees = self.provisions.iter().enumerate().filter(|(_, p)| **p < u8::MAX);
@@ -625,7 +625,7 @@ impl SanteVue {
         }
     }
 
-    fn lire(r: &mut Reader<'_>) -> Result<SanteVue> {
+    pub(super) fn lire(r: &mut Reader<'_>) -> Result<SanteVue> {
         let [fatigue, moral, faim, soif, usure, experience, etat] = r.bytes::<7>()?;
         let entamees = r.u8()?;
         if entamees >> PROVISIONS_VUES != 0 {
@@ -688,6 +688,46 @@ pub(super) const A_EMPLACEMENT: u8 = 0x10;
 /// Bits de la phase dans les drapeaux d'un aéronef.
 pub(super) const A_PHASE: u8 = 0x0F;
 
+impl EtatVehicule {
+    pub(super) fn ecrire(&self, w: &mut Writer) {
+        let etat = self.attelage as u8 | u8::from(self.sans_conducteur) << 2;
+        w.bytes(&[self.carburant, self.passagers, self.perte, etat]);
+    }
+
+    pub(super) fn lire(r: &mut Reader<'_>) -> Result<EtatVehicule> {
+        let [carburant, passagers, perte, etat] = r.bytes::<4>()?;
+        let attelage = match etat & !4 {
+            0 => Attelage::Libre,
+            1 => Attelage::Tracteur,
+            2 => Attelage::Remorque,
+            _ => return Err(Invalid),
+        };
+        Ok(EtatVehicule { carburant, passagers, perte, attelage, sans_conducteur: etat & 4 != 0 })
+    }
+}
+
+/// Munitions d'une unité qui a une arme au moins : les armes du type, dans l'ordre ; seules les premières, sans trou.
+pub(super) fn ecrire_munitions(w: &mut Writer, munitions: &[Option<u8>; ARMES_VUES], secondee: bool) {
+    let n = munitions.iter().take_while(|m| m.is_some()).count();
+    w.u8(n as u8 | if secondee { U_SECONDEE } else { 0 });
+    for m in munitions.iter().map_while(|m| *m) {
+        w.u8(m);
+    }
+}
+
+pub(super) fn lire_munitions(r: &mut Reader<'_>) -> Result<([Option<u8>; ARMES_VUES], bool)> {
+    let compte = r.u8()?;
+    let n = usize::from(compte & !U_SECONDEE);
+    if !(1..=ARMES_VUES).contains(&n) {
+        return Err(Invalid);
+    }
+    let mut munitions = [None; ARMES_VUES];
+    for m in munitions.iter_mut().take(n) {
+        *m = Some(r.u8()?);
+    }
+    Ok((munitions, compte & U_SECONDEE != 0))
+}
+
 impl Numerote for UniteVue {
     fn numero(&self) -> u32 {
         self.numero
@@ -698,9 +738,7 @@ impl Numerote for UniteVue {
         w.u8(self.cap);
         let but = if self.but.is_some() { 0x80 } else { 0 };
         let vehicule = if self.vehicule.is_some() { 0x40 } else { 0 };
-        // Munitions : les armes du type, dans l'ordre ; seules les premières, sans trou.
-        let n_mun = self.munitions.iter().take_while(|m| m.is_some()).count();
-        let munitions = if n_mun > 0 { U_MUNITIONS } else { 0 };
+        let munitions = if self.munitions[0].is_some() { U_MUNITIONS } else { 0 };
         let tourelle = if self.tourelle.is_some() { U_TOURELLE } else { 0 };
         let sante = if self.sante.is_some() { U_SANTE } else { 0 };
         w.u8(self.drapeaux | but | vehicule | munitions | tourelle | sante);
@@ -709,13 +747,10 @@ impl Numerote for UniteVue {
             w.pos(b);
         }
         if let Some(v) = self.vehicule {
-            w.bytes(&[v.carburant, v.passagers, v.perte, v.attelage as u8 | u8::from(v.sans_conducteur) << 2]);
+            v.ecrire(w);
         }
-        if n_mun > 0 {
-            w.u8(n_mun as u8 | if self.secondee { U_SECONDEE } else { 0 });
-            for m in self.munitions.iter().map_while(|m| *m) {
-                w.u8(m);
-            }
+        if munitions != 0 {
+            ecrire_munitions(w, &self.munitions, self.secondee);
         }
         if let Some(t) = self.tourelle {
             w.u8(t);
@@ -731,32 +766,8 @@ impl Numerote for UniteVue {
         }
         let tache = Tache::lire(r)?;
         let but = if d & 0x80 != 0 { Some(r.pos()?) } else { None };
-        let vehicule = if d & 0x40 != 0 {
-            let (carburant, passagers, perte) = (r.u8()?, r.u8()?, r.u8()?);
-            let etat = r.u8()?;
-            let attelage = match etat & !4 {
-                0 => Attelage::Libre,
-                1 => Attelage::Tracteur,
-                2 => Attelage::Remorque,
-                _ => return Err(Invalid),
-            };
-            Some(EtatVehicule { carburant, passagers, perte, attelage, sans_conducteur: etat & 4 != 0 })
-        } else {
-            None
-        };
-        let mut munitions = [None; ARMES_VUES];
-        let mut secondee = false;
-        if d & U_MUNITIONS != 0 {
-            let compte = r.u8()?;
-            secondee = compte & U_SECONDEE != 0;
-            let n = usize::from(compte & !U_SECONDEE);
-            if !(1..=ARMES_VUES).contains(&n) {
-                return Err(Invalid);
-            }
-            for m in munitions.iter_mut().take(n) {
-                *m = Some(r.u8()?);
-            }
-        }
+        let vehicule = if d & 0x40 != 0 { Some(EtatVehicule::lire(r)?) } else { None };
+        let (munitions, secondee) = if d & U_MUNITIONS != 0 { lire_munitions(r)? } else { ([None; ARMES_VUES], false) };
         let tourelle = if d & U_TOURELLE != 0 { Some(r.u8()?) } else { None };
         let sante = if d & U_SANTE != 0 { Some(SanteVue::lire(r)?) } else { None };
         let drapeaux = d & U_TOUS;

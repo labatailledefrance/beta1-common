@@ -82,12 +82,21 @@ impl Writer {
     }
     /// Position : tile + locale au 1/64 m (i16 × 2).
     pub fn pos(&mut self, p: Pos) {
-        let p = p.normalized();
+        let p = arrondie(p);
         self.tile(p.tile);
         for v in p.local {
-            self.i16((v * 64.0).round().clamp(-32_000.0, 31_999.0) as i16);
+            self.i16((v * PAR_METRE) as i16);
         }
     }
+}
+
+/// Pas de la grille des positions sur le fil, par mètre.
+pub const PAR_METRE: f32 = 64.0;
+
+/// `p` telle qu'on la relit une fois écrite par [`Writer::pos`].
+pub fn arrondie(p: Pos) -> Pos {
+    let p = p.normalized();
+    Pos { local: p.local.map(|v| (v * PAR_METRE).round().clamp(-32_000.0, 31_999.0) / PAR_METRE), ..p }
 }
 
 /// Entrée invalide.
@@ -231,7 +240,7 @@ impl<'a> Reader<'a> {
             if !(-32_000..=31_999).contains(&v) {
                 return Err(Invalid);
             }
-            *l = f32::from(v) / 64.0;
+            *l = f32::from(v) / PAR_METRE;
         }
         Ok(Pos { tile, local })
     }

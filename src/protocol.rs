@@ -16,9 +16,9 @@
 //! ([`ServerMessage::Densites`]) : la foule au-delà des zombies individuels.
 //!
 //! Avec l'état, les unités proches de la vue, les aéronefs et les tirs récents
-//! ([`ServerMessage::Unites`]) : ils sont peu nombreux, on les envoie
-//! entiers. Une unité à bord d'un aéronef n'est pas envoyée : l'aéronef
-//! compte ses passagers.
+//! ([`ServerMessage::Unites`]), en différences avec l'état précédent
+//! ([`Ecarts`]) : une unité immobile ne coûte rien. Une unité à bord d'un
+//! aéronef n'est pas envoyée : l'aéronef compte ses passagers.
 //!
 //! Au-delà, la population de **chaque tile** de la France : le client la
 //! calcule au départ depuis l'index national de la publication (habitants ×
@@ -90,6 +90,8 @@ pub use crate::geo::{cap_octet, cap_radians};
 
 mod unites;
 pub use unites::*;
+mod ecarts;
+pub use ecarts::*;
 mod dissuasion;
 pub use dissuasion::*;
 mod tiles;
@@ -355,18 +357,19 @@ pub enum ServerMessage {
         /// Tiles ; une tile absente n'a pas été envoyée (hors portée ou hors budget).
         tiles: Vec<DensiteTile>,
     },
-    /// Unités et aéronefs à moins de [`RAYON_UNITES`] de la vue, et tirs récents à moins de [`RAYON_TIRS`].
+    /// Unités et aéronefs à moins de [`RAYON_UNITES`] de la vue, et tirs récents à moins de [`RAYON_TIRS`]. Unités,
+    /// aéronefs, navires et trains en différences ([`Ecarts`]) avec le message `Unites` précédent du même client.
     Unites {
         /// Tick de ces positions.
         tick: u64,
-        /// Unités, numéros strictement croissants.
-        unites: Vec<UniteVue>,
-        /// Aéronefs, numéros strictement croissants.
-        aeronefs: Vec<AeronefVue>,
-        /// Navires, numéros strictement croissants.
-        navires: Vec<NavireVue>,
-        /// Trains, numéros strictement croissants.
-        trains: Vec<TrainVue>,
+        /// Unités.
+        unites: Ecarts<EcartUnite>,
+        /// Aéronefs.
+        aeronefs: Ecarts<AeronefVue>,
+        /// Navires.
+        navires: Ecarts<NavireVue>,
+        /// Trains.
+        trains: Ecarts<TrainVue>,
         /// Tirs depuis l'état précédent.
         tirs: Vec<TirVue>,
         /// Explosions depuis l'état précédent, à moins de [`RAYON_UNITES`].
@@ -376,8 +379,8 @@ pub enum ServerMessage {
         /// Plateformes de largage sous voile, numéros strictement croissants.
         plateformes: Vec<PlateformeVue>,
         /// Bâtiments occupés à moins de [`RAYON_UNITES`] de la vue, (tile, identifiant)
-        /// strictement croissants.
-        batiments: Vec<BatimentVue>,
+        /// strictement croissants ; `None` : les mêmes qu'au message précédent.
+        batiments: Option<Vec<BatimentVue>>,
     },
     /// Population des tiles : le niveau ([`niveau`]) de celles qui ne sont plus
     /// à ce que le client croit (départ, ou dernier compte reçu).
@@ -822,15 +825,15 @@ codec_enum!(ServerMessage {
     S_DENSITES => Densites { tick: U64, tiles: Liste<Lui, { usize::MAX }> },
     S_UNITES => Unites {
         tick: U64,
-        unites: Numerotes<MAX_UNITES_VUES>,
-        aeronefs: Numerotes<MAX_AERONEFS_VUS>,
-        navires: Numerotes<MAX_NAVIRES_VUS>,
-        trains: Numerotes<MAX_TRAINS_VUS>,
+        unites: EnEcarts<MAX_UNITES_VUES>,
+        aeronefs: EnEcarts<MAX_AERONEFS_VUS>,
+        navires: EnEcarts<MAX_NAVIRES_VUS>,
+        trains: EnEcarts<MAX_TRAINS_VUS>,
         tirs: Liste<Lui, MAX_TIRS_VUS>,
         explosions: Liste<Lui, MAX_EXPLOSIONS_VUES>,
         munitions: Numerotes<MAX_MUNITIONS_VUES>,
         plateformes: Numerotes<MAX_PLATEFORMES_VUES>,
-        batiments: Croissants<Lui, MAX_BATIMENTS_VUS>,
+        batiments: Peut<Croissants<Lui, MAX_BATIMENTS_VUS>>,
     },
     S_COMPTES => Comptes { tick: U64, tiles: Comptes },
     S_METEO => Meteo { tick: U64, meteo: Lui },
