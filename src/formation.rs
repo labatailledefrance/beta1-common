@@ -1,11 +1,12 @@
 //! Où se placent les hommes. L'éditeur de scénario montre les mêmes places que le serveur : une seule définition.
 //!
 //! - Un **groupe** (G-06) : l'ordre des cases de 2 m où le serveur pose ses membres, en anneaux carrés autour du
-//!   point, tourné avec le cap du groupe ([`cases`]).
+//!   point, tourné avec le cap du groupe ([`cases`]) ; ses hommes serrés, ses véhicules à leur écart ([`espacees`]).
 //! - Une **formation** (D-01) : le dispositif de ses subordonnées ([`dispositif`], [`deploiement`]), et tous les
 //!   groupes qu'elle pose, échelon par échelon ([`groupes`]).
 
 use crate::catalogue::{Catalogue, IdFormation, IdUnite};
+use crate::emprise::CASE;
 use crate::geo::{Pos, cap_radians};
 
 /// Cap du nord (1/256 de tour depuis l'est, sens direct) : la formation n'est pas tournée.
@@ -51,6 +52,30 @@ pub fn cases(cap: u8, rayon: i32) -> Vec<(i32, i32)> {
         }
     }
     v
+}
+
+/// Cases des membres d'un groupe autour de son point, dans l'ordre de commandement : à chacun la première de l'`ordre`
+/// ([`cases`]) qui est `libre` et à sa distance des autres. Deux membres gardent entre eux la moyenne de
+/// leurs `ecarts` (m) : les hommes restent ensemble, leur camion se gare à côté. S'arrête au premier qui ne tient pas.
+pub fn espacees(ordre: &[(i32, i32)], ecarts: &[f32], libre: impl Fn(i32, i32) -> bool) -> Vec<(i32, i32)> {
+    let mut places: Vec<(i32, i32)> = Vec::with_capacity(ecarts.len());
+    for ecart in ecarts {
+        let loin = |(i, j): (i32, i32), (a, b): (i32, i32), autre: f32| {
+            // En carré, sur des entiers : même réponse partout.
+            let d2 = ((i - a) * (i - a) + (j - b) * (j - b)) as f32 * CASE * CASE;
+            let e = (ecart + autre) / 2.0;
+            d2 > 0.0 && d2 >= e * e
+        };
+        let place = ordre
+            .iter()
+            .copied()
+            .find(|&c| libre(c.0, c.1) && places.iter().zip(ecarts).all(|(&p, &autre)| loin(c, p, autre)));
+        match place {
+            Some(c) => places.push(c),
+            None => break,
+        }
+    }
+    places
 }
 
 /// Largeur d'un rang du dispositif : trois subordonnées de front, les suivantes derrière (deux
@@ -129,6 +154,22 @@ mod tests {
         let v = cases(NORD, 2);
         assert_eq!(v.len(), 25);
         assert_eq!(v[..3], [(0, 0), (-1, -1), (1, -1)]);
+    }
+
+    #[test]
+    fn hommes_serres_camion_a_part() {
+        let partout = |_: i32, _: i32| true;
+        // Trois hommes et un camion : eux côte à côte, lui à 8,5 m au moins de chacun.
+        let v = espacees(&cases(NORD, 20), &[2.0, 2.0, 2.0, 15.0], partout);
+        assert_eq!(v[..3], cases(NORD, 1)[..3]);
+        let d = |a: (i32, i32), b: (i32, i32)| 2.0 * f64::from((a.0 - b.0).pow(2) + (a.1 - b.1).pow(2)).sqrt();
+        assert!(v[..3].iter().all(|&h| (8.5..15.0).contains(&d(h, v[3]))), "{v:?}");
+        // Des véhicules seuls : à leur écart.
+        let v = espacees(&cases(10, 50), &[15.0; 4], partout);
+        assert!((0..4).all(|i| (0..i).all(|j| d(v[i], v[j]) >= 15.0)));
+        // Une case prise se saute ; faute de place, il en manque.
+        assert_eq!(espacees(&cases(NORD, 3), &[2.0], |i, _| i > 0), [(1, -1)]);
+        assert_eq!(espacees(&cases(NORD, 3), &[2.0, 2.0], |i, j| (i, j) == (0, 0)).len(), 1);
     }
 
     #[test]

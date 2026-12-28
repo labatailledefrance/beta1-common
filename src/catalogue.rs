@@ -47,6 +47,7 @@ mod marche;
 mod metiers;
 mod navires;
 mod oceans;
+mod ouverture;
 mod ouvrages;
 mod recettes;
 mod sante;
@@ -85,6 +86,7 @@ pub use marche::ReglesMarche;
 pub use metiers::{Emploi, IdMetier, Metier};
 pub use navires::*;
 pub use oceans::{Jambe, LienMer, MAX_PASSAGES, Oceans, Passage, Porte};
+pub use ouverture::{ConsigneInitiale, Destinataire, OrdreInitial};
 pub use ouvrages::TypeOuvrage;
 pub use recettes::{Arrivages, Engin, EnginNeuf, IdRecette, Recette};
 pub use sante::*;
@@ -98,7 +100,7 @@ pub use vue::VueDeNuit;
 pub use crate::identifiant::identifiant_valide;
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 101;
+pub const FORMAT: u8 = 102;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Indice d'une ressource dans le catalogue.
@@ -334,6 +336,8 @@ pub struct Contenu {
     pub surcharges_batiments: Vec<SurchargeBatiments>,
     /// Charges limites écrites à la main, par pont croissant, sans doublon.
     pub charges_ponts: Vec<ChargePont>,
+    /// Commandements au-dessus des régiments, triés par identifiant ; l'indice est un [`IdCommandement`].
+    pub commandements: Vec<Commandement>,
     /// Régiments, triés par identifiant ; l'indice est un [`IdRegiment`].
     pub regiments: Vec<Regiment>,
     /// Modèles de formation, triés par identifiant ; l'indice est un [`IdFormation`].
@@ -904,6 +908,7 @@ fn encode(c: &Contenu) -> Vec<u8> {
     ecrire_objets(&mut w, &c.trains, |x: &TypeTrain| &x.id, |w, x| x.ecrire(w));
     ecrire_objets(&mut w, &c.constructions, |x: &TypeConstruction| &x.id, |w, x| x.ecrire(w, c));
     ecrire_objets(&mut w, &c.plans, |x: &Plan| &x.id, |w, x| x.ecrire(w, c));
+    ecrire_objets(&mut w, &c.commandements, |x: &Commandement| &x.id, |w, x| x.ecrire(w));
     ecrire_objets(&mut w, &c.regiments, |x: &Regiment| &x.id, |w, x| x.ecrire(w, c));
     ecrire_objets(&mut w, &c.formations, |x: &TypeFormation| &x.id, |w, x| x.ecrire(w, c));
     ecrire_objets(&mut w, &c.recettes, |x: &Recette| &x.id, |w, x| x.ecrire(w));
@@ -1099,6 +1104,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
         return Err(Invalid);
     }
     c.plans = liste(&mut r, usize::MAX, |x: &Plan| &x.id, |r, _, id| Plan::lire(r, &c, id))?;
+    c.commandements = lire_commandements(&mut r)?;
     c.regiments = liste(&mut r, u16::MAX as usize, |x: &Regiment| &x.id, |r, _, id| Regiment::lire(r, &c, id))?;
     // Une remise en état réservée à des régiments du catalogue.
     if c.constructions.iter().flat_map(|t| &t.regiments).any(|x| x.0 as usize >= c.regiments.len()) {

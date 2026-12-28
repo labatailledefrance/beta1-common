@@ -4,27 +4,32 @@ use beta1_common::assise::Assise;
 use beta1_common::catalogue::{
     Abri, Acces, AeronefInitial, ArmeDeBord, ArmeNucleaire, ArmeServie, Arrivages, Atelier, Balistique, Bassin,
     BatimentAjoute, BatimentDesigne, Batiments, CanonNaval, Cargaison, Catalogue, Categorie, Charge, ChargePont,
-    Chargement, Chute, ClasseBatiment, ClasseItineraire, ConstructionInitiale, Contenance, Contenu, Depannage,
-    DepotInitial, Dotation, Echelon, Eclairage, Eclats, Ecopage, Ejection, Electrique, ElementFormation, ElementPlan,
-    Elingue, Emballages, Emplacement, Emploi, Engin, EnginNeuf, Entretien, Escale, Essence, Extinction, Fleuve,
-    FormationInitiale, Fret, Fusee, Gabarit, GroupeElectrogene, GroupeInitial, Groupes, Heliportage, Hopital,
-    IdAeronef, IdArme, IdBombe, IdCombustible, IdConstruction, IdFormation, IdItineraire, IdMetier, IdNavire,
-    IdRecette, IdRegiment, IdRessource, IdTrain, IdUnite, IdZombie, Instruction, Inventaire, Journee,
-    LONGUEUR_VOITURE_MAX, LargageEau, LargageFret, LienMer, LieuInitial, Logement, MAX_EFFECTIF_FORMATION,
-    MAX_EQUIPAGE, MAX_POCHES, Mecanicien, Metier, ModeleEpave, Motorisation, MunitionArme, NavireInitial, Obstacle,
-    Oceans, Ouvert, PartEssence, Passage, Plan, Plateau, PocheInitiale, PontDuGenie, PontEnvol, Porte, Poste,
-    Propulsion, Provisions, Ravitailleur, RavitailleurEnVol, Recette, Redemarrage, Regiment, ReglesBatiments,
-    ReglesColons, ReglesCrateres, ReglesEaux, ReglesEpaves, ReglesFeu, ReglesGravats, ReglesMarche, ReglesSante,
-    Remise, RemiseEnRoute, Reparation, Repas, RoleConstruction, Saut, Scenario, SiteInitial, SnleInitial, Solidite,
-    SousEtage, SouteVehicules, StocksLieux, SurchargeBatiments, SurchargeMaree, Terrassement, Textes, TirIndirect,
-    Traitement, TraitementEau, Travaux, Treuil, TronconDePiste, TypeAeronef, TypeArme, TypeBombe, TypeCombustible,
-    TypeConstruction, TypeConteneur, TypeEmballage, TypeEssence, TypeFormation, TypeLieu, TypeNavire, TypeOuvrage,
-    TypePeuplement, TypeRessource, TypeTrain, TypeUnite, TypeZombie, UniteCompte, VoilureFixe, Voiture, VueDeNuit,
+    Chargement, Chute, ClasseBatiment, ClasseItineraire, Commandement, ConsigneInitiale, ConstructionInitiale,
+    Contenance, Contenu, Depannage, DepotInitial, Destinataire, Dotation, Echelon, Eclairage, Eclats, Ecopage,
+    Ejection, Electrique, ElementFormation, ElementPlan, Elingue, Emballages, Emplacement, Emploi, Engin, EnginNeuf,
+    Entretien, Escale, Essence, Extinction, Fleuve, FormationInitiale, Fret, Fusee, Gabarit, GroupeElectrogene,
+    GroupeInitial, Groupes, Heliportage, Hopital, IdAeronef, IdArme, IdBombe, IdCombustible, IdCommandement,
+    IdConstruction, IdFormation, IdItineraire, IdMetier, IdNavire, IdRecette, IdRegiment, IdRessource, IdTrain,
+    IdUnite, IdZombie, Instruction, Inventaire, Journee, LONGUEUR_VOITURE_MAX, LargageEau, LargageFret, LienMer,
+    LieuInitial, Logement, MAX_EFFECTIF_FORMATION, MAX_EQUIPAGE, MAX_POCHES, Mecanicien, Metier, ModeleEpave,
+    Motorisation, MunitionArme, NavireInitial, Obstacle, Oceans, OrdreInitial, Ouvert, PartEssence, Passage, Plan,
+    Plateau, PocheInitiale, PontDuGenie, PontEnvol, Porte, Poste, Propulsion, Provisions, Ravitailleur,
+    RavitailleurEnVol, Recette, Redemarrage, Regiment, ReglesBatiments, ReglesColons, ReglesCrateres, ReglesEaux,
+    ReglesEpaves, ReglesFeu, ReglesGravats, ReglesMarche, ReglesSante, Remise, RemiseEnRoute, Reparation, Repas,
+    RoleConstruction, Saut, Scenario, SiteInitial, SnleInitial, Solidite, SousEtage, SouteVehicules, StocksLieux,
+    SurchargeBatiments, SurchargeMaree, Terrassement, Textes, TirIndirect, Traitement, TraitementEau, Travaux, Treuil,
+    TronconDePiste, TypeAeronef, TypeArme, TypeBombe, TypeCombustible, TypeConstruction, TypeConteneur, TypeEmballage,
+    TypeEssence, TypeFormation, TypeLieu, TypeNavire, TypeOuvrage, TypePeuplement, TypeRessource, TypeTrain, TypeUnite,
+    TypeZombie, UniteCompte, VoilureFixe, Voiture, VueDeNuit,
 };
 use beta1_common::emprise::{Emprise, genent};
 use beta1_common::geo::{Pos, TileId};
 use beta1_common::geodesie::Geo;
 use beta1_common::lieux::{Lieu, Lieux};
+use beta1_common::protocol::{Consigne, Parcours};
+
+/// Où vont les ordres du départ.
+const OUVERTURE: Pos = Pos { tile: TileId { ix: 146, iy: 6839 }, local: [20.0, 8.0] };
 
 const YEUX: VueDeNuit = VueDeNuit { noire: 50.0, pleine_lune: 150.0 };
 
@@ -301,6 +306,7 @@ fn contenu() -> Contenu {
                     rayon_degage: 200.0,
                     regiment: Some(IdRegiment(0)),
                     navire: None,
+                    places: vec![(Pos { tile: TileId { ix: 146, iy: 6839 }, local: [110.0, 4.5] }, 12)],
                 },
                 FormationInitiale {
                     modele: IdFormation(0),
@@ -309,6 +315,25 @@ fn contenu() -> Contenu {
                     rayon_degage: 0.0,
                     regiment: None,
                     navire: Some(0),
+                    places: vec![],
+                },
+            ],
+            // Le groupe naval est du régiment ; une garde, une navette, un site de corps, un circuit.
+            regiments_constitues: vec![Some(IdRegiment(0))],
+            ordres: vec![
+                OrdreInitial { qui: Destinataire::Groupe(0), consigne: ConsigneInitiale::Poster(OUVERTURE) },
+                OrdreInitial {
+                    qui: Destinataire::Formation(1),
+                    consigne: ConsigneInitiale::Navette { de: OUVERTURE, ressource: IdRessource(1), vers: OUVERTURE },
+                },
+                OrdreInitial { qui: Destinataire::Constitue(0), consigne: ConsigneInitiale::TraiterCorps(OUVERTURE) },
+                OrdreInitial { qui: Destinataire::Place(0, 0), consigne: ConsigneInitiale::Poster(OUVERTURE) },
+                OrdreInitial {
+                    qui: Destinataire::Formation(0),
+                    consigne: ConsigneInitiale::Telle(Consigne::Parcourir(Parcours {
+                        points: vec![OUVERTURE, Pos { local: [40.0, 0.0], ..OUVERTURE }],
+                        boucle: true,
+                    })),
                 },
             ],
             navires: vec![
@@ -1036,7 +1061,16 @@ fn contenu() -> Contenu {
             ChargePont { pont: 23_279_418, charge_t: 4 },
             ChargePont { pont: 83_297_306, charge_t: 120 },
         ],
-        regiments: vec![Regiment { id: "legion-2e-rei".into(), moral: 0.5, debandade: 0.25 }],
+        commandements: vec![
+            Commandement { id: "blb-6".into(), parent: Some(IdCommandement(1)), rang: 2 },
+            Commandement { id: "terre".into(), parent: None, rang: 0 },
+        ],
+        regiments: vec![Regiment {
+            id: "legion-2e-rei".into(),
+            moral: 0.5,
+            debandade: 0.25,
+            commandement: Some(IdCommandement(0)),
+        }],
         // Compagnie : un chef, trois sections de trois groupes de trois (28 unités).
         formations: vec![
             TypeFormation {
@@ -1725,7 +1759,18 @@ fn refus() {
         |c| c.unites[0].reaffectation = Some(IdUnite(9)),
         |c| c.regiments[0].moral = 1.5,
         |c| c.regiments[0].debandade = -0.1,
-        |c| c.regiments.push(Regiment { id: "a".into(), moral: 1.0, debandade: 1.0 }),
+        |c| c.regiments.push(Regiment { id: "a".into(), moral: 1.0, debandade: 1.0, commandement: None }),
+        |c| c.regiments[0].commandement = Some(IdCommandement(2)),
+        // Commandements : hors de la liste, ou en rond.
+        |c| c.commandements[1].parent = Some(IdCommandement(2)),
+        |c| c.commandements[1].parent = Some(IdCommandement(1)),
+        |c| c.commandements[1].parent = Some(IdCommandement(0)),
+        // Ordres du départ : à qui n'est pas posé, ou qui ne vise pas que des points ; un régiment de trop.
+        |c| c.scenarios[0].ordres[0].qui = Destinataire::Groupe(2),
+        |c| c.scenarios[0].ordres[0].consigne = ConsigneInitiale::Telle(Consigne::Tenir),
+        |c| c.scenarios[0].ordres[2].qui = Destinataire::Constitue(9),
+        |c| c.scenarios[0].ordres[3].qui = Destinataire::Place(0, 1),
+        |c| c.scenarios[0].regiments_constitues = vec![None; 9],
         |c| c.scenarios[0].groupes[0].regiment = Some(IdRegiment(1)),
         |c| c.constructions[1].hopital = Some(Hopital { lits: 0, rayon: 10.0 }),
         |c| c.constructions[1].hopital = Some(Hopital { lits: 2, rayon: 0.0 }),
