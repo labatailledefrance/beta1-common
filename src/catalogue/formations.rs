@@ -1,15 +1,34 @@
-//! Régiments et modèles de formations (D-01).
+//! Commandements, régiments et modèles de formations (D-01).
 
 use super::feu::{ecrire_option, lire_option};
 #[allow(unused_imports)]
 use super::*;
 
+/// Indice d'un commandement dans le catalogue.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct IdCommandement(pub u16);
+
+/// Tout ce qui est au-dessus du régiment : brigade, division, corps, commandement, armée. Il range l'organigramme du jeu
+/// comme celui des armées, sans se commander.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Commandement {
+    /// Identifiant.
+    pub id: String,
+    /// Celui dont il dépend ; `None` : au sommet.
+    pub parent: Option<IdCommandement>,
+    /// Sa place parmi ceux qui dépendent du même, le plus petit d'abord.
+    pub rang: u16,
+}
+
+/// Commandements les uns au-dessus des autres au plus.
+pub const MAX_CHAINE_COMMANDEMENT: usize = 16;
+
 /// Indice d'un régiment dans le catalogue.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct IdRegiment(pub u16);
 
-/// Régiment et ses traits (SYSTEMES, traits de régiment) : ils modifient le comportement
-/// de ses soldats. Premier exemple : la Légion étrangère, qui résiste à la débandade.
+/// Régiment, ou toute unité de ce rang (escadron de chasse, flottille, force navale), et ses traits (SYSTEMES, traits de
+/// régiment) : ils modifient le comportement de ses soldats. Premier exemple : la Légion étrangère, qui résiste à la débandade.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Regiment {
     /// Identifiant.
@@ -18,6 +37,8 @@ pub struct Regiment {
     pub moral: f32,
     /// Facteur du seuil de débandade, dans [0, 1] (0 : il ne se débande jamais).
     pub debandade: f32,
+    /// Commandement dont il dépend (sa brigade).
+    pub commandement: Option<IdCommandement>,
 }
 
 /// Indice d'un modèle de formation dans le catalogue.
@@ -102,10 +123,54 @@ pub(super) fn tous(c: &Contenu, id: IdFormation, test: fn(&TypeUnite) -> bool) -
 }
 
 impl Catalogue {
+    /// Commandements, triés par identifiant.
+    pub fn commandements(&self) -> &[Commandement] {
+        &self.contenu.commandements
+    }
+
+    /// Commandement ; l'indice vient du catalogue lui-même.
+    pub fn commandement(&self, id: IdCommandement) -> Option<&Commandement> {
+        self.contenu.commandements.get(usize::from(id.0))
+    }
+
     /// La formation `id` se lève parmi les colons (A-18) : ses membres sont tous des civils, ceux de ses
     /// subordonnées compris.
     pub fn civile(&self, id: IdFormation) -> bool {
         tous(&self.contenu, id, |t| t.civil)
+    }
+}
+
+/// Lit les commandements, dont les chaînes sont finies.
+pub(super) fn lire_commandements(r: &mut Reader<'_>) -> Result<Vec<Commandement>> {
+    let v = liste(r, usize::from(u16::MAX), |x: &Commandement| &x.id, Commandement::lire)?;
+    if chaines_finies(&v) { Ok(v) } else { Err(Invalid) }
+}
+
+/// Les commandements forment des arbres : chaque chaîne finit, en [`MAX_CHAINE_COMMANDEMENT`] échelons au plus.
+fn chaines_finies(v: &[Commandement]) -> bool {
+    let parent = |k: usize| v.get(k).map(|x| x.parent.map(|p| usize::from(p.0)));
+    (0..v.len()).all(|k| {
+        let mut ici = Some(k);
+        for _ in 0..MAX_CHAINE_COMMANDEMENT {
+            let Some(x) = ici else { break };
+            let Some(p) = parent(x) else { return false };
+            ici = p;
+        }
+        ici.is_none()
+    })
+}
+
+impl Commandement {
+    /// Écrit l'objet, après son identifiant.
+    pub(super) fn ecrire(&self, w: &mut Writer) {
+        ecrire_option(w, self.parent.as_ref(), |p, w| w.u16(p.0));
+        w.u16(self.rang);
+    }
+
+    /// Lit l'objet d'identifiant `id`, après son identifiant ; son parent peut venir après lui ([`chaines_finies`]).
+    pub(super) fn lire(r: &mut Reader<'_>, _: &[Commandement], id: String) -> Result<Commandement> {
+        let parent = lire_option(r, |r| r.u16().map(IdCommandement))?;
+        Ok(Commandement { id, parent, rang: r.u16()? })
     }
 }
 
@@ -114,15 +179,20 @@ impl Regiment {
     pub(super) fn ecrire(&self, w: &mut Writer, _: &Contenu) {
         w.f32(self.moral);
         w.f32(self.debandade);
+        ecrire_option(w, self.commandement.as_ref(), |x, w| w.u16(x.0));
     }
 
     /// Lit l'objet d'identifiant `id`, après son identifiant ; il désigne des objets déjà lus.
-    pub(super) fn lire(r: &mut Reader<'_>, _: &Contenu, id: String) -> Result<Regiment> {
+    pub(super) fn lire(r: &mut Reader<'_>, c: &Contenu, id: String) -> Result<Regiment> {
         let (moral, debandade) = (fini(r)?, fini(r)?);
         if !(0.0..=1.0).contains(&moral) || !(0.0..=1.0).contains(&debandade) {
             return Err(Invalid);
         }
-        Ok(Regiment { id, moral, debandade })
+        let commandement = lire_option(r, |r| r.u16().map(IdCommandement))?;
+        if commandement.is_some_and(|x| usize::from(x.0) >= c.commandements.len()) {
+            return Err(Invalid);
+        }
+        Ok(Regiment { id, moral, debandade, commandement })
     }
 }
 

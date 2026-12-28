@@ -190,6 +190,11 @@ pub struct Scenario {
     pub aeronefs: Vec<AeronefInitial>,
     /// Navires placés au départ, un porteur avant ce qu'il porte.
     pub navires: Vec<NavireInitial>,
+    /// Régiment de chaque groupe naval et de chaque patrouille, par rang ([`Scenario::constitues`]) : il les nomme et les
+    /// range dans l'organigramme. Les derniers peuvent manquer.
+    pub regiments_constitues: Vec<Option<IdRegiment>>,
+    /// Ordres donnés au départ, dans l'ordre du fichier.
+    pub ordres: Vec<OrdreInitial>,
     /// Dépôts placés au départ.
     pub depots: Vec<DepotInitial>,
     /// Constructions bâties au départ, dans l'ordre du fichier (un élément empilé après celui du dessous).
@@ -242,6 +247,9 @@ pub struct FormationInitiale {
     pub regiment: Option<IdRegiment>,
     /// À bord de ce navire au départ (indice dans les navires du scénario).
     pub navire: Option<u16>,
+    /// Position et cap de chacun de ses groupes, dans l'ordre où elle les pose ([`crate::formation::groupes`]) ; ceux qui
+    /// n'y sont pas ont leur place du dispositif.
+    pub places: Vec<(Pos, u8)>,
 }
 
 /// Fret d'un véhicule ou d'un aéronef : absent, ou charge utile, volume, citerne et débit.
@@ -302,13 +310,7 @@ impl Scenario {
             for m in &g.membres {
                 w.u16(m.0);
             }
-            match g.regiment {
-                None => w.u8(0),
-                Some(x) => {
-                    w.u8(1);
-                    w.u16(x.0);
-                }
-            }
+            feu::ecrire_option(w, g.regiment.as_ref(), |x, w| w.u16(x.0));
             ecrire_navire(w, g.navire);
         }
         w.varint(self.navires.len() as u64);
@@ -329,14 +331,13 @@ impl Scenario {
             w.pos(f.position);
             w.u8(f.cap);
             w.f32(f.rayon_degage);
-            match f.regiment {
-                None => w.u8(0),
-                Some(x) => {
-                    w.u8(1);
-                    w.u16(x.0);
-                }
-            }
+            feu::ecrire_option(w, f.regiment.as_ref(), |x, w| w.u16(x.0));
             ecrire_navire(w, f.navire);
+            w.varint(f.places.len() as u64);
+            for (p, cap) in &f.places {
+                w.pos(*p);
+                w.u8(*cap);
+            }
         }
         w.varint(self.aeronefs.len() as u64);
         for a in &self.aeronefs {
@@ -348,6 +349,14 @@ impl Scenario {
             w.u8(a.chargement);
             ecrire_navire(w, a.pont);
             ecrire_navire(w, a.groupe);
+        }
+        w.varint(self.regiments_constitues.len() as u64);
+        for x in &self.regiments_constitues {
+            feu::ecrire_option(w, x.as_ref(), |x, w| w.u16(x.0));
+        }
+        w.varint(self.ordres.len() as u64);
+        for x in &self.ordres {
+            x.ecrire(w);
         }
         w.varint(self.depots.len() as u64);
         for d in &self.depots {
@@ -454,7 +463,14 @@ impl Scenario {
         }
         let formations = lire_formations(r, c, &navires)?;
         let aeronefs = lire_aeronefs(r, c, &navires)?;
-        constitues(&navires, &aeronefs).ok_or(Invalid)?;
+        let constitues = constitues(&navires, &aeronefs).ok_or(Invalid)?.len();
+        let n = r.count()?;
+        if n > constitues {
+            return Err(Invalid);
+        }
+        let regiments_constitues = lire_n(r, n, |r| lire_regiment(r, c))?;
+        let n = r.count()?;
+        let ordres = lire_n(r, n, |r| OrdreInitial::lire(r, c, (groupes.len(), &formations, constitues)))?;
         let depots = lire_depots(r, c)?;
         let constructions = lire_constructions(r, c)?;
         let stocks_lieux = lire_stocks_lieux(r, c)?;
@@ -499,6 +515,8 @@ impl Scenario {
             formations,
             aeronefs,
             navires,
+            regiments_constitues,
+            ordres,
             depots,
             constructions,
             stocks_lieux,
@@ -543,6 +561,12 @@ fn compte_court(r: &mut Reader<'_>) -> Result<usize> {
     Some(usize::from(r.u8()?)).filter(|n| *n <= MAX_POCHES).ok_or(Invalid)
 }
 
+/// Régiment d'un scénario, s'il y en a un.
+fn lire_regiment(r: &mut Reader<'_>, c: &Contenu) -> Result<Option<IdRegiment>> {
+    let x = feu::lire_option(r, |r| r.u16().map(IdRegiment))?;
+    if x.is_some_and(|x| usize::from(x.0) >= c.regiments.len()) { Err(Invalid) } else { Ok(x) }
+}
+
 /// Lit les groupes d'un scénario.
 fn lire_groupes(r: &mut Reader<'_>, c: &Contenu) -> Result<Vec<GroupeInitial>> {
     let mut groupes: Vec<GroupeInitial> = Vec::new();
@@ -565,17 +589,7 @@ fn lire_groupes(r: &mut Reader<'_>, c: &Contenu) -> Result<Vec<GroupeInitial>> {
         if membres.is_empty() {
             return Err(Invalid);
         }
-        let regiment = match r.u8()? {
-            0 => None,
-            1 => {
-                let x = IdRegiment(r.u16()?);
-                if x.0 as usize >= c.regiments.len() {
-                    return Err(Invalid);
-                }
-                Some(x)
-            }
-            _ => return Err(Invalid),
-        };
+        let regiment = lire_regiment(r, c)?;
         let navire = lire_navire(r)?;
         groupes.push(GroupeInitial { position, cap, membres, rayon_degage, regiment, navire });
     }
@@ -631,22 +645,14 @@ fn lire_formations(r: &mut Reader<'_>, c: &Contenu, navires: &[NavireInitial]) -
         if rayon_degage < 0.0 || modele.0 as usize >= c.formations.len() {
             return Err(Invalid);
         }
-        let regiment = match r.u8()? {
-            0 => None,
-            1 => {
-                let x = IdRegiment(r.u16()?);
-                if x.0 as usize >= c.regiments.len() {
-                    return Err(Invalid);
-                }
-                Some(x)
-            }
-            _ => return Err(Invalid),
-        };
+        let regiment = lire_regiment(r, c)?;
         let navire = lire_navire(r)?;
         if navire.is_some_and(|n| usize::from(n) >= navires.len()) {
             return Err(Invalid);
         }
-        formations.push(FormationInitiale { modele, position, cap, rayon_degage, regiment, navire });
+        let n = r.count()?;
+        let places = lire_n(r, n, |r| Ok((r.pos()?, r.u8()?)))?;
+        formations.push(FormationInitiale { modele, position, cap, rayon_degage, regiment, navire, places });
     }
     Ok(formations)
 }
