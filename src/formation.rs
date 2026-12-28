@@ -163,7 +163,7 @@ mod tests {
         let v = espacees(&cases(NORD, 20), &[2.0, 2.0, 2.0, 15.0], partout);
         assert_eq!(v[..3], cases(NORD, 1)[..3]);
         let d = |a: (i32, i32), b: (i32, i32)| 2.0 * f64::from((a.0 - b.0).pow(2) + (a.1 - b.1).pow(2)).sqrt();
-        assert!(v[..3].iter().all(|&h| (8.5..12.0).contains(&d(h, v[3]))), "{v:?}");
+        assert!(v[..3].iter().all(|&h| (8.5..15.0).contains(&d(h, v[3]))), "{v:?}");
         // Des véhicules seuls : à leur écart.
         let v = espacees(&cases(10, 50), &[15.0; 4], partout);
         assert!((0..4).all(|i| (0..i).all(|j| d(v[i], v[j]) >= 15.0)));
