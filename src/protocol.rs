@@ -118,6 +118,8 @@ mod liaison;
 pub use liaison::*;
 mod recherche;
 pub use recherche::*;
+mod tir;
+pub use tir::*;
 mod trains;
 pub use trains::*;
 mod transports;
@@ -665,6 +667,12 @@ pub enum ServerMessage {
         /// Épaves, numéros strictement croissants, [`MAX_EPAVES`] au plus.
         epaves: Vec<EpaveVue>,
     },
+    /// Consignes de tir (D-02), partout dans le monde ; à la connexion puis quand l'une d'elles change : remplace les
+    /// précédentes. Qui n'y est pas a celle par défaut.
+    ConsignesTir {
+        /// Ceux qui en ont une autre, par consigne, [`MAX_CONSIGNES_TIR`] groupes au plus.
+        groupes: Vec<ConsigneTirVue>,
+    },
     /// Ce que le lien de ce client supporte (H-05), quand cela change ; [`NiveauLiaison::Libre`] à la connexion.
     Liaison {
         /// Niveau.
@@ -748,6 +756,7 @@ const S_PASSANTS: u8 = 41;
 const S_LIAISON: u8 = 42;
 const S_TRANSPORTS: u8 = 43;
 const S_EPAVES: u8 = 44;
+const S_CONSIGNES_TIR: u8 = 45;
 /// Zones de projection valides (bits de [`Depart::zones`]).
 const ZONES_VALIDES: u8 = (1 << crate::geo::ZONES.len()) - 1;
 
@@ -886,6 +895,7 @@ codec_enum!(ServerMessage {
     S_LIAISON => Liaison { niveau: Lui },
     S_TRANSPORTS => Transports { tick: U64, transports: Lui },
     S_EPAVES => Epaves { epaves: Numerotes<MAX_EPAVES> },
+    S_CONSIGNES_TIR => ConsignesTir { groupes: Liste<Lui, MAX_CONSIGNES_TIR> },
 });
 
 /// Réponse du serveur au premier message d'un client ; `heure` : heure UTC du

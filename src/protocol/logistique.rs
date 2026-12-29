@@ -330,6 +330,9 @@ pub enum GenreAlerte {
     /// Un souffle ou le feu a avarié l'aéronef (G-05) : une fois posé, il ne redécolle que pour rejoindre une base, où on
     /// le répare ; ou il est détruit, et il n'en reste qu'une épave.
     AeronefAvarie = 48,
+    /// Le groupe est au combat ([`GenreAlerte::Attaquee`]) alors que son chef a pour consigne de ne pas tirer (D-02) : il ne
+    /// se défend qu'au contact.
+    FeuRetenu = 49,
 }
 
 /// Priorité d'une alerte (D-04) : la plus haute se montre d'abord, et s'envoie quand elles sont trop.
@@ -345,7 +348,7 @@ pub enum Priorite {
 
 impl GenreAlerte {
     /// Tous les genres, dans l'ordre de leur code.
-    pub const TOUS: [GenreAlerte; 49] = [
+    pub const TOUS: [GenreAlerte; 50] = [
         GenreAlerte::MunitionsBasses,
         GenreAlerte::CarburantBas,
         GenreAlerte::PisteBloquee,
@@ -395,6 +398,7 @@ impl GenreAlerte {
         GenreAlerte::ColonsEnAttente,
         GenreAlerte::NavireAvarie,
         GenreAlerte::AeronefAvarie,
+        GenreAlerte::FeuRetenu,
     ];
 
     /// Elle concerne une construction : [`AlerteVue::unite`] en est le numéro.
@@ -441,6 +445,7 @@ impl GenreAlerte {
             GenreAlerte::Vote
             | GenreAlerte::ExplosionNucleaire
             | GenreAlerte::Attaquee
+            | GenreAlerte::FeuRetenu
             | GenreAlerte::BlesseGrave
             | GenreAlerte::Debandade
             | GenreAlerte::Maree
