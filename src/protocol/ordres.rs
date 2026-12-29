@@ -691,6 +691,9 @@ pub enum Consigne {
     /// à bord. Déjà chargé, il commence par décharger. Un train de fret fait de même d'une gare à l'autre. Les autres
     /// l'ignorent.
     Fret(Liaison),
+    /// Régler la consigne de tir (D-02) : ceux qui la reçoivent la gardent, et continuent ce qu'ils faisaient. Donnée à
+    /// une formation, elle va à toutes ses unités, à l'ordre propre ou non.
+    Tirer(ConsigneTir),
 }
 
 impl Consigne {
@@ -751,6 +754,7 @@ impl Consigne {
             Consigne::Instruire { .. } => CONSIGNE_INSTRUIRE,
             Consigne::Produire { .. } => CONSIGNE_PRODUIRE,
             Consigne::Fret(_) => CONSIGNE_FRET,
+            Consigne::Tirer(_) => CONSIGNE_TIRER,
         }
     }
 
@@ -899,8 +903,11 @@ pub const CONSIGNE_REMBARQUER: u8 = 39;
 /// Genre de [`Consigne::Reprendre`].
 pub const CONSIGNE_REPRENDRE: u8 = 40;
 
+/// Genre de [`Consigne::Tirer`].
+pub const CONSIGNE_TIRER: u8 = 41;
+
 /// Le plus grand genre d'une consigne : une formation peut avoir reçu n'importe laquelle.
-pub const CONSIGNE_DERNIERE: u8 = CONSIGNE_REPRENDRE;
+pub const CONSIGNE_DERNIERE: u8 = CONSIGNE_TIRER;
 
 pub(super) const VERS_DEPOT: u8 = 0;
 
@@ -1085,6 +1092,7 @@ impl Codec for Consigne {
                 w.varint(u64::from(*rang));
                 Peut::<U16>::ecrire(w, recette);
             }
+            Consigne::Tirer(c) => c.ecrire(w),
             Consigne::Fret(liaison) => liaison.ecrire(w),
         }
     }
@@ -1151,6 +1159,7 @@ impl Codec for Consigne {
                 Consigne::Charger { depot, ressource, quantite, vers, navette }
             }
             CONSIGNE_DETACHER => Consigne::Detacher,
+            CONSIGNE_TIRER => Consigne::Tirer(ConsigneTir::lire(r)?),
             CONSIGNE_RATTACHER => Consigne::Rattacher { formation: Varint::lire(r)? },
             CONSIGNE_TRANSBORDER => Consigne::Transborder { navire: Varint::lire(r)?, plage: r.pos()? },
             CONSIGNE_REMBARQUER => Consigne::Rembarquer { navire: Varint::lire(r)?, plage: r.pos()? },

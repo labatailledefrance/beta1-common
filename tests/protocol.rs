@@ -1196,6 +1196,41 @@ fn epaves_d_aeronefs() {
     assert!(lue(MAX_EPAVES) && !lue(MAX_EPAVES + 1));
 }
 
+/// Consignes de tir (D-02) : l'ordre qui les règle, et ce que le client en reçoit.
+#[test]
+fn consignes_de_tir() {
+    use beta1_common::protocol::{
+        Consigne, ConsigneTir, ConsigneTirVue, MAX_CONSIGNES_TIR, ModeTir, PORTEES_TIR, Plages,
+    };
+    let ordre = |consigne| ClientMessage::OrdreFormation { formation: 3, consigne: Consigne::Tirer(consigne) };
+    for mode in ModeTir::TOUS {
+        for portee in [None, Some(*PORTEES_TIR.start()), Some(300), Some(*PORTEES_TIR.end())] {
+            let m = ordre(ConsigneTir { mode, portee });
+            let b = m.encode();
+            assert_eq!(ClientMessage::decode(&b), Ok(m));
+            assert!((0..b.len()).all(|n| ClientMessage::decode(&b[..n]).is_err()));
+        }
+    }
+    // Hors des bornes : refusée.
+    for portee in [0, PORTEES_TIR.start() - 1, PORTEES_TIR.end() + 1] {
+        let m = ordre(ConsigneTir { mode: ModeTir::Libre, portee: Some(portee) });
+        assert!(ClientMessage::decode(&m.encode()).is_err(), "{portee} m");
+    }
+    let g = |mode, unites: &[u32]| ConsigneTirVue {
+        consigne: ConsigneTir { mode, portee: None },
+        unites: Plages::depuis(unites.iter().copied()),
+    };
+    let lu = |groupes| {
+        let m = ServerMessage::ConsignesTir { groupes };
+        ServerMessage::decode(&m.encode()).is_ok_and(|x| x == m)
+    };
+    assert!(lu(vec![]) && lu(vec![g(ModeTir::Riposte, &[1, 2, 3, 70_000]), g(ModeTir::CessezLeFeu, &[4])]));
+    assert!(!lu(vec![g(ModeTir::Libre, &[1])]), "la consigne par défaut ne s'envoie pas");
+    assert!(!lu(vec![g(ModeTir::Riposte, &[])]), "personne");
+    let trop = vec![g(ModeTir::Riposte, &[1]); MAX_CONSIGNES_TIR + 1];
+    assert!(lu(trop[1..].to_vec()) && !lu(trop));
+}
+
 #[test]
 fn meteo_stricte() {
     let b = ServerMessage::Meteo { tick: 1, meteo: MeteoLocale::CALME }.encode();
