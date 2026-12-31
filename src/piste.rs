@@ -22,6 +22,8 @@ use crate::tile::sections::{Geometry, Place, Ring};
 
 mod axe;
 pub mod sommaire;
+mod vue;
+pub use vue::*;
 
 /// Une piste en dur plus courte que cela n'en est pas une (m) : bretelle, aire.
 pub const LONGUEUR_MIN: f32 = 100.0;

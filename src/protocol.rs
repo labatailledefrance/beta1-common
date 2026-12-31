@@ -93,6 +93,7 @@ use crate::codec::format::*;
 use crate::codec::{Codec, Format, Invalid, Reader, Result, Writer, codec_enum, codec_struct};
 use crate::geo::{Pos, TERRITOIRES, TileId};
 pub use crate::geo::{cap_octet, cap_radians};
+pub use crate::piste::{MAX_PISTES, PisteVue, RefusVol};
 
 mod unites;
 pub use unites::*;
@@ -116,8 +117,6 @@ mod paroles;
 pub use paroles::*;
 mod passants;
 pub use passants::*;
-mod pistes;
-pub use pistes::*;
 mod production;
 pub use production::*;
 mod haute_mer;

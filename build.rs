@@ -12,13 +12,14 @@
 use std::fs;
 use std::path::Path;
 
-const SOURCES: [&str; 8] = [
+const SOURCES: [&str; 9] = [
     "src/affichage.rs",
     "src/catalogue.rs",
     "src/codec.rs",
     "src/epaves.rs",
     "src/geo.rs",
     "src/geodesie.rs",
+    "src/piste/vue.rs",
     "src/protocol.rs",
     "src/surcharges.rs",
 ];

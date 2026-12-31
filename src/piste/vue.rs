@@ -4,13 +4,13 @@
 //! envoie toutes, partout dans le monde : le joueur les choisit sur la carte et le globe, où ni leur tile ni leurs
 //! emplacements ne sont chargés, et sait avant d'ordonner laquelle convient ([`PisteVue::refus`]).
 
+use super::{Piste, Rang, RefPiste};
 use crate::catalogue::{Gabarit, VoilureFixe};
 use crate::codec::format::*;
 use crate::codec::{Codec, Invalid, Reader, Result, Writer, codec_struct};
 use crate::geo::Pos;
-use crate::piste::{Piste, Rang, RefPiste};
 
-/// Pistes au plus dans un [`ServerMessage::Pistes`](super::ServerMessage::Pistes).
+/// Pistes au plus dans un [`ServerMessage::Pistes`](crate::protocol::ServerMessage::Pistes).
 pub const MAX_PISTES: usize = 1024;
 
 /// Une piste en service.
@@ -97,7 +97,7 @@ fn unitaire(v: [f32; 2]) -> bool {
     (v[0].hypot(v[1]) - 1.0).abs() < 0.01
 }
 
-/// Pourquoi un aéronef n'exécute pas un ordre ([`ServerMessage::VolRefuse`](super::ServerMessage::VolRefuse)).
+/// Pourquoi un aéronef n'exécute pas un ordre ([`ServerMessage::VolRefuse`](crate::protocol::ServerMessage::VolRefuse)).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[repr(u8)]
 pub enum RefusVol {
