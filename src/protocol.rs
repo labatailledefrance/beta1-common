@@ -78,6 +78,9 @@
 //! qui ont changé depuis son dernier envoi ([`ServerMessage::Organigramme`]) : toutes à la
 //! connexion, en plusieurs messages.
 //!
+//! Les joueurs se parlent (H-03) : ce que dit l'un ([`ClientMessage::Parler`]), avec un lieu à montrer ou non, tous le
+//! reçoivent ([`ServerMessage::Paroles`]).
+//!
 //! La carte et le globe (C-02) montrent toutes les unités, en permanence : toutes
 //! les 2 s, chaque client reçoit la position de toutes les unités et de tous les
 //! aéronefs du monde, à la case de 3,9 m près ([`ServerMessage::Positions`]). Le
@@ -106,6 +109,8 @@ mod couches;
 pub use couches::*;
 mod ordres;
 pub use ordres::*;
+mod paroles;
+pub use paroles::*;
 mod passants;
 pub use passants::*;
 mod production;
@@ -294,6 +299,16 @@ pub enum ClientMessage {
     VoirTransports {
         /// Il les regarde.
         oui: bool,
+    },
+    /// Ce que ce joueur dit à tous (H-03) : dans la discussion, et sur la carte s'il y montre un lieu. Pseudo et texte
+    /// sont [`propre`]s, sinon le message est refusé.
+    Parler {
+        /// Pseudo du joueur, [`MAX_PSEUDO`] caractères au plus.
+        auteur: String,
+        /// Texte, [`MAX_TEXTE`] caractères au plus ; vide : seulement pour un signal.
+        texte: String,
+        /// Lieu qu'il montre.
+        lieu: Option<Pos>,
     },
 }
 
@@ -673,6 +688,12 @@ pub enum ServerMessage {
         /// Ceux qui en ont une autre, par consigne, [`MAX_CONSIGNES_TIR`] groupes au plus.
         groupes: Vec<ConsigneTirVue>,
     },
+    /// Ce que des joueurs ont dit (H-03) et que ce client n'a pas encore : à la connexion les dernières paroles, puis
+    /// chacune dans le dixième de seconde. Elles s'ajoutent aux précédentes.
+    Paroles {
+        /// Paroles, numéros strictement croissants, [`MAX_PAROLES`] au plus.
+        paroles: Vec<Parole>,
+    },
     /// Ce que le lien de ce client supporte (H-05), quand cela change ; [`NiveauLiaison::Libre`] à la connexion.
     Liaison {
         /// Niveau.
@@ -712,6 +733,7 @@ const C_DEMANDER: u8 = 6;
 const C_VOTER: u8 = 7;
 const C_CHERCHER: u8 = 8;
 const C_VOIR_TRANSPORTS: u8 = 9;
+const C_PARLER: u8 = 10;
 const S_WELCOME: u8 = 1;
 const S_REJECTED: u8 = 2;
 const S_STATE: u8 = 3;
@@ -757,6 +779,7 @@ const S_LIAISON: u8 = 42;
 const S_TRANSPORTS: u8 = 43;
 const S_EPAVES: u8 = 44;
 const S_CONSIGNES_TIR: u8 = 45;
+const S_PAROLES: u8 = 46;
 /// Zones de projection valides (bits de [`Depart::zones`]).
 const ZONES_VALIDES: u8 = (1 << crate::geo::ZONES.len()) - 1;
 
@@ -799,6 +822,8 @@ codec_enum!(ClientMessage {
     C_VOTER => Voter { vote: Varint, pour: Booleen },
     C_CHERCHER => Chercher { ressource: Peut<U16> },
     C_VOIR_TRANSPORTS => VoirTransports { oui: Booleen },
+    C_PARLER => Parler { auteur: Chaine, texte: Chaine, lieu: Peut<Position> }
+        si recevable(&auteur, &texte, lieu.is_some()),
 });
 
 impl ServerMessage {
@@ -896,6 +921,7 @@ codec_enum!(ServerMessage {
     S_TRANSPORTS => Transports { tick: U64, transports: Lui },
     S_EPAVES => Epaves { epaves: Numerotes<MAX_EPAVES> },
     S_CONSIGNES_TIR => ConsignesTir { groupes: Liste<Lui, MAX_CONSIGNES_TIR> },
+    S_PAROLES => Paroles { paroles: Numerotes<MAX_PAROLES> },
 });
 
 /// Réponse du serveur au premier message d'un client ; `heure` : heure UTC du
