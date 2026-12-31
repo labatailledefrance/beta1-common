@@ -1283,6 +1283,36 @@ fn paroles_strictes() {
 }
 
 #[test]
+fn pistes_strictes() {
+    use beta1_common::piste::{Piste, Rang, RefPiste};
+    use beta1_common::protocol::{MAX_PISTES, PisteVue, RefusVol};
+    let vue = |rang, utile| PisteVue {
+        reference: RefPiste { tile: BREST.tile, rang },
+        piste: Piste { centre: [3.0, -4.0], axe: [0.6, -0.8], longueur: 900.0, largeur: 30.0 },
+        utile,
+        libres: [2, 0],
+        tenue: true,
+    };
+    let lu = |pistes: Vec<PisteVue>| {
+        let m = ServerMessage::Pistes { pistes };
+        ServerMessage::decode(&m.encode()).is_ok_and(|x| x == m)
+    };
+    let (a, b) = (vue(Rang::Dur(1), 900.0), vue(Rang::Sommaire(7), 0.0));
+    assert!(lu(vec![]) && lu(vec![a, b]));
+    assert!(!lu(vec![b, a]) && !lu(vec![a, a]), "dans l'ordre, une fois");
+    assert!(!lu(vec![vue(Rang::Dur(0), 901.0)]), "plus longue qu'elle-même");
+    assert!(!lu(vec![PisteVue { piste: Piste { axe: [1.0, 1.0], ..a.piste }, ..a }]), "axe non unitaire");
+    let toutes = |n: usize| (0..n).map(|k| vue(Rang::Dur(k as u16), 900.0)).collect();
+    assert!(lu(toutes(MAX_PISTES)) && !lu(toutes(MAX_PISTES + 1)));
+    for refus in RefusVol::TOUS {
+        let m = ServerMessage::VolRefuse { aeronef: 21_343, refus };
+        let b = m.encode();
+        assert_eq!(ServerMessage::decode(&b), Ok(m));
+        assert!((0..b.len()).all(|n| ServerMessage::decode(&b[..n]).is_err()));
+    }
+}
+
+#[test]
 fn meteo_stricte() {
     let b = ServerMessage::Meteo { tick: 1, meteo: MeteoLocale::CALME }.encode();
     assert_eq!(b.len(), 1 + 8 + MeteoLocale::TAILLE);

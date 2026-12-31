@@ -81,6 +81,9 @@
 //! Les joueurs se parlent (H-03) : ce que dit l'un ([`ClientMessage::Parler`]), avec un lieu à montrer ou non, tous le
 //! reçoivent ([`ServerMessage::Paroles`]).
 //!
+//! Les avions ne se posent que sur une piste en service ([`ServerMessage::Pistes`], B-07) ; un aéronef qui n'exécute pas un
+//! ordre le dit à qui l'a donné ([`ServerMessage::VolRefuse`]).
+//!
 //! La carte et le globe (C-02) montrent toutes les unités, en permanence : toutes
 //! les 2 s, chaque client reçoit la position de toutes les unités et de tous les
 //! aéronefs du monde, à la case de 3,9 m près ([`ServerMessage::Positions`]). Le
@@ -113,6 +116,8 @@ mod paroles;
 pub use paroles::*;
 mod passants;
 pub use passants::*;
+mod pistes;
+pub use pistes::*;
 mod production;
 pub use production::*;
 mod haute_mer;
@@ -694,6 +699,19 @@ pub enum ServerMessage {
         /// Paroles, numéros strictement croissants, [`MAX_PAROLES`] au plus.
         paroles: Vec<Parole>,
     },
+    /// Pistes en service (B-07), partout dans le monde ; à la connexion puis quand l'une d'elles change : remplace les
+    /// précédentes.
+    Pistes {
+        /// Pistes, références strictement croissantes, [`MAX_PISTES`] au plus.
+        pistes: Vec<PisteVue>,
+    },
+    /// Un aéronef n'exécute pas l'ordre que ce client lui a donné : à son seul auteur.
+    VolRefuse {
+        /// Numéro de l'aéronef.
+        aeronef: u32,
+        /// Pourquoi.
+        refus: RefusVol,
+    },
     /// Ce que le lien de ce client supporte (H-05), quand cela change ; [`NiveauLiaison::Libre`] à la connexion.
     Liaison {
         /// Niveau.
@@ -780,6 +798,8 @@ const S_TRANSPORTS: u8 = 43;
 const S_EPAVES: u8 = 44;
 const S_CONSIGNES_TIR: u8 = 45;
 const S_PAROLES: u8 = 46;
+const S_PISTES: u8 = 47;
+const S_VOL_REFUSE: u8 = 48;
 /// Zones de projection valides (bits de [`Depart::zones`]).
 const ZONES_VALIDES: u8 = (1 << crate::geo::ZONES.len()) - 1;
 
@@ -922,6 +942,8 @@ codec_enum!(ServerMessage {
     S_EPAVES => Epaves { epaves: Numerotes<MAX_EPAVES> },
     S_CONSIGNES_TIR => ConsignesTir { groupes: Liste<Lui, MAX_CONSIGNES_TIR> },
     S_PAROLES => Paroles { paroles: Numerotes<MAX_PAROLES> },
+    S_PISTES => Pistes { pistes: Croissants<Lui, MAX_PISTES> },
+    S_VOL_REFUSE => VolRefuse { aeronef: Varint, refus: Lui },
 });
 
 /// Réponse du serveur au premier message d'un client ; `heure` : heure UTC du
