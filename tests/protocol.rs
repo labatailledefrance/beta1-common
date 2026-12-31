@@ -568,6 +568,10 @@ fn ordres() {
                 navette: false,
             },
         },
+        ClientMessage::Ordre { unites: vec![7], consigne: Consigne::Decharger { vers: Destination::Depot(4) } },
+        ClientMessage::Ordre { unites: vec![9], consigne: Consigne::Decharger { vers: Destination::Point(BREST) } },
+        ClientMessage::Ordre { unites: vec![1, 2], consigne: Consigne::Monter },
+        ClientMessage::OrdreFormation { formation: 3, consigne: Consigne::Monter },
         ClientMessage::Ordre { unites: vec![7], consigne: Consigne::Ravitailler { unite: 30, depot: 1 } },
         ClientMessage::Ordre { unites: vec![8, 9], consigne: Consigne::Decontaminer { zone: BREST } },
         ClientMessage::Ordre {
@@ -733,6 +737,25 @@ fn ordres() {
     let b = ClientMessage::Ordre { unites: vec![1, 2], consigne: rejoindre }.encode();
     for n in 0..b.len() {
         refuse(&b[..n]);
+    }
+}
+
+#[test]
+fn une_disposition_se_choisit_et_on_ne_decharge_que_dans_un_depot_ou_au_sol() {
+    use beta1_common::protocol::{Consigne, Disposition};
+    let ordre = |consigne| ClientMessage::OrdreFormation { formation: 3, consigne }.encode();
+    for disposition in Disposition::TOUTES {
+        let b = ordre(Consigne::Former { but: BREST, disposition });
+        let Ok(ClientMessage::OrdreFormation { consigne, .. }) = ClientMessage::decode(&b) else {
+            panic!("{disposition:?} : illisible")
+        };
+        assert_eq!((consigne.but(), &consigne), (Some(BREST), &Consigne::Former { but: BREST, disposition }));
+    }
+    let mut b = ordre(Consigne::Former { but: BREST, disposition: Disposition::Cercle });
+    *b.last_mut().unwrap() = Disposition::TOUTES.len() as u8;
+    assert!(ClientMessage::decode(&b).is_err(), "disposition inconnue");
+    for vers in [Destination::Unite(4), Destination::ABord] {
+        assert!(ClientMessage::decode(&ordre(Consigne::Decharger { vers })).is_err(), "{vers:?}");
     }
 }
 

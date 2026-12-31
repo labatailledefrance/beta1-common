@@ -183,20 +183,21 @@ pub struct CargaisonVue {
     pub conteneurs: Vec<ConteneurVue>,
 }
 
-/// Passagers au plus d'un [`PassagersVue`] (un aéronef en compte 255 au plus).
-pub const MAX_PASSAGERS_VUS: usize = 255;
+/// Passagers au plus d'un [`PassagersVue`] : le plus grand navire porte quelques milliers de personnes.
+pub const MAX_PASSAGERS_VUS: usize = 5000;
 
-/// Passagers d'un véhicule ou d'un aéronef suivi : ils ne sont pas dans la liste des unités.
+/// Passagers d'un véhicule, d'un aéronef ou d'un navire suivi : ils ne sont pas dans la liste des unités. Pour un navire,
+/// ceux des véhicules qu'il porte y sont aussi.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PassagersVue {
-    /// Numéro du véhicule ou de l'aéronef.
+    /// Numéro du véhicule, de l'aéronef ou du navire.
     pub numero: u32,
     /// Unités à bord, numéros strictement croissants, [`MAX_PASSAGERS_VUS`] au plus ; vide :
     /// personne à bord.
     pub unites: Vec<PassagerVue>,
 }
 
-/// Une unité à bord d'un véhicule ou d'un aéronef.
+/// Une unité à bord d'un véhicule, d'un aéronef ou d'un navire.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PassagerVue {
     /// Numéro (celui des ordres : [`Consigne::Debarquer`] la fait descendre seule).

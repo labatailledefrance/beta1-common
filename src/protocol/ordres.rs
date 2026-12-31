@@ -4,7 +4,7 @@
 use super::*;
 use crate::catalogue::Colis;
 
-/// Où décharger, dans un [`Consigne::Charger`].
+/// Où décharger, dans un [`Consigne::Charger`] ou un [`Consigne::Decharger`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Destination {
     /// Dans un dépôt (son numéro).
@@ -38,6 +38,29 @@ pub enum Forme {
     Cercle,
     /// Un huit : deux boucles de même rayon, de part et d'autre du centre, le long de l'axe.
     Huit,
+}
+
+/// Comment des groupes se rangent autour d'un point, face à la marche ([`crate::formation::disposer`], D-01).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[repr(u8)]
+pub enum Disposition {
+    /// Le dispositif de chaque échelon ([`crate::formation::dispositif`]), à l'écart de son modèle : un régiment tient plusieurs kilomètres.
+    #[default]
+    Etendue = 0,
+    /// En carré.
+    Groupee = 1,
+    /// Bien plus large que profonde, face à la marche.
+    Ligne = 2,
+    /// Bien plus profonde que large.
+    Colonne = 3,
+    /// En anneaux autour du premier.
+    Cercle = 4,
+}
+
+impl Disposition {
+    /// Toutes, dans l'ordre de leur code.
+    pub const TOUTES: [Disposition; 5] =
+        [Disposition::Etendue, Disposition::Groupee, Disposition::Ligne, Disposition::Colonne, Disposition::Cercle];
 }
 
 /// Rayon d'un circuit de patrouille (m) : bornes.
@@ -328,6 +351,19 @@ pub enum Consigne {
         /// Point à rejoindre.
         but: Pos,
     },
+    /// Rejoindre un point ensemble, rangées selon une [`Disposition`] choisie (D-01) : chaque groupe a sa place autour du
+    /// point, face à la marche, assez près des autres pour que l'ensemble tienne sur quelques centaines de mètres. Les
+    /// aéronefs, les navires et les trains y vont comme par [`Consigne::Rejoindre`].
+    Former {
+        /// Centre de la disposition.
+        but: Pos,
+        /// Comment s'y ranger.
+        disposition: Disposition,
+    },
+    /// Monter dans ses véhicules (D-01) : chaque unité à pied va à une place libre d'un véhicule de sa formation, sinon
+    /// de celle au-dessus, et ainsi de suite ; ces véhicules s'arrêtent et l'attendent. Sans place, elle reste à pied. Les
+    /// véhicules, et ceux qui sont déjà à bord, ne bougent pas.
+    Monter,
     /// Monter à bord d'un aéronef posé, ou au treuil, ou d'un véhicule terrestre (son numéro) ; un véhicule ne monte
     /// que dans un avion qui a une soute, ou s'accroche sous un hélicoptère posé qui a une élingue. Monter à bord d'un **navire** arrêté devant un port tenu, ou d'un **train** arrêté dans une gare
     /// tenue : les unités y vont, véhicules compris avec qui est dedans, et y passent à son débit, tant qu'il a de la
@@ -417,6 +453,12 @@ pub enum Consigne {
         vers: Destination,
         /// Navette : recommencer sans fin.
         navette: bool,
+    },
+    /// Décharger tout ce qu'il porte (D-03) : un véhicule qui a du fret, ou un avion de transport, va à `vers` et y pose
+    /// toute sa cargaison, puis tient. À vide, il ne bouge pas. Les autres l'ignorent.
+    Decharger {
+        /// Un dépôt, ou un point : [`Destination::Depot`] ou [`Destination::Point`], rien d'autre.
+        vers: Destination,
     },
     /// Ordre permanent d'un véhicule qui a du fret (D-03) : **tenir ravitaillé** le groupe de
     /// l'unité `unite` depuis le dépôt `depot`. Il charge au dépôt les munitions des armes et
@@ -715,6 +757,9 @@ impl Consigne {
         match self {
             Consigne::Tenir => CONSIGNE_TENIR,
             Consigne::Rejoindre { .. } => CONSIGNE_REJOINDRE,
+            Consigne::Former { .. } => CONSIGNE_FORMER,
+            Consigne::Monter => CONSIGNE_MONTER,
+            Consigne::Decharger { .. } => CONSIGNE_DECHARGER,
             Consigne::Embarquer { .. } => CONSIGNE_EMBARQUER,
             Consigne::Debarquer => CONSIGNE_DEBARQUER,
             Consigne::Entrer { .. } => CONSIGNE_ENTRER,
@@ -761,7 +806,7 @@ impl Consigne {
     /// But de la consigne, s'il y a un point où aller.
     pub fn but(&self) -> Option<Pos> {
         match self {
-            Consigne::Rejoindre { but } => Some(*but),
+            Consigne::Rejoindre { but } | Consigne::Former { but, .. } => Some(*but),
             Consigne::Batir { zone }
             | Consigne::Decontaminer { zone }
             | Consigne::Approvisionner { zone }
@@ -906,8 +951,17 @@ pub const CONSIGNE_REPRENDRE: u8 = 40;
 /// Genre de [`Consigne::Tirer`].
 pub const CONSIGNE_TIRER: u8 = 41;
 
+/// Genre de [`Consigne::Former`].
+pub const CONSIGNE_FORMER: u8 = 42;
+
+/// Genre de [`Consigne::Monter`].
+pub const CONSIGNE_MONTER: u8 = 43;
+
+/// Genre de [`Consigne::Decharger`].
+pub const CONSIGNE_DECHARGER: u8 = 44;
+
 /// Le plus grand genre d'une consigne : une formation peut avoir reçu n'importe laquelle.
-pub const CONSIGNE_DERNIERE: u8 = CONSIGNE_TIRER;
+pub const CONSIGNE_DERNIERE: u8 = CONSIGNE_DECHARGER;
 
 pub(super) const VERS_DEPOT: u8 = 0;
 
@@ -981,6 +1035,25 @@ impl Codec for Colis {
     }
 }
 
+impl Destination {
+    /// Strict : là où l'on pose une cargaison entière, un dépôt ou un point ([`Consigne::Decharger`]).
+    fn lire_une_pose(r: &mut Reader<'_>) -> Result<Destination> {
+        match Destination::lire(r)? {
+            vers @ (Destination::Depot(_) | Destination::Point(_)) => Ok(vers),
+            Destination::Unite(_) | Destination::ABord => Err(Invalid),
+        }
+    }
+}
+
+impl Codec for Disposition {
+    fn ecrire(&self, w: &mut Writer) {
+        w.u8(*self as u8);
+    }
+    fn lire(r: &mut Reader<'_>) -> Result<Disposition> {
+        Disposition::TOUTES.get(usize::from(r.u8()?)).copied().ok_or(Invalid)
+    }
+}
+
 impl Codec for RefusChantier {
     fn ecrire(&self, w: &mut Writer) {
         w.u8(*self as u8);
@@ -997,7 +1070,12 @@ impl Codec for Consigne {
     fn ecrire(&self, w: &mut Writer) {
         w.u8(self.genre());
         match self {
-            Consigne::Tenir | Consigne::Debarquer | Consigne::Detacher | Consigne::Deteler => {}
+            Consigne::Tenir | Consigne::Debarquer | Consigne::Detacher | Consigne::Deteler | Consigne::Monter => {}
+            Consigne::Former { but, disposition } => {
+                w.pos(*but);
+                disposition.ecrire(w);
+            }
+            Consigne::Decharger { vers } => vers.ecrire(w),
             Consigne::Rejoindre { but: p }
             | Consigne::Approvisionner { zone: p }
             | Consigne::Batir { zone: p }
@@ -1102,6 +1180,9 @@ impl Codec for Consigne {
         Ok(match r.u8()? {
             CONSIGNE_TENIR => Consigne::Tenir,
             CONSIGNE_REJOINDRE => Consigne::Rejoindre { but: r.pos()? },
+            CONSIGNE_FORMER => Consigne::Former { but: r.pos()?, disposition: Disposition::lire(r)? },
+            CONSIGNE_MONTER => Consigne::Monter,
+            CONSIGNE_DECHARGER => Consigne::Decharger { vers: Destination::lire_une_pose(r)? },
             CONSIGNE_EMBARQUER => Consigne::Embarquer { vehicule: Varint::lire(r)? },
             CONSIGNE_DEBARQUER => Consigne::Debarquer,
             CONSIGNE_DEPANNER => Consigne::Depanner { vehicule: Varint::lire(r)? },

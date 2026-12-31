@@ -645,12 +645,12 @@ pub enum ServerMessage {
         /// Actions des zones, [`MAX_ACTIONS`] au plus.
         zones: Vec<ZoneActive>,
     },
-    /// Passagers des véhicules et des aéronefs suivis qui ont changé depuis le dernier envoi, ou
+    /// Passagers des véhicules, des aéronefs et des navires suivis qui ont changé depuis le dernier envoi, ou
     /// qui viennent d'être suivis ; un véhicule absent est inchangé.
     Passagers {
         /// Tick de cet état.
         tick: u64,
-        /// Véhicules et aéronefs, numéros strictement croissants, [`MAX_SUIVIES`] au plus.
+        /// Véhicules, aéronefs et navires, numéros strictement croissants, [`MAX_SUIVIES`] au plus.
         vehicules: Vec<PassagersVue>,
     },
     /// Tiles actives autour de la vue (A-01), à la connexion puis quand elles changent.
