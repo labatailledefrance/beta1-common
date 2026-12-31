@@ -2,7 +2,7 @@
 //! charge (H-05, H-08). Hors du fingerprint : un nom change sans changer le protocole.
 
 /// Messages du serveur, au rang de leur octet de tête ; le rang 0 est celui d'un message inconnu.
-pub const SERVEUR: [&str; 46] = [
+pub const SERVEUR: [&str; 47] = [
     "autre",
     "welcome",
     "rejected",
@@ -49,11 +49,23 @@ pub const SERVEUR: [&str; 46] = [
     "transports",
     "epaves",
     "consignes_tir",
+    "paroles",
 ];
 
 /// Messages des clients, au rang de leur octet de tête ; le rang 0 est celui d'un message inconnu.
-pub const CLIENT: [&str; 10] =
-    ["autre", "hello", "vue", "ordre", "suivre", "ordre_formation", "demander", "voter", "chercher", "voir_transports"];
+pub const CLIENT: [&str; 11] = [
+    "autre",
+    "hello",
+    "vue",
+    "ordre",
+    "suivre",
+    "ordre_formation",
+    "demander",
+    "voter",
+    "chercher",
+    "voir_transports",
+    "parler",
+];
 
 /// Rang du message encodé `m` dans la table `noms` : son octet de tête, ou 0 s'il est inconnu.
 pub fn rang(m: &[u8], noms: &[&str]) -> usize {

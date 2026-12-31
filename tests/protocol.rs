@@ -1255,6 +1255,34 @@ fn consignes_de_tir() {
 }
 
 #[test]
+fn paroles_strictes() {
+    use beta1_common::protocol::{MAX_PAROLES, MAX_TEXTE, Parole};
+    let parler =
+        |auteur: &str, texte: &str, lieu| ClientMessage::Parler { auteur: auteur.into(), texte: texte.into(), lieu };
+    for m in
+        [parler("Marin", "On débarque où ?", None), parler("Marin", "", Some(BREST)), parler("É", "là", Some(BREST))]
+    {
+        let b = m.encode();
+        assert_eq!(ClientMessage::decode(&b), Ok(m));
+        assert!((0..b.len()).all(|n| ClientMessage::decode(&b[..n]).is_err()));
+    }
+    // Un message forgé : rien à dire, sans auteur, plusieurs lignes, sens d'écriture retourné, trop long.
+    let long = "a".repeat(MAX_TEXTE + 1);
+    for (auteur, texte) in
+        [("Marin", ""), ("", "bonjour"), ("Marin", "a\nb"), ("Ma\u{202e}rin", "a"), ("Marin", &*long)]
+    {
+        assert!(ClientMessage::decode(&parler(auteur, texte, None).encode()).is_err(), "{auteur:?} {texte:?}");
+    }
+    let dite = |numero| Parole { numero, tick: 7, auteur: "Marin".into(), texte: "là".into(), lieu: Some(BREST) };
+    let lu = |numeros: Vec<u32>| {
+        let m = ServerMessage::Paroles { paroles: numeros.into_iter().map(dite).collect() };
+        ServerMessage::decode(&m.encode()).is_ok_and(|x| x == m)
+    };
+    assert!(lu(vec![]) && lu(vec![0, 1, 9]) && lu((0..MAX_PAROLES as u32).collect()));
+    assert!(!lu(vec![3, 3]) && !lu((0..=MAX_PAROLES as u32).collect()));
+}
+
+#[test]
 fn meteo_stricte() {
     let b = ServerMessage::Meteo { tick: 1, meteo: MeteoLocale::CALME }.encode();
     assert_eq!(b.len(), 1 + 8 + MeteoLocale::TAILLE);
