@@ -14,7 +14,7 @@
 //! de santé, règles du feu, des bâtiments, des gravats, des cratères, des colons, camps d'entraînement, textes ; chaque liste ne renvoie qu'à celles d'avant (sauf la réaffectation d'un type
 //! d'unité, qui peut viser n'importe quel type, et les subordonnées d'une formation, n'importe
 //! quelle formation d'un échelon plus petit). Décodage strict :
-//! identifiants valides et triés, indices dans les bornes, réels finis ; une
+//! identifiants valides et uniques, indices dans les bornes, réels finis ; une
 //! seule écriture possible, fuzzée.
 
 use std::collections::BTreeSet;

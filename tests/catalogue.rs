@@ -1776,7 +1776,7 @@ fn refus() {
         |c| c.unites[0].reaffectation = Some(IdUnite(9)),
         |c| c.regiments[0].moral = 1.5,
         |c| c.regiments[0].debandade = -0.1,
-        |c| c.regiments.push(Regiment { id: "a".into(), moral: 1.0, debandade: 1.0, commandement: None }),
+        |c| c.regiments.push(c.regiments[0].clone()),
         |c| c.regiments[0].commandement = Some(IdCommandement(2)),
         // Commandements : hors de la liste, ou en rond.
         |c| c.commandements[1].parent = Some(IdCommandement(2)),

@@ -52,7 +52,7 @@ impl Emploi {
 }
 
 impl Catalogue {
-    /// Métiers, triés par identifiant.
+    /// Métiers.
     pub fn metiers(&self) -> &[Metier] {
         &self.contenu.metiers
     }
