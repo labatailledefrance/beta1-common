@@ -1273,7 +1273,8 @@ fn paroles_strictes() {
     {
         assert!(ClientMessage::decode(&parler(auteur, texte, None).encode()).is_err(), "{auteur:?} {texte:?}");
     }
-    let dite = |numero| Parole { numero, tick: 7, auteur: "Marin".into(), texte: "là".into(), lieu: Some(BREST) };
+    let dite =
+        |numero| Parole { numero, tick: 7, auteur: "Marin".into(), couleur: 3, texte: "là".into(), lieu: Some(BREST) };
     let lu = |numeros: Vec<u32>| {
         let m = ServerMessage::Paroles { paroles: numeros.into_iter().map(dite).collect() };
         ServerMessage::decode(&m.encode()).is_ok_and(|x| x == m)

@@ -27,6 +27,8 @@ pub struct Parole {
     pub tick: u64,
     /// Pseudo de qui l'a dite.
     pub auteur: String,
+    /// Sa couleur, comme celle de ses régiments ([`VerrouVue::couleur`](super::VerrouVue::couleur)) ; 0 : l'administrateur.
+    pub couleur: u16,
     /// Texte ; vide : un signal sans un mot.
     pub texte: String,
     /// Où elle attire l'attention ; `None` : une simple parole.
@@ -40,6 +42,7 @@ impl Numerote for Parole {
     fn ecrire_reste(&self, w: &mut Writer) {
         w.u64(self.tick);
         w.string(&self.auteur);
+        w.u16(self.couleur);
         w.string(&self.texte);
         Peut::<Position>::ecrire(w, &self.lieu);
     }
@@ -48,6 +51,7 @@ impl Numerote for Parole {
             numero,
             tick: r.u64()?,
             auteur: r.string()?,
+            couleur: r.u16()?,
             texte: r.string()?,
             lieu: Peut::<Position>::lire(r)?,
         };

@@ -21,6 +21,8 @@ pub struct VerrouVue {
     pub regiment: u32,
     /// Pseudo de qui le commande.
     pub auteur: String,
+    /// Sa couleur : son rang, de 1 au nombre de joueurs, à lui seul tant qu'il est connecté.
+    pub couleur: u16,
     /// Ce qu'il lui reste (s), [`DUREE_VERROU`] au plus.
     pub reste: u16,
     /// Il est à celui qui reçoit ce message.
@@ -33,20 +35,21 @@ impl Numerote for VerrouVue {
     }
     fn ecrire_reste(&self, w: &mut Writer) {
         w.string(&self.auteur);
+        w.u16(self.couleur);
         w.u16(self.reste);
         w.u8(u8::from(self.a_moi));
     }
     fn lire_reste(r: &mut Reader<'_>, numero: u32) -> Result<VerrouVue> {
-        let (auteur, reste) = (r.string()?, r.u16()?);
+        let (auteur, couleur, reste) = (r.string()?, r.u16()?, r.u16()?);
         let a_moi = match r.u8()? {
             0 => false,
             1 => true,
             _ => return Err(Invalid),
         };
-        if !pseudo_valide(&auteur) || reste > DUREE_VERROU {
+        if !pseudo_valide(&auteur) || couleur == 0 || reste > DUREE_VERROU {
             return Err(Invalid);
         }
-        Ok(VerrouVue { regiment: numero, auteur, reste, a_moi })
+        Ok(VerrouVue { regiment: numero, auteur, couleur, reste, a_moi })
     }
 }
 
@@ -61,7 +64,7 @@ mod tests {
     use crate::protocol::{ClientMessage, RaisonPerdu, RejectReason, ServerMessage};
 
     fn verrou(regiment: u32, auteur: &str, reste: u16) -> VerrouVue {
-        VerrouVue { regiment, auteur: auteur.into(), reste, a_moi: regiment == 3 }
+        VerrouVue { regiment, auteur: auteur.into(), couleur: 7, reste, a_moi: regiment == 3 }
     }
 
     #[test]
@@ -89,7 +92,7 @@ mod tests {
             vec![verrou(3, "", 10)],
             vec![verrou(3, " Marin", 10)],
             vec![verrou(3, "Marin", DUREE_VERROU + 1)],
-            vec![verrou(12, "Marin", 10), verrou(3, "Marin", 10)],
+            vec![VerrouVue { couleur: 0, ..verrou(3, "Marin", 10) }],
         ] {
             assert!(ServerMessage::decode(&ServerMessage::Verrous { verrous }.encode()).is_err());
         }
