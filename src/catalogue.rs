@@ -349,7 +349,8 @@ pub struct Contenu {
     pub recettes: Vec<Recette>,
     /// Métiers des colons, dans l'ordre de leurs numéros ; l'indice est un [`IdMetier`].
     pub metiers: Vec<Metier>,
-    /// Catégories de lieux que les mods ajoutent à celles de la chaîne ([`crate::lieux::CATEGORIES`]), triées.
+    /// Catégories de lieux que les mods ajoutent à celles de la chaîne ([`crate::lieux::CATEGORIES`]), dans
+    /// l'ordre de leurs numéros.
     pub categories_lieux: Vec<String>,
     /// Types de lieux, dans l'ordre de leurs numéros.
     pub lieux: Vec<TypeLieu>,

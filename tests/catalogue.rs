@@ -2036,7 +2036,7 @@ fn refus() {
         |c| c.scenarios[0].lieux[0].categorie = 1,
         |c| c.lieux[0].categorie = 15,
         |c| c.categories_lieux = vec!["ports".into()],
-        |c| c.categories_lieux = vec!["vignobles".into(), "musees".into()],
+        |c| c.categories_lieux = vec!["musees".into(); 2],
         |c| c.scenarios[0].poches[0].survivants = 0,
         |c| c.scenarios[0].poches[0].stocks[0].1 = 0.0,
         |c| c.scenarios[0].poches[0].stocks.reverse(),
