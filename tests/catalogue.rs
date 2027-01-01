@@ -1648,6 +1648,23 @@ fn groupes_d_une_formation() {
     assert!(deploiement(&c, IdFormation(3), centre, NORD).is_none());
 }
 
+/// Un objet ajouté par une mise à jour vient après les autres, où que son nom le range : ils gardent leur numéro, et les
+/// parties sauvegardées leur sens.
+#[test]
+fn un_nouvel_objet_prend_le_numero_suivant() {
+    let avant = Catalogue::new(contenu()).unwrap();
+    let mut c = contenu();
+    let mut nouvelle = c.ressources[0].clone();
+    nouvelle.id = "aaa".into();
+    c.ressources.push(nouvelle);
+    let apres = Catalogue::new(c).unwrap();
+    for (k, r) in avant.ressources().iter().enumerate() {
+        assert_eq!(apres.id_ressource(&r.id), Some(IdRessource(k as u16)), "{}", r.id);
+    }
+    assert_eq!(apres.id_ressource("aaa"), Some(IdRessource(avant.ressources().len() as u16)));
+    assert_eq!(apres.id_ressource("absente"), None);
+}
+
 #[test]
 fn hash_change_avec_le_contenu() {
     let a = Catalogue::new(contenu()).unwrap();
@@ -1841,7 +1858,7 @@ fn refus() {
         |c| c.zombies[0].migration = 1.5,
         |c| c.sante.as_mut().unwrap().flou = -1.0,
         |c| c.sante.as_mut().unwrap().corps = IdRessource(6),
-        |c| c.constructions.swap(0, 1),
+        |c| c.constructions[1].id = c.constructions[0].id.clone(),
         |c| c.constructions[0].longueur = 0.0,
         |c| c.constructions[0].hauteur = f32::NAN,
         |c| c.constructions[0].niveaux = 0,
@@ -1969,7 +1986,7 @@ fn refus() {
         |c| c.combustibles[1].vegetation = 11,
         |c| c.combustibles[0].duree = 0.0,
         |c| c.combustibles[0].humidite_extinction = 101.0,
-        |c| c.combustibles.swap(0, 1),
+        |c| c.combustibles[1].id = c.combustibles[0].id.clone(),
         |c| c.aeronefs[1].chargements[0].bombe = Some(IdBombe(3)),
         // Un missile balistique ne part pas d'un avion ; deux chargements du même nom.
         |c| c.aeronefs[1].chargements[0].bombe = Some(IdBombe(2)),
@@ -1987,7 +2004,7 @@ fn refus() {
         |c| c.bombes[0].charge.cratere = Some(-1.0),
         |c| c.ouvrages[1].charge = 0.0,
         |c| c.ouvrages[1].seuils = [120.0, 40.0],
-        |c| c.ouvrages.swap(0, 1),
+        |c| c.ouvrages[1].id = c.ouvrages[0].id.clone(),
         // SNLE armé d'une bombe d'avion ; aéronef d'un chargement qui n'existe pas.
         |c| c.scenarios[0].snle[0].missile = IdBombe(1),
         |c| c.scenarios[0].aeronefs[0].chargement = 1,
@@ -2003,7 +2020,7 @@ fn refus() {
         |c| c.aeronefs[0].longueur = 0.0,
         |c| c.aeronefs[1].envergure = 101.0,
         |c| c.aeronefs[0].carburant = IdRessource(6),
-        |c| c.ressources.swap(0, 1),
+        |c| c.ressources[1].id = c.ressources[0].id.clone(),
         |c| c.scenarios[0].stocks_lieux.swap(0, 1),
         |c| c.scenarios[0].stocks_lieux[0].categorie = 14,
         // Un type de lieu inconnu, ou d'une autre catégorie ; deux fois le même.
@@ -2090,13 +2107,13 @@ fn refus() {
         |c| c.armes[0].rafale = [2, 1],
         |c| c.armes[0].touche_pres = 1.5,
         |c| c.armes[0].portee_errants = 300.0,
-        |c| c.unites.swap(0, 1),
+        |c| c.unites[1].id = c.unites[0].id.clone(),
         |c| c.unites[0].itineraire = IdItineraire(1),
         |c| c.unites[0].vitesse_course = 1.0,
         |c| c.scenarios[0].groupes[0].membres = vec![IdUnite(3)],
         |c| c.scenarios[0].groupes[0].membres.clear(),
         |c| c.scenarios[0].groupes[0].rayon_degage = -1.0,
-        |c| c.zombies.swap(0, 1),
+        |c| c.zombies[1].id = c.zombies[0].id.clone(),
         |c| c.zombies[1].id = "coureur".into(),
         |c| c.zombies[0].id = "Coureur".into(),
         |c| c.zombies[0].rayon_contact = f32::NAN,
@@ -2221,7 +2238,7 @@ fn refus() {
         |c| c.formations[1].ecart = 9_000.0,
         |c| c.formations[1].ecart = f32::NAN,
         |c| c.formations[1].membres[0] = IdUnite(9),
-        |c| c.formations.swap(0, 1),
+        |c| c.formations[1].id = c.formations[0].id.clone(),
         |c| {
             c.formations[1].membres = vec![IdUnite(1); 40];
             c.formations[0].elements[0].nombre = (MAX_EFFECTIF_FORMATION / 120 + 1) as u8;

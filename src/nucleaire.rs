@@ -223,12 +223,12 @@ impl Explosion {
         Explosion { kt: (SOUFFLE_CHIMIQUE * kg * 1.0e-6).max(1.0e-9), hauteur: hauteur.max(0.0), thermique: false }
     }
 
-    /// TNA de l'ASMP-A : 300 kt à 1,5 km (G-05).
+    /// 300 kt à 1,5 km : la vraie tête de l'ASMP-A, repère des lois (celle du jeu est au catalogue, G-05).
     pub fn tna() -> Explosion {
         Explosion::new(300.0, 1500.0)
     }
 
-    /// TNO du M51 : 100 kt à 1 km (G-05).
+    /// 100 kt à 1 km : la vraie tête du M51, de même.
     pub fn tno() -> Explosion {
         Explosion::new(100.0, 1000.0)
     }
@@ -530,7 +530,9 @@ impl Explosion {
         let rb = self.rayon_boule(t);
         let g = self.montee(t);
         let sommet = self.hauteur + rb + (self.sommet_stabilise() - self.hauteur - rb) * g;
-        let epaisseur_finale = 0.5 * (self.sommet_stabilise() - self.base_stabilisee());
+        // Sous une dizaine de kilotonnes, le chapeau de Miller est plus étroit que le nuage n'est haut : il reste un tore.
+        let epaisseur_finale =
+            (0.5 * (self.sommet_stabilise() - self.base_stabilisee())).min(0.6 * self.rayon_stabilise());
         let epaisseur = rb + (epaisseur_finale - rb) * g;
         let centre = sommet - epaisseur;
         // Le tore s'élargit en montant ; le chapeau finit au rayon de Miller (tore + épaisseur).
@@ -717,6 +719,20 @@ mod tests {
         // Montée du sommet la plus rapide : une centaine de m/s.
         let vmax = (10..600).map(|k| e.nuage(k as f32).sommet - e.nuage(k as f32 - 1.0).sommet).fold(0.0, f32::max);
         assert!((80.0..180.0).contains(&vmax), "vitesse de montée {vmax}");
+    }
+
+    /// Une petite arme, à hauteur réduite égale : même souffle à distance réduite égale, et un nuage bien formé.
+    #[test]
+    fn petite_arme() {
+        let (petite, grosse) = (Explosion::new(1.0, 220.0), Explosion::tna());
+        let k = libm::cbrtf(300.0);
+        for d in [0.0, 300.0, 1000.0] {
+            assert!(proche(petite.surpression(d), grosse.surpression(d * k), 0.05), "à {d} m");
+        }
+        assert!(petite.rayon_boule_max() < petite.hauteur, "la boule de feu ne touche pas le sol");
+        let n = petite.nuage(600.0);
+        assert!(n.rayon > 0.0 && n.rayon + n.epaisseur < 1.1 * petite.rayon_stabilise(), "un tore : {n:?}");
+        assert!(n.base > petite.hauteur && n.etalement == 0.0, "{n:?}");
     }
 
     #[test]

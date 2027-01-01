@@ -100,7 +100,7 @@ pub use vue::VueDeNuit;
 pub use crate::identifiant::identifiant_valide;
 
 /// Version de l'encodage binaire du catalogue.
-pub const FORMAT: u8 = 102;
+pub const FORMAT: u8 = 103;
 const MAGIC: &[u8; 4] = b"CATA";
 
 /// Indice d'une ressource dans le catalogue.
@@ -290,65 +290,68 @@ pub struct Textes {
 }
 
 /// Contenu d'un catalogue, avant son hash.
+///
+/// L'indice d'un objet dans sa liste est son **numéro** : c'est lui, pas son identifiant, qu'une partie sauvegardée garde.
+/// Le serveur donne à chacun le même d'une version à l'autre ([`numero`]).
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Contenu {
     /// Mods chargés, dans l'ordre : (identifiant, version).
     pub mods: Vec<(String, String)>,
-    /// Ressources, triées par identifiant ; l'indice est un [`IdRessource`].
+    /// Ressources, dans l'ordre de leurs numéros ; l'indice est un [`IdRessource`].
     pub ressources: Vec<TypeRessource>,
     /// Emballages ; `None` : ce contenu n'emballe rien.
     pub emballages: Option<Emballages>,
-    /// Types de zombies, triés par identifiant ; l'indice est un [`IdZombie`].
+    /// Types de zombies, dans l'ordre de leurs numéros ; l'indice est un [`IdZombie`].
     pub zombies: Vec<TypeZombie>,
-    /// Scénarios, triés par identifiant.
+    /// Scénarios, dans l'ordre de leurs numéros.
     pub scenarios: Vec<Scenario>,
-    /// Classes d'itinéraire, triées par identifiant ; l'indice est un [`IdItineraire`].
+    /// Classes d'itinéraire, dans l'ordre de leurs numéros ; l'indice est un [`IdItineraire`].
     pub itineraires: Vec<ClasseItineraire>,
-    /// Armes, triées par identifiant ; l'indice est un [`IdArme`].
+    /// Armes, dans l'ordre de leurs numéros ; l'indice est un [`IdArme`].
     pub armes: Vec<TypeArme>,
-    /// Bombes, triées par identifiant ; l'indice est un [`IdBombe`].
+    /// Bombes, dans l'ordre de leurs numéros ; l'indice est un [`IdBombe`].
     pub bombes: Vec<TypeBombe>,
-    /// Combustibles, triés par identifiant ; l'indice est un [`IdCombustible`].
+    /// Combustibles, dans l'ordre de leurs numéros ; l'indice est un [`IdCombustible`].
     pub combustibles: Vec<TypeCombustible>,
-    /// Essences d'arbres, triées par identifiant (B-04).
+    /// Essences d'arbres, dans l'ordre de leurs numéros (B-04).
     pub essences: Vec<TypeEssence>,
-    /// Peuplements, triés par identifiant : les arbres de chaque classe de végétation.
+    /// Peuplements, dans l'ordre de leurs numéros : les arbres de chaque classe de végétation.
     pub peuplements: Vec<TypePeuplement>,
-    /// Types d'ouvrages d'art (ponts), triés par identifiant, de charges toutes différentes.
+    /// Types d'ouvrages d'art (ponts), dans l'ordre de leurs numéros, de charges toutes différentes.
     pub ouvrages: Vec<TypeOuvrage>,
-    /// Types d'unités, triés par identifiant ; l'indice est un [`IdUnite`].
+    /// Types d'unités, dans l'ordre de leurs numéros ; l'indice est un [`IdUnite`].
     pub unites: Vec<TypeUnite>,
-    /// Types d'aéronefs, triés par identifiant ; l'indice est un [`IdAeronef`].
+    /// Types d'aéronefs, dans l'ordre de leurs numéros ; l'indice est un [`IdAeronef`].
     pub aeronefs: Vec<TypeAeronef>,
-    /// Types de navires, triés par identifiant ; l'indice est un [`IdNavire`].
+    /// Types de navires, dans l'ordre de leurs numéros ; l'indice est un [`IdNavire`].
     pub navires: Vec<TypeNavire>,
-    /// Types de trains, triés par identifiant ; l'indice est un [`IdTrain`].
+    /// Types de trains, dans l'ordre de leurs numéros ; l'indice est un [`IdTrain`].
     pub trains: Vec<TypeTrain>,
-    /// Types de constructions, triés par identifiant ; l'indice est un [`IdConstruction`].
+    /// Types de constructions, dans l'ordre de leurs numéros ; l'indice est un [`IdConstruction`].
     pub constructions: Vec<TypeConstruction>,
-    /// Plans (groupes de constructions posés d'un coup), triés par identifiant.
+    /// Plans (groupes de constructions posés d'un coup), dans l'ordre de leurs numéros.
     pub plans: Vec<Plan>,
-    /// Surcharges de marée, triées par identifiant ; une tile n'est surchargée qu'une fois.
+    /// Surcharges de marée, dans l'ordre de leurs numéros ; une tile n'est surchargée qu'une fois.
     pub surcharges_marees: Vec<SurchargeMaree>,
-    /// Fleuves ouverts aux navires, triés par identifiant.
+    /// Fleuves ouverts aux navires, dans l'ordre de leurs numéros.
     pub fleuves: Vec<Fleuve>,
-    /// Surcharges des bâtiments, triées par identifiant.
+    /// Surcharges des bâtiments, dans l'ordre de leurs numéros.
     pub surcharges_batiments: Vec<SurchargeBatiments>,
     /// Charges limites écrites à la main, par pont croissant, sans doublon.
     pub charges_ponts: Vec<ChargePont>,
-    /// Commandements au-dessus des régiments, triés par identifiant ; l'indice est un [`IdCommandement`].
+    /// Commandements au-dessus des régiments, dans l'ordre de leurs numéros ; l'indice est un [`IdCommandement`].
     pub commandements: Vec<Commandement>,
-    /// Régiments, triés par identifiant ; l'indice est un [`IdRegiment`].
+    /// Régiments, dans l'ordre de leurs numéros ; l'indice est un [`IdRegiment`].
     pub regiments: Vec<Regiment>,
-    /// Modèles de formation, triés par identifiant ; l'indice est un [`IdFormation`].
+    /// Modèles de formation, dans l'ordre de leurs numéros ; l'indice est un [`IdFormation`].
     pub formations: Vec<TypeFormation>,
-    /// Recettes de la production, triées par identifiant ; l'indice est un [`IdRecette`].
+    /// Recettes de la production, dans l'ordre de leurs numéros ; l'indice est un [`IdRecette`].
     pub recettes: Vec<Recette>,
-    /// Métiers des colons, triés par identifiant ; l'indice est un [`IdMetier`].
+    /// Métiers des colons, dans l'ordre de leurs numéros ; l'indice est un [`IdMetier`].
     pub metiers: Vec<Metier>,
     /// Catégories de lieux que les mods ajoutent à celles de la chaîne ([`crate::lieux::CATEGORIES`]), triées.
     pub categories_lieux: Vec<String>,
-    /// Types de lieux, triés par identifiant.
+    /// Types de lieux, dans l'ordre de leurs numéros.
     pub lieux: Vec<TypeLieu>,
     /// Règles de santé (le serveur exige qu'un mod les donne).
     pub sante: Option<ReglesSante>,
@@ -386,7 +389,7 @@ pub struct Catalogue {
 
 impl Catalogue {
     /// Catalogue d'un contenu ; refuse ce que [`Catalogue::decode`] refuserait
-    /// (identifiants non triés, indices hors bornes, réels non finis).
+    /// (un identifiant deux fois, indices hors bornes, réels non finis).
     pub fn new(contenu: Contenu) -> Result<Catalogue> {
         let octets = encode(&contenu);
         Catalogue::decode(&octets)
@@ -428,7 +431,7 @@ impl Catalogue {
     }
     /// Ressource par identifiant (chargement, pas la boucle de simulation).
     pub fn id_ressource(&self, id: &str) -> Option<IdRessource> {
-        self.contenu.ressources.binary_search_by(|x| x.id.as_str().cmp(id)).ok().map(|i| IdRessource(i as u16))
+        numero(&self.contenu.ressources, |x| &x.id, id).map(|i| IdRessource(i as u16))
     }
     /// Ressource ; l'indice vient du catalogue lui-même.
     pub fn ressource(&self, id: IdRessource) -> Option<&TypeRessource> {
@@ -468,7 +471,7 @@ impl Catalogue {
     }
     /// Bombe par identifiant.
     pub fn id_bombe(&self, id: &str) -> Option<IdBombe> {
-        self.contenu.bombes.binary_search_by(|b| b.id.as_str().cmp(id)).ok().map(|i| IdBombe(i as u16))
+        numero(&self.contenu.bombes, |x| &x.id, id).map(|i| IdBombe(i as u16))
     }
     /// Bombe ; l'indice vient du catalogue lui-même.
     pub fn bombe(&self, id: IdBombe) -> Option<&TypeBombe> {
@@ -512,7 +515,7 @@ impl Catalogue {
     }
     /// Type d'aéronef par identifiant.
     pub fn id_aeronef(&self, id: &str) -> Option<IdAeronef> {
-        self.contenu.aeronefs.binary_search_by(|a| a.id.as_str().cmp(id)).ok().map(|i| IdAeronef(i as u16))
+        numero(&self.contenu.aeronefs, |x| &x.id, id).map(|i| IdAeronef(i as u16))
     }
     /// Type d'aéronef ; l'indice vient du catalogue lui-même.
     pub fn aeronef(&self, id: IdAeronef) -> Option<&TypeAeronef> {
@@ -524,7 +527,7 @@ impl Catalogue {
     }
     /// Type de navire par identifiant.
     pub fn id_navire(&self, id: &str) -> Option<IdNavire> {
-        self.contenu.navires.binary_search_by(|a| a.id.as_str().cmp(id)).ok().map(|i| IdNavire(i as u16))
+        numero(&self.contenu.navires, |x| &x.id, id).map(|i| IdNavire(i as u16))
     }
     /// Type de navire ; l'indice vient du catalogue lui-même.
     pub fn navire(&self, id: IdNavire) -> Option<&TypeNavire> {
@@ -544,7 +547,7 @@ impl Catalogue {
     }
     /// Type de construction par identifiant.
     pub fn id_construction(&self, id: &str) -> Option<IdConstruction> {
-        self.contenu.constructions.binary_search_by(|c| c.id.as_str().cmp(id)).ok().map(|i| IdConstruction(i as u16))
+        numero(&self.contenu.constructions, |x| &x.id, id).map(|i| IdConstruction(i as u16))
     }
     /// Type de construction ; l'indice vient du catalogue lui-même.
     pub fn construction(&self, id: IdConstruction) -> Option<&TypeConstruction> {
@@ -557,7 +560,7 @@ impl Catalogue {
 
     /// Type de zombie par identifiant (chargement, pas la boucle de simulation).
     pub fn id_zombie(&self, id: &str) -> Option<IdZombie> {
-        self.contenu.zombies.binary_search_by(|z| z.id.as_str().cmp(id)).ok().map(|i| IdZombie(i as u16))
+        numero(&self.contenu.zombies, |x| &x.id, id).map(|i| IdZombie(i as u16))
     }
     /// Type de zombie ; l'indice vient du catalogue lui-même.
     pub fn zombie(&self, id: IdZombie) -> Option<&TypeZombie> {
@@ -565,11 +568,11 @@ impl Catalogue {
     }
     /// Classe d'itinéraire par identifiant.
     pub fn id_itineraire(&self, id: &str) -> Option<IdItineraire> {
-        self.contenu.itineraires.binary_search_by(|c| c.id.as_str().cmp(id)).ok().map(|i| IdItineraire(i as u8))
+        numero(&self.contenu.itineraires, |x| &x.id, id).map(|i| IdItineraire(i as u8))
     }
     /// Type d'unité par identifiant.
     pub fn id_unite(&self, id: &str) -> Option<IdUnite> {
-        self.contenu.unites.binary_search_by(|u| u.id.as_str().cmp(id)).ok().map(|i| IdUnite(i as u16))
+        numero(&self.contenu.unites, |x| &x.id, id).map(|i| IdUnite(i as u16))
     }
     /// Type d'unité ; l'indice vient du catalogue lui-même.
     pub fn unite(&self, id: IdUnite) -> Option<&TypeUnite> {
@@ -579,23 +582,23 @@ impl Catalogue {
     pub fn est_vehicule(&self, id: IdUnite) -> bool {
         self.unite(id).is_some_and(|t| t.vehicule.is_some())
     }
-    /// Plans, triés par identifiant.
+    /// Plans, dans l'ordre de leurs numéros.
     pub fn plans(&self) -> &[Plan] {
         &self.contenu.plans
     }
 
     /// Plan d'identifiant `id`.
     pub fn plan_id(&self, id: &str) -> Option<usize> {
-        self.contenu.plans.binary_search_by(|p| p.id.as_str().cmp(id)).ok()
+        numero(&self.contenu.plans, |x| &x.id, id)
     }
 
-    /// Régiments, triés par identifiant.
+    /// Régiments, dans l'ordre de leurs numéros.
     pub fn regiments(&self) -> &[Regiment] {
         &self.contenu.regiments
     }
     /// Régiment par identifiant.
     pub fn id_regiment(&self, id: &str) -> Option<IdRegiment> {
-        self.contenu.regiments.binary_search_by(|x| x.id.as_str().cmp(id)).ok().map(|i| IdRegiment(i as u16))
+        numero(&self.contenu.regiments, |x| &x.id, id).map(|i| IdRegiment(i as u16))
     }
     /// Régiment ; l'indice vient du catalogue lui-même.
     pub fn regiment(&self, id: IdRegiment) -> Option<&Regiment> {
@@ -607,7 +610,7 @@ impl Catalogue {
     }
     /// Modèle de formation par identifiant.
     pub fn id_formation(&self, id: &str) -> Option<IdFormation> {
-        self.contenu.formations.binary_search_by(|x| x.id.as_str().cmp(id)).ok().map(|i| IdFormation(i as u16))
+        numero(&self.contenu.formations, |x| &x.id, id).map(|i| IdFormation(i as u16))
     }
     /// Modèle de formation ; l'indice vient du catalogue lui-même.
     pub fn formation(&self, id: IdFormation) -> Option<&TypeFormation> {
@@ -661,7 +664,7 @@ impl Catalogue {
     pub fn surcharges_marees(&self) -> &[SurchargeMaree] {
         &self.contenu.surcharges_marees
     }
-    /// Fleuves où entrent les navires (G-01), triés par identifiant.
+    /// Fleuves où entrent les navires (G-01), dans l'ordre de leurs numéros.
     pub fn fleuves(&self) -> &[Fleuve] {
         &self.contenu.fleuves
     }
@@ -680,7 +683,7 @@ impl Catalogue {
     }
     /// Scénario par identifiant.
     pub fn scenario(&self, id: &str) -> Option<&Scenario> {
-        self.contenu.scenarios.binary_search_by(|s| s.id.as_str().cmp(id)).ok().map(|i| &self.contenu.scenarios[i])
+        numero(&self.contenu.scenarios, |x| &x.id, id).map(|i| &self.contenu.scenarios[i])
     }
 }
 
@@ -955,16 +958,18 @@ fn fini(r: &mut Reader<'_>) -> Result<f32> {
     if v.is_finite() { Ok(v) } else { Err(Invalid) }
 }
 
-/// Identifiant valide, strictement après le précédent.
-fn identifiant(r: &mut Reader<'_>, precedent: Option<&str>) -> Result<String> {
+/// Identifiant valide.
+fn identifiant(r: &mut Reader<'_>) -> Result<String> {
     let id = r.string()?;
-    if !identifiant_valide(&id) || precedent.is_some_and(|p| p >= id.as_str()) {
-        return Err(Invalid);
-    }
-    Ok(id)
+    if identifiant_valide(&id) { Ok(id) } else { Err(Invalid) }
 }
 
-/// Lit une liste d'au plus `max` objets, triés par identifiant (`id`) ; `lire` lit un objet
+/// Numéro de l'objet `id` dans `liste` : son rang, que les parties gardent. Les objets n'y sont pas triés : un nouveau
+/// vient après tous les autres, qui gardent leur numéro d'une version à l'autre.
+pub fn numero<T>(liste: &[T], nom: impl Fn(&T) -> &String, id: &str) -> Option<usize> {
+    liste.iter().position(|x| nom(x) == id)
+}
+
 /// Écrit une liste d'objets, que [`liste`] relit : leur nombre, puis chacun après son identifiant.
 fn ecrire_objets<T>(w: &mut Writer, v: &[T], id: impl Fn(&T) -> &str, ecrire: impl Fn(&mut Writer, &T)) {
     w.varint(v.len() as u64);
@@ -974,7 +979,8 @@ fn ecrire_objets<T>(w: &mut Writer, v: &[T], id: impl Fn(&T) -> &str, ecrire: im
     }
 }
 
-/// d'identifiant donné, après ceux déjà lus.
+/// Lit une liste d'au plus `max` objets, chacun d'un autre identifiant (`id`), dans l'ordre de leurs numéros ; `lire` lit un
+/// objet d'identifiant donné, après ceux déjà lus.
 fn liste<T>(
     r: &mut Reader<'_>,
     max: usize,
@@ -987,11 +993,12 @@ fn liste<T>(
     }
     let mut v: Vec<T> = Vec::with_capacity(n.min(256));
     for _ in 0..n {
-        let i = identifiant(r, v.last().map(&id))?;
+        let i = identifiant(r)?;
         let x = lire(r, &v, i)?;
         v.push(x);
     }
-    Ok(v)
+    let distincts: BTreeSet<&str> = v.iter().map(&id).collect();
+    if distincts.len() < v.len() { Err(Invalid) } else { Ok(v) }
 }
 
 /// Écrit le carburant d'un moteur, et celui qu'il brûle à défaut.
