@@ -1,4 +1,4 @@
-//! `assets.toml` : les modèles, icônes, sons et textures d'un mod (F-03).
+//! `assets.toml` : les modèles, icônes, sons, films et textures d'un mod (F-03).
 //!
 //! Un asset est un fichier du dossier du mod (sous `assets/`), ou une source externe que l'outil
 //! d'assets télécharge. Il a une licence déclarée. Les données le citent `mod:nom` ; il peut aussi
@@ -52,6 +52,9 @@ pub struct Image {
     pub icones: Vec<String>,
     /// Sons.
     pub sons: Vec<String>,
+    /// Films des tutoriels.
+    #[serde(default)]
+    pub films: Vec<String>,
     /// Photos dont sont faites les textures : `<asset>/<fichier>`, à remplacer par un JPEG.
     pub textures: Vec<String>,
 }
@@ -79,6 +82,8 @@ pub enum Genre {
     Icone,
     /// Son WAV ; `id` est le nom du son que le client demande.
     Son,
+    /// Film d'un tutoriel : AV1 8 bits 4:2:0 de 1280 × 720 au plus, en conteneur IVF.
+    Film,
     /// Photo JPEG qui remplace celle d'une texture de `base`.
     Texture,
 }
@@ -137,6 +142,7 @@ impl Genre {
             Genre::Personnage => Some(Place::Personnage),
             Genre::Icone => Some(Place::Icone),
             Genre::Son => Some(Place::Son),
+            Genre::Film => Some(Place::Film),
             Genre::Texture => None,
         }
     }
@@ -152,6 +158,7 @@ impl Genre {
             Genre::Personnage => "vat",
             Genre::Icone => "png",
             Genre::Son => "wav",
+            Genre::Film => "ivf",
             Genre::Texture => "jpg",
             _ => "glb",
         }
@@ -163,6 +170,7 @@ impl Genre {
             Genre::Personnage => debut.starts_with(b"P24V"),
             Genre::Icone => debut.starts_with(b"\x89PNG\r\n\x1a\n"),
             Genre::Son => debut.starts_with(b"RIFF") && debut.get(8..12) == Some(b"WAVE"),
+            Genre::Film => debut.starts_with(b"DKIF") && debut.get(8..12) == Some(b"AV01"),
             Genre::Texture => debut.starts_with(&[0xFF, 0xD8, 0xFF]),
             _ => debut.starts_with(b"glTF\x02\0\0\0"),
         }
@@ -308,6 +316,7 @@ impl Repertoire {
             (Place::Personnage, &i.personnages),
             (Place::Icone, &i.icones),
             (Place::Son, &i.sons),
+            (Place::Film, &i.films),
         ] {
             for n in noms {
                 if IdAsset::lire(n).is_none_or(|a| a.module.is_some()) || !self.connus.insert((place, n.clone())) {
@@ -451,6 +460,7 @@ licence = "CC-BY-SA-4.0"
             personnages: l(&["soldat", "zombie_casual"]),
             icones: l(&["ressources/acier"]),
             sons: l(&["tir-canon"]),
+            films: l(&["monter-1"]),
             textures: l(&["polyhaven-brick-wall-001/brick_wall_001.jpg"]),
         };
         let mut r = Repertoire::default();
@@ -469,6 +479,18 @@ licence = "CC-BY-SA-4.0"
         assert!(r.connait(Place::Construction, "hesco") && r.connait(Place::Construction, "base:hesco"));
         assert!(!r.connait(Place::Construction, "bunker"), "sans son préfixe : un asset de base");
         assert!(!r.connait(Place::Vehicule, "cotentin:bunker"), "pas un véhicule");
+    }
+
+    #[test]
+    fn un_film() {
+        let texte = BUNKER.replace("\"construction\"", "\"film\"").replace("bunker.glb", "bunker.ivf");
+        let ivf = |codec: &[u8; 4]| [b"DKIF\0\0\x20\0", &codec[..], &[0; 20]].concat();
+        let (a, refus) = essai("film", &texte, &[("assets/bunker.ivf", &ivf(b"AV01"))]);
+        assert_eq!(refus, Vec::<String>::new());
+        let mut r = base();
+        assert!(r.ajouter("cotentin", &["base".into()], &a).is_empty());
+        assert!(r.connait(Place::Film, "cotentin:bunker") && r.connait(Place::Film, "monter-1"));
+        assert_eq!(essai("film-vp9", &texte, &[("assets/bunker.ivf", &ivf(b"VP90"))]).1.len(), 1);
     }
 
     #[test]
