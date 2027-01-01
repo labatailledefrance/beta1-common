@@ -51,8 +51,9 @@ use tutoriels::Tutoriel;
 /// Version de l'encodage binaire de l'affichage (5 : marquage des routes ; 6 : ouvrages ;
 /// 7 : familles d'habitat des styles ; 8 : modèles des ressources, grands ouvrages ;
 /// 9 : modèles des armes ; 10 : mobilier des rues ; 12 : civils ; 13 : catégories de lieux ;
-/// 14 : places visibles ; 15 : bruits, saisons, signes ; 16 : monuments ; 17 : tutoriels).
-pub const FORMAT: u8 = 17;
+/// 14 : places visibles ; 15 : bruits, saisons, signes ; 16 : monuments ; 17 : tutoriels ;
+/// 18 : leurs films).
+pub const FORMAT: u8 = 18;
 const MAGIC: &[u8; 4] = b"AFFI";
 
 /// Matériaux des murs, dans l'ordre des codes (premier chiffre du code des
@@ -516,7 +517,7 @@ impl Affichage {
     pub fn monuments(&self) -> &[Monument] {
         &self.contenu.monuments
     }
-    /// Tutoriels de tous les scénarios.
+    /// Tutoriels.
     pub fn tutoriels(&self) -> &[Tutoriel] {
         &self.contenu.tutoriels
     }

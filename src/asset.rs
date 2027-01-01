@@ -27,6 +27,8 @@ pub enum Place {
     Icone,
     /// Son.
     Son,
+    /// Film d'un tutoriel : AV1, en conteneur IVF.
+    Film,
 }
 
 impl Place {
@@ -38,6 +40,7 @@ impl Place {
             Place::Personnage => ("modeles", "vat"),
             Place::Icone => ("icones", "png"),
             Place::Son => ("sons", "wav"),
+            Place::Film => ("tutoriels", "ivf"),
         }
     }
 
@@ -149,6 +152,8 @@ mod tests {
         // Une icône et un son n'ont pas de préfixe.
         assert_eq!(de("m:ressources/ciment", Place::Icone), "icones/ressources/ciment.png");
         assert_eq!(de("tir-canon", Place::Son), "sons/tir-canon.wav");
+        assert_eq!(de("monter-1", Place::Film), "tutoriels/monter-1.ivf");
+        assert_eq!(de("m:monter-1", Place::Film), "tutoriels/m/monter-1.ivf");
         for t in ["leclerc", "m:leclerc"] {
             for place in [Place::Vehicule, Place::Construction, Place::Personnage] {
                 assert_eq!(modele_du_chemin(&de(t, place), place).as_deref(), Some(t));
