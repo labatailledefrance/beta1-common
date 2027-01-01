@@ -4,8 +4,8 @@ use beta1_common::codec::{Invalid, Reader, Writer};
 use beta1_common::geo::{Pos, TileId};
 use beta1_common::protocol::{
     BatimentVue, CADENCE_PLEINE, ClientMessage, Correction, Depart, Destination, Ecarts, ElementPose, Estime,
-    FINGERPRINT, Liaison, MeteoLocale, Port, Pose, RAYON_MAX, RAYON_POSE_MAX, RAYON_ZONE, RejectReason, ServerMessage,
-    VITESSE_MAX, ZonePose, cap_octet, handshake, vitesse_etat,
+    FINGERPRINT, GesteFile, Liaison, MeteoLocale, Port, Pose, RAYON_MAX, RAYON_POSE_MAX, RAYON_ZONE, RejectReason,
+    ServerMessage, VITESSE_MAX, ZonePose, cap_octet, handshake, vitesse_etat,
 };
 
 /// Brest, position exacte au 1/64 m.
@@ -618,9 +618,28 @@ fn ordres() {
         ClientMessage::Ordre { unites: vec![7, 8], consigne: Consigne::Instruire { modele: 12 } },
         ClientMessage::Ordre {
             unites: vec![],
-            consigne: Consigne::Produire { categorie: 11, rang: 300, recette: Some(4) },
+            consigne: Consigne::Produire {
+                categorie: 11,
+                rang: 300,
+                geste: GesteFile::Ajouter { recette: 4, lots: 12 },
+            },
         },
-        ClientMessage::Ordre { unites: vec![], consigne: Consigne::Produire { categorie: 10, rang: 0, recette: None } },
+        ClientMessage::Ordre {
+            unites: vec![],
+            consigne: Consigne::Produire { categorie: 10, rang: 0, geste: GesteFile::Retirer { place: 2, recette: 4 } },
+        },
+        ClientMessage::Ordre {
+            unites: vec![],
+            consigne: Consigne::Produire {
+                categorie: 10,
+                rang: 0,
+                geste: GesteFile::Deplacer { place: 2, recette: 4, vers: 0 },
+            },
+        },
+        ClientMessage::Ordre {
+            unites: vec![],
+            consigne: Consigne::Produire { categorie: 10, rang: 0, geste: GesteFile::Vider },
+        },
         ClientMessage::Ordre {
             unites: vec![7, 9],
             consigne: Consigne::Fret(Liaison {
@@ -2577,13 +2596,13 @@ fn energie_et_secours() {
 
 #[test]
 fn production_des_sites() {
-    use beta1_common::protocol::{Consigne, EtatProduction, ProductionVue};
+    use beta1_common::protocol::{Consigne, EtatProduction, MAX_LOTS_TACHE, ProductionVue, TacheVue};
+    let tache = |recette, lots| TacheVue { recette, lots, avancement: 128 };
     let p = |categorie, rang, etat| ProductionVue {
         categorie,
         rang,
-        recette: 3,
         etat,
-        avancement: 128,
+        file: vec![tache(3, 2), tache(4, 0)],
         lots: 70_000,
         ouvriers: 240,
         qualifies: 31,
@@ -2610,11 +2629,15 @@ fn production_des_sites() {
     refuse(vec![p(SANS_CATEGORIE, 0, marche)]);
     // Plus de gens du métier que d'ouvriers.
     refuse(vec![ProductionVue { ouvriers: 30, ..p(11, 0, marche) }]);
+    // Une file vide, une tâche sans fin qui n'est pas la dernière, trop de lots.
+    for file in [vec![], vec![tache(3, 0), tache(4, 1)], vec![tache(3, MAX_LOTS_TACHE + 1)]] {
+        refuse(vec![ProductionVue { file, ..p(11, 0, marche) }]);
+    }
     refuse(vec![p(11, 0, marche), p(10, 0, marche)]);
     refuse(vec![p(11, 5, marche), p(11, 5, marche)]);
     // Un ordre à un site d'une catégorie inconnue.
     for (categorie, valide) in [(SANS_CATEGORIE - 1, true), (SANS_CATEGORIE, false)] {
-        let consigne = Consigne::Produire { categorie, rang: 0, recette: Some(0) };
+        let consigne = Consigne::Produire { categorie, rang: 0, geste: GesteFile::Vider };
         let b = ClientMessage::Ordre { unites: vec![], consigne }.encode();
         assert_eq!(ClientMessage::decode(&b).is_ok(), valide);
     }

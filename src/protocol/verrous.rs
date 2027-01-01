@@ -1,24 +1,56 @@
-//! Contrôle exclusif d'un régiment (H-03) : un joueur le demande, et lui seul en commande alors les formations et les unités.
-//! Il dure [`DUREE_VERROU`], se renouvelle à la demande, et tombe quand le joueur s'en va.
+//! Contrôle exclusif d'un régiment ou d'un groupement tactique (H-03) : un joueur le demande, et lui seul en commande alors
+//! les unités. Il dure [`DUREE_VERROU`], se renouvelle à la demande, et tombe quand le joueur s'en va.
 //!
 //! Il tient à la connexion, pas au pseudo, que personne ne réserve : un autre joueur du même pseudo ne commande pas à sa
 //! place. Le pseudo ne sert qu'à dire aux autres qui commande.
 
-use crate::codec::format::Numerote;
-use crate::codec::{Invalid, Reader, Result, Writer};
+use crate::codec::format::{Booleen, Chaine, Cle, Lui, U16, Varint};
+use crate::codec::{Codec, Format, Invalid, Reader, Result, Writer, codec_struct};
 
 use super::paroles::{MAX_PSEUDO, propre};
 
 /// Durée d'un contrôle, demandé ou renouvelé (s).
 pub const DUREE_VERROU: u16 = 5 * 60;
-/// Régiments sous contrôle au plus dans un [`ServerMessage::Verrous`](super::ServerMessage::Verrous).
+/// Contrôles au plus dans un [`ServerMessage::Verrous`](super::ServerMessage::Verrous).
 pub const MAX_VERROUS: usize = 256;
 
-/// Un régiment sous contrôle exclusif.
+/// Ce dont un joueur prend le contrôle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum CibleVerrou {
+    /// Un régiment, par le numéro de sa formation dans l'organigramme.
+    Regiment(u32),
+    /// Un groupement tactique, par son numéro ([`GroupementVue`](super::GroupementVue)).
+    Groupement(u32),
+}
+
+const REGIMENT: u8 = 0;
+const GROUPEMENT: u8 = 1;
+
+impl Codec for CibleVerrou {
+    fn ecrire(&self, w: &mut Writer) {
+        let (genre, n) = match self {
+            CibleVerrou::Regiment(n) => (REGIMENT, n),
+            CibleVerrou::Groupement(n) => (GROUPEMENT, n),
+        };
+        w.u8(genre);
+        w.varint(u64::from(*n));
+    }
+    fn lire(r: &mut Reader<'_>) -> Result<CibleVerrou> {
+        let genre = r.u8()?;
+        let n = <Varint as Format<u32>>::lire(r)?;
+        match genre {
+            REGIMENT => Ok(CibleVerrou::Regiment(n)),
+            GROUPEMENT => Ok(CibleVerrou::Groupement(n)),
+            _ => Err(Invalid),
+        }
+    }
+}
+
+/// Un contrôle exclusif.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VerrouVue {
-    /// Numéro de sa formation dans l'organigramme.
-    pub regiment: u32,
+    /// Ce qu'il tient.
+    pub cible: CibleVerrou,
     /// Pseudo de qui le commande.
     pub auteur: String,
     /// Sa couleur : son rang, de 1 au nombre de joueurs, à lui seul tant qu'il est connecté.
@@ -29,29 +61,15 @@ pub struct VerrouVue {
     pub a_moi: bool,
 }
 
-impl Numerote for VerrouVue {
-    fn numero(&self) -> u32 {
-        self.regiment
-    }
-    fn ecrire_reste(&self, w: &mut Writer) {
-        w.string(&self.auteur);
-        w.u16(self.couleur);
-        w.u16(self.reste);
-        w.u8(u8::from(self.a_moi));
-    }
-    fn lire_reste(r: &mut Reader<'_>, numero: u32) -> Result<VerrouVue> {
-        let (auteur, couleur, reste) = (r.string()?, r.u16()?, r.u16()?);
-        let a_moi = match r.u8()? {
-            0 => false,
-            1 => true,
-            _ => return Err(Invalid),
-        };
-        if !pseudo_valide(&auteur) || couleur == 0 || reste > DUREE_VERROU {
-            return Err(Invalid);
-        }
-        Ok(VerrouVue { regiment: numero, auteur, couleur, reste, a_moi })
+impl Cle for VerrouVue {
+    type Cle = CibleVerrou;
+    fn cle(&self) -> CibleVerrou {
+        self.cible
     }
 }
+
+codec_struct!(VerrouVue { cible: Lui, auteur: Chaine, couleur: U16, reste: U16, a_moi: Booleen }
+    si pseudo_valide(&auteur) && couleur != 0 && reste <= DUREE_VERROU);
 
 /// Un pseudo qui peut se montrer aux autres ([`propre`]).
 pub fn pseudo_valide(auteur: &str) -> bool {
@@ -64,18 +82,26 @@ mod tests {
     use crate::protocol::{ClientMessage, RaisonPerdu, RejectReason, ServerMessage};
 
     fn verrou(regiment: u32, auteur: &str, reste: u16) -> VerrouVue {
-        VerrouVue { regiment, auteur: auteur.into(), couleur: 7, reste, a_moi: regiment == 3 }
+        VerrouVue {
+            cible: CibleVerrou::Regiment(regiment),
+            auteur: auteur.into(),
+            couleur: 7,
+            reste,
+            a_moi: regiment == 3,
+        }
     }
 
     #[test]
     fn aller_retour() {
-        for verrous in [vec![], vec![verrou(3, "Marin", DUREE_VERROU), verrou(12, "Été 40", 0)]] {
+        let groupement = VerrouVue { cible: CibleVerrou::Groupement(1), ..verrou(1, "Marin", 9) };
+        for verrous in [vec![], vec![verrou(3, "Marin", DUREE_VERROU), verrou(12, "Été 40", 0), groupement]] {
             let m = ServerMessage::Verrous { verrous };
             assert_eq!(ServerMessage::decode(&m.encode()), Ok(m));
         }
-        for m in
-            [ClientMessage::Verrouiller { regiment: 3, auteur: "Marin".into() }, ClientMessage::Liberer { regiment: 3 }]
-        {
+        for m in [
+            ClientMessage::Verrouiller { cible: CibleVerrou::Groupement(3), auteur: "Marin".into() },
+            ClientMessage::Liberer { cible: CibleVerrou::Regiment(3) },
+        ] {
             assert_eq!(ClientMessage::decode(&m.encode()), Ok(m));
         }
         for m in [
@@ -96,7 +122,7 @@ mod tests {
         ] {
             assert!(ServerMessage::decode(&ServerMessage::Verrous { verrous }.encode()).is_err());
         }
-        let sans_nom = ClientMessage::Verrouiller { regiment: 3, auteur: String::new() };
+        let sans_nom = ClientMessage::Verrouiller { cible: CibleVerrou::Regiment(3), auteur: String::new() };
         assert!(ClientMessage::decode(&sans_nom.encode()).is_err());
     }
 }
