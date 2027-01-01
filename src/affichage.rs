@@ -19,8 +19,8 @@
 //! **civils** ([`civils`]), les **catégories de lieux** de la carte ([`lieux`]), les
 //! **places visibles** des véhicules ouverts ([`sieges`]), les **bruits** des armes, des munitions et des moteurs
 //! ([`bruits`]), les **saisons** des arbres ([`saisons`]), les **signes** de la carte ([`signes`]), les **monuments**
-//! ([`monuments`]). Format propre ([`FORMAT`]), dans le fingerprint du protocole (`build.rs`). Décodage strict, une seule
-//! écriture possible, fuzzé.
+//! ([`monuments`]), les **tutoriels** ([`tutoriels`]). Format propre ([`FORMAT`]), dans le fingerprint du protocole
+//! (`build.rs`). Décodage strict, une seule écriture possible, fuzzé.
 
 pub mod bruits;
 pub mod civils;
@@ -31,6 +31,7 @@ pub mod monuments;
 pub mod saisons;
 pub mod sieges;
 pub mod signes;
+pub mod tutoriels;
 
 use std::collections::BTreeSet;
 
@@ -45,12 +46,13 @@ use monuments::Monument;
 use saisons::Saison;
 use sieges::{Siege, Sieges};
 use signes::{Signe, SigneDeType};
+use tutoriels::Tutoriel;
 
 /// Version de l'encodage binaire de l'affichage (5 : marquage des routes ; 6 : ouvrages ;
 /// 7 : familles d'habitat des styles ; 8 : modèles des ressources, grands ouvrages ;
 /// 9 : modèles des armes ; 10 : mobilier des rues ; 12 : civils ; 13 : catégories de lieux ;
-/// 14 : places visibles ; 15 : bruits, saisons, signes ; 16 : monuments).
-pub const FORMAT: u8 = 16;
+/// 14 : places visibles ; 15 : bruits, saisons, signes ; 16 : monuments ; 17 : tutoriels).
+pub const FORMAT: u8 = 17;
 const MAGIC: &[u8; 4] = b"AFFI";
 
 /// Matériaux des murs, dans l'ordre des codes (premier chiffre du code des
@@ -212,6 +214,12 @@ pub enum GenreModele {
 }
 
 impl GenreModele {
+    /// Le genre de ce code sur le fil.
+    pub(crate) fn de_code(code: u8) -> Option<GenreModele> {
+        use GenreModele::{Aeronef, Arme, Construction, Navire, Ressource, Unite};
+        [Unite, Aeronef, Construction, Navire, Ressource, Arme].into_iter().find(|g| *g as u8 == code)
+    }
+
     /// Où sont les modèles de ce genre dans la publication d'assets ; une unité à pied a, elle, un
     /// [personnage](Place::Personnage).
     pub fn place(self) -> Place {
@@ -418,6 +426,8 @@ pub struct Contenu {
     pub signes: Vec<SigneDeType>,
     /// Monuments, triés par identifiant ; un bâtiment de la BD TOPO dans un seul.
     pub monuments: Vec<Monument>,
+    /// Tutoriels, triés par identifiant ; une place du menu à un seul.
+    pub tutoriels: Vec<Tutoriel>,
 }
 
 /// Affichage compilé, en lecture seule ; son hash est celui de son encodage.
@@ -506,6 +516,10 @@ impl Affichage {
     pub fn monuments(&self) -> &[Monument] {
         &self.contenu.monuments
     }
+    /// Tutoriels de tous les scénarios.
+    pub fn tutoriels(&self) -> &[Tutoriel] {
+        &self.contenu.tutoriels
+    }
     /// Style d'un département : celui qui le cite, sinon `defaut`.
     pub fn style(&self, departement: &str) -> &Style {
         let s = &self.contenu.styles;
@@ -569,6 +583,7 @@ fn encode(c: &Contenu) -> Vec<u8> {
     saisons::ecrire(&c.saisons, &mut w);
     signes::ecrire(&c.signes, &mut w);
     monuments::ecrire(&c.monuments, &mut w);
+    tutoriels::ecrire(&c.tutoriels, &mut w);
     w.buf
 }
 
@@ -634,6 +649,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
         saisons: Vec::new(),
         signes: Vec::new(),
         monuments: Vec::new(),
+        tutoriels: Vec::new(),
     };
     let mut tous: Vec<String> = Vec::new();
     for _ in 0..r.count()? {
@@ -688,15 +704,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
         });
     }
     for _ in 0..r.count()? {
-        let genre = match r.u8()? {
-            0 => GenreModele::Unite,
-            1 => GenreModele::Aeronef,
-            2 => GenreModele::Construction,
-            3 => GenreModele::Navire,
-            4 => GenreModele::Ressource,
-            5 => GenreModele::Arme,
-            _ => return Err(Invalid),
-        };
+        let genre = GenreModele::de_code(r.u8()?).ok_or(Invalid)?;
         let (id, modele) = (r.string()?, r.string()?);
         let apres = c.modeles.last().is_none_or(|p| (p.genre, p.id.as_str()) < (genre, id.as_str()));
         if !identifiant_valide(&id) || !modele_valide(&modele) || !apres {
@@ -722,6 +730,7 @@ fn decode(b: &[u8]) -> Result<Contenu> {
     c.saisons = saisons::lire(&mut r)?;
     c.signes = signes::lire(&mut r)?;
     c.monuments = monuments::lire(&mut r)?;
+    c.tutoriels = tutoriels::lire(&mut r)?;
     r.finish()?;
     // Un département dans un seul style.
     tous.sort();
@@ -760,6 +769,7 @@ mod tests {
             saisons: Vec::new(),
             signes: Vec::new(),
             monuments: Vec::new(),
+            tutoriels: Vec::new(),
         }
     }
 
@@ -849,6 +859,7 @@ mod tests {
             saisons: vec![saisons::tests::saison("chene")],
             signes: vec![signes::tests::signe(GenreModele::Aeronef, "spyranger", Signe::Drone)],
             monuments: vec![monuments::tests::monument("eiffel", &[2, 5])],
+            tutoriels: vec![tutoriels::tests::tutoriel("camera", 1), tutoriels::tests::tutoriel("carte", 2)],
         };
         let a = Affichage::new(c.clone()).unwrap_or_else(|_| panic!());
         assert_eq!(a.contenu(), &c);

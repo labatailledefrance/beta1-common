@@ -81,6 +81,9 @@
 //! Les joueurs se parlent (H-03) : ce que dit l'un ([`ClientMessage::Parler`]), avec un lieu à montrer ou non, tous le
 //! reçoivent ([`ServerMessage::Paroles`]).
 //!
+//! Un joueur peut prendre le contrôle exclusif d'un régiment ([`ClientMessage::Verrouiller`]) ; tous voient lesquels sont
+//! pris, et par qui ([`ServerMessage::Verrous`]).
+//!
 //! Les avions ne se posent que sur une piste en service ([`ServerMessage::Pistes`], B-07) ; un aéronef qui n'exécute pas un
 //! ordre le dit à qui l'a donné ([`ServerMessage::VolRefuse`]).
 //!
@@ -133,6 +136,8 @@ mod trains;
 pub use trains::*;
 mod transports;
 pub use transports::*;
+mod verrous;
+pub use verrous::*;
 mod zombies;
 pub use zombies::*;
 
@@ -229,6 +234,8 @@ pub enum RejectReason {
     Full = 2,
     /// Message invalide.
     Invalid = 3,
+    /// Exclu par l'administrateur, pour un temps ; en cours de partie aussi.
+    Exclu = 4,
 }
 
 impl Codec for RejectReason {
@@ -240,6 +247,7 @@ impl Codec for RejectReason {
             1 => Ok(RejectReason::Version),
             2 => Ok(RejectReason::Full),
             3 => Ok(RejectReason::Invalid),
+            4 => Ok(RejectReason::Exclu),
             _ => Err(Invalid),
         }
     }
@@ -314,6 +322,19 @@ pub enum ClientMessage {
         /// Lieu qu'il montre.
         lieu: Option<Pos>,
     },
+    /// Ce joueur demande le contrôle exclusif d'un régiment (H-03), ou renouvelle le sien pour [`DUREE_VERROU`]. Déjà à un
+    /// autre, rien ne change. La réponse est la liste ([`ServerMessage::Verrous`]).
+    Verrouiller {
+        /// Numéro de la formation du régiment.
+        regiment: u32,
+        /// Pseudo du joueur, montré aux autres, [`MAX_PSEUDO`] caractères au plus.
+        auteur: String,
+    },
+    /// Ce joueur rend le contrôle d'un régiment.
+    Liberer {
+        /// Numéro de la formation du régiment.
+        regiment: u32,
+    },
 }
 
 /// Message du serveur.
@@ -339,7 +360,7 @@ pub enum ServerMessage {
         /// décode avec [`Affichage::decode`](crate::affichage::Affichage::decode) (format propre).
         affichage: Vec<u8>,
     },
-    /// Handshake rejeté ; le serveur ferme la connexion.
+    /// Handshake rejeté, ou joueur exclu en cours de partie ; le serveur ferme la connexion.
     Rejected {
         /// Pourquoi.
         reason: RejectReason,
@@ -716,6 +737,12 @@ pub enum ServerMessage {
         /// Niveau.
         niveau: NiveauLiaison,
     },
+    /// Régiments sous contrôle exclusif (H-03) : à la connexion s'il y en a, puis à chaque changement ; remplace les
+    /// précédents. Le client décompte lui-même le temps qui reste.
+    Verrous {
+        /// Verrous, régiments strictement croissants, [`MAX_VERROUS`] au plus.
+        verrous: Vec<VerrouVue>,
+    },
 }
 
 /// Pourquoi un ordre est perdu ([`ServerMessage::OrdrePerdu`]).
@@ -725,11 +752,13 @@ pub enum RaisonPerdu {
     Debit = 0,
     /// Le serveur en reçoit trop à la fois, de tous les joueurs.
     Charge = 1,
+    /// Un autre joueur a le contrôle exclusif du régiment (H-03).
+    Verrou = 2,
 }
 
 impl RaisonPerdu {
     /// Toutes, dans l'ordre de leur octet.
-    pub const TOUS: [RaisonPerdu; 2] = [RaisonPerdu::Debit, RaisonPerdu::Charge];
+    pub const TOUS: [RaisonPerdu; 3] = [RaisonPerdu::Debit, RaisonPerdu::Charge, RaisonPerdu::Verrou];
 }
 
 impl Codec for RaisonPerdu {
@@ -751,6 +780,8 @@ const C_VOTER: u8 = 7;
 const C_CHERCHER: u8 = 8;
 const C_VOIR_TRANSPORTS: u8 = 9;
 const C_PARLER: u8 = 10;
+const C_VERROUILLER: u8 = 11;
+const C_LIBERER: u8 = 12;
 const S_WELCOME: u8 = 1;
 const S_REJECTED: u8 = 2;
 const S_STATE: u8 = 3;
@@ -799,6 +830,7 @@ const S_CONSIGNES_TIR: u8 = 45;
 const S_PAROLES: u8 = 46;
 const S_PISTES: u8 = 47;
 const S_VOL_REFUSE: u8 = 48;
+const S_VERROUS: u8 = 49;
 /// Zones de projection valides (bits de [`Depart::zones`]).
 const ZONES_VALIDES: u8 = (1 << crate::geo::ZONES.len()) - 1;
 
@@ -843,6 +875,8 @@ codec_enum!(ClientMessage {
     C_VOIR_TRANSPORTS => VoirTransports { oui: Booleen },
     C_PARLER => Parler { auteur: Chaine, texte: Chaine, lieu: Peut<Position> }
         si recevable(&auteur, &texte, lieu.is_some()),
+    C_VERROUILLER => Verrouiller { regiment: Varint, auteur: Chaine } si pseudo_valide(&auteur),
+    C_LIBERER => Liberer { regiment: Varint },
 });
 
 impl ServerMessage {
@@ -943,6 +977,7 @@ codec_enum!(ServerMessage {
     S_PAROLES => Paroles { paroles: Numerotes<MAX_PAROLES> },
     S_PISTES => Pistes { pistes: Croissants<Lui, MAX_PISTES> },
     S_VOL_REFUSE => VolRefuse { aeronef: Varint, refus: Lui },
+    S_VERROUS => Verrous { verrous: Numerotes<MAX_VERROUS> },
 });
 
 /// Réponse du serveur au premier message d'un client ; `heure` : heure UTC du

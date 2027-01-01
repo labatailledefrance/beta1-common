@@ -349,6 +349,25 @@ pub struct LargageFret {
 }
 
 impl TypeAeronef {
+    /// Places à pied de sa soute quand des véhicules prennent `prise` m de son plancher.
+    pub fn places_a_pied(&self, prise: f32) -> usize {
+        match self.soute {
+            Some(s) => (f32::from(self.places) * (1.0 - prise / s.longueur).max(0.0)) as usize,
+            None => usize::from(self.places),
+        }
+    }
+
+    /// Une unité de plus y monte-t-elle, avec `a_pied` personnes et les véhicules `dedans` ? `nouveau` : son véhicule ;
+    /// aucun, elle est à pied.
+    pub fn embarque(&self, a_pied: usize, dedans: &[&Motorisation], nouveau: Option<&Motorisation>) -> bool {
+        let prise = dedans.iter().map(|v| v.longueur).fold(0.0, |a, b| a + b);
+        let Some(v) = nouveau else { return a_pied < self.places_a_pied(prise) };
+        let en_soute = self.soute.is_some_and(|s| s.accueille(dedans.iter().copied(), v));
+        // À l'élingue : un seul, qui ne prend pas de place à bord.
+        let suspendu = self.elingue.is_some_and(|e| dedans.is_empty() && v.masse <= e.masse);
+        en_soute && a_pied <= self.places_a_pied(prise + v.longueur) || suspendu
+    }
+
     /// Écrit l'objet, après son identifiant.
     pub(super) fn ecrire(&self, w: &mut Writer, c: &Contenu) {
         for v in [self.vitesse, self.vitesse_verticale, self.hauteur_croisiere, self.longueur, self.envergure] {

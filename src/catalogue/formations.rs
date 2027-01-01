@@ -123,7 +123,7 @@ pub(super) fn tous(c: &Contenu, id: IdFormation, test: fn(&TypeUnite) -> bool) -
 }
 
 impl Catalogue {
-    /// Commandements, triés par identifiant.
+    /// Commandements.
     pub fn commandements(&self) -> &[Commandement] {
         &self.contenu.commandements
     }
