@@ -62,6 +62,9 @@ pub(super) struct PlagesCases;
 /// [`PlagesCases`], [`MAX_PLAGES_MEMBRES`] plages au plus, dans les `u32`.
 pub(super) struct PlagesNumeros;
 
+/// Les mêmes, pour un groupement : [`MAX_UNITES_GROUPEMENT`] plages au plus.
+pub(super) struct PlagesGroupement;
+
 fn ecrire_plages(w: &mut Writer, p: &Plages) {
     w.varint(p.0.len() as u64);
     let mut fin = 0;
@@ -108,5 +111,14 @@ impl Format<Plages> for PlagesNumeros {
     }
     fn lire(r: &mut Reader<'_>) -> Result<Plages> {
         lire_plages(r, MAX_PLAGES_MEMBRES as u64, u64::from(u32::MAX))
+    }
+}
+
+impl Format<Plages> for PlagesGroupement {
+    fn ecrire(w: &mut Writer, v: &Plages) {
+        ecrire_plages(w, v);
+    }
+    fn lire(r: &mut Reader<'_>) -> Result<Plages> {
+        lire_plages(r, MAX_UNITES_GROUPEMENT as u64, u64::from(u32::MAX))
     }
 }

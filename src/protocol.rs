@@ -120,6 +120,8 @@ mod paroles;
 pub use paroles::*;
 mod passants;
 pub use passants::*;
+mod groupements;
+pub use groupements::*;
 mod production;
 pub use production::*;
 mod haute_mer;
@@ -322,18 +324,18 @@ pub enum ClientMessage {
         /// Lieu qu'il montre.
         lieu: Option<Pos>,
     },
-    /// Ce joueur demande le contrôle exclusif d'un régiment (H-03), ou renouvelle le sien pour [`DUREE_VERROU`]. Déjà à un
-    /// autre, rien ne change. La réponse est la liste ([`ServerMessage::Verrous`]).
+    /// Ce joueur demande le contrôle exclusif d'un régiment ou d'un groupement tactique (H-03), ou renouvelle le
+    /// sien pour [`DUREE_VERROU`]. Si l'une de ses unités est déjà sous le contrôle d'un autre, rien ne change. La réponse est la liste ([`ServerMessage::Verrous`]).
     Verrouiller {
-        /// Numéro de la formation du régiment.
-        regiment: u32,
+        /// Ce qu'il tient.
+        cible: CibleVerrou,
         /// Pseudo du joueur, montré aux autres, [`MAX_PSEUDO`] caractères au plus.
         auteur: String,
     },
-    /// Ce joueur rend le contrôle d'un régiment.
+    /// Ce joueur rend un contrôle.
     Liberer {
-        /// Numéro de la formation du régiment.
-        regiment: u32,
+        /// Ce qu'il tient.
+        cible: CibleVerrou,
     },
 }
 
@@ -737,11 +739,16 @@ pub enum ServerMessage {
         /// Niveau.
         niveau: NiveauLiaison,
     },
-    /// Régiments sous contrôle exclusif (H-03) : à la connexion s'il y en a, puis à chaque changement ; remplace les
+    /// Régiments et groupements sous contrôle exclusif (H-03) : à la connexion s'il y en a, puis à chaque changement ; remplace les
     /// précédents. Le client décompte lui-même le temps qui reste.
     Verrous {
-        /// Verrous, régiments strictement croissants, [`MAX_VERROUS`] au plus.
+        /// Verrous, ce qu'ils tiennent strictement croissant, [`MAX_VERROUS`] au plus.
         verrous: Vec<VerrouVue>,
+    },
+    /// Groupements tactiques (D-01) : à la connexion s'il y en a, puis à chaque changement ; remplace les précédents.
+    Groupements {
+        /// Groupements, numéros strictement croissants, [`MAX_GROUPEMENTS`] au plus.
+        groupements: Vec<GroupementVue>,
     },
 }
 
@@ -831,6 +838,7 @@ const S_PAROLES: u8 = 46;
 const S_PISTES: u8 = 47;
 const S_VOL_REFUSE: u8 = 48;
 const S_VERROUS: u8 = 49;
+const S_GROUPEMENTS: u8 = 50;
 /// Zones de projection valides (bits de [`Depart::zones`]).
 const ZONES_VALIDES: u8 = (1 << crate::geo::ZONES.len()) - 1;
 
@@ -875,8 +883,8 @@ codec_enum!(ClientMessage {
     C_VOIR_TRANSPORTS => VoirTransports { oui: Booleen },
     C_PARLER => Parler { auteur: Chaine, texte: Chaine, lieu: Peut<Position> }
         si recevable(&auteur, &texte, lieu.is_some()),
-    C_VERROUILLER => Verrouiller { regiment: Varint, auteur: Chaine } si pseudo_valide(&auteur),
-    C_LIBERER => Liberer { regiment: Varint },
+    C_VERROUILLER => Verrouiller { cible: Lui, auteur: Chaine } si pseudo_valide(&auteur),
+    C_LIBERER => Liberer { cible: Lui },
 });
 
 impl ServerMessage {
@@ -977,7 +985,8 @@ codec_enum!(ServerMessage {
     S_PAROLES => Paroles { paroles: Numerotes<MAX_PAROLES> },
     S_PISTES => Pistes { pistes: Croissants<Lui, MAX_PISTES> },
     S_VOL_REFUSE => VolRefuse { aeronef: Varint, refus: Lui },
-    S_VERROUS => Verrous { verrous: Numerotes<MAX_VERROUS> },
+    S_VERROUS => Verrous { verrous: Croissants<Lui, MAX_VERROUS> },
+    S_GROUPEMENTS => Groupements { groupements: Numerotes<MAX_GROUPEMENTS> },
 });
 
 /// Réponse du serveur au premier message d'un client ; `heure` : heure UTC du

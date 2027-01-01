@@ -716,16 +716,16 @@ pub enum Consigne {
         /// Modèle de la formation (indice dans les formations du catalogue).
         modele: u16,
     },
-    /// Choisir ce que produit une usine ou une raffinerie (A-09) : elle s'y met dès qu'elle est tenue, qu'elle a
-    /// du courant et de quoi, et recommence lot après lot. Changer de recette perd le lot entamé. Comme
+    /// Changer la file de production d'une usine ou d'une raffinerie (A-09) : elle fait sa première tâche dès qu'elle est
+    /// tenue, qu'elle a du courant et de quoi, lot après lot, puis passe à la suivante. Comme
     /// [`Consigne::Construire`], un ordre qu'on peut donner sans unité : celles qui le reçoivent l'ignorent.
     Produire {
         /// Catégorie du site ([`crate::lieux::Lieu::categorie`]).
         categorie: u8,
         /// Son rang dans sa catégorie ([`crate::lieux::Lieux::rang`]).
         rang: u32,
-        /// Une des recettes de son type (indice dans celles du catalogue) ; `None` : s'arrêter.
-        recette: Option<u16>,
+        /// Ce qui change à sa file.
+        geste: GesteFile,
     },
     /// Fret (D-03, G-03) : un navire qui a des cales ([`TypeNavire::charge`](crate::catalogue::TypeNavire))
     /// va mouiller devant un port, y charge ce que ses dépôts ont, le porte à un autre et l'y laisse ; par la haute
@@ -736,20 +736,24 @@ pub enum Consigne {
     /// Régler la consigne de tir (D-02) : ceux qui la reçoivent la gardent, et continuent ce qu'ils faisaient. Donnée à
     /// une formation, elle va à toutes ses unités, à l'ordre propre ou non.
     Tirer(ConsigneTir),
+    /// Changer les groupements tactiques (D-01) : ceux qui la reçoivent continuent ce qu'ils faisaient. Donnée à une
+    /// formation, elle va à toutes ses unités.
+    Grouper(Regroupement),
 }
 
 impl Consigne {
     /// Un ordre qu'on peut donner sans unité : il porte sur des constructions, que des bâtisseurs
-    /// bâtiront ou démonteront ensuite, sur des colons, qui deviennent des unités, ou sur une usine, que sa
-    /// garnison fait marcher.
+    /// bâtiront ou démonteront ensuite, sur des colons, qui deviennent des unités, sur une usine, que sa
+    /// garnison fait marcher, ou sur un groupement entier.
     pub fn sans_unite(&self) -> bool {
-        matches!(
-            self,
+        match self {
             Consigne::Construire { .. }
-                | Consigne::Demonter { .. }
-                | Consigne::Mobiliser { .. }
-                | Consigne::Produire { .. }
-        )
+            | Consigne::Demonter { .. }
+            | Consigne::Mobiliser { .. }
+            | Consigne::Produire { .. } => true,
+            Consigne::Grouper(r) => r.sans_unite(),
+            _ => false,
+        }
     }
 
     /// Genre de la consigne : l'octet `CONSIGNE_*` qui l'ouvre dans l'encodage.
@@ -800,6 +804,7 @@ impl Consigne {
             Consigne::Produire { .. } => CONSIGNE_PRODUIRE,
             Consigne::Fret(_) => CONSIGNE_FRET,
             Consigne::Tirer(_) => CONSIGNE_TIRER,
+            Consigne::Grouper(_) => CONSIGNE_GROUPER,
         }
     }
 
@@ -960,8 +965,11 @@ pub const CONSIGNE_MONTER: u8 = 43;
 /// Genre de [`Consigne::Decharger`].
 pub const CONSIGNE_DECHARGER: u8 = 44;
 
+/// Genre de [`Consigne::Grouper`].
+pub const CONSIGNE_GROUPER: u8 = 45;
+
 /// Le plus grand genre d'une consigne : une formation peut avoir reçu n'importe laquelle.
-pub const CONSIGNE_DERNIERE: u8 = CONSIGNE_DECHARGER;
+pub const CONSIGNE_DERNIERE: u8 = CONSIGNE_GROUPER;
 
 pub(super) const VERS_DEPOT: u8 = 0;
 
@@ -1165,12 +1173,13 @@ impl Codec for Consigne {
                 w.u16(*modele);
             }
             Consigne::Instruire { modele } => w.u16(*modele),
-            Consigne::Produire { categorie, rang, recette } => {
+            Consigne::Produire { categorie, rang, geste } => {
                 w.u8(*categorie);
                 w.varint(u64::from(*rang));
-                Peut::<U16>::ecrire(w, recette);
+                geste.ecrire(w);
             }
             Consigne::Tirer(c) => c.ecrire(w),
+            Consigne::Grouper(x) => x.ecrire(w),
             Consigne::Fret(liaison) => liaison.ecrire(w),
         }
     }
@@ -1241,6 +1250,7 @@ impl Codec for Consigne {
             }
             CONSIGNE_DETACHER => Consigne::Detacher,
             CONSIGNE_TIRER => Consigne::Tirer(ConsigneTir::lire(r)?),
+            CONSIGNE_GROUPER => Consigne::Grouper(Regroupement::lire(r)?),
             CONSIGNE_RATTACHER => Consigne::Rattacher { formation: Varint::lire(r)? },
             CONSIGNE_TRANSBORDER => Consigne::Transborder { navire: Varint::lire(r)?, plage: r.pos()? },
             CONSIGNE_REMBARQUER => Consigne::Rembarquer { navire: Varint::lire(r)?, plage: r.pos()? },
@@ -1290,7 +1300,7 @@ impl Codec for Consigne {
                 if !crate::lieux::code_valide(categorie) {
                     return Err(Invalid);
                 }
-                Consigne::Produire { categorie, rang: Varint::lire(r)?, recette: Peut::<U16>::lire(r)? }
+                Consigne::Produire { categorie, rang: Varint::lire(r)?, geste: GesteFile::lire(r)? }
             }
             CONSIGNE_FRET => Consigne::Fret(Liaison::lire(r)?),
             _ => return Err(Invalid),
